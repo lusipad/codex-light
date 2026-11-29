@@ -6,12 +6,17 @@ import "./AccountSettings.css";
 const KNOWN_PLAN_LABELS: Record<string, string> = {
   free: "Free",
   plus: "Plus",
+  prolite: "Pro 100",
   pro: "Pro",
+  promax: "Pro 500",
   go: "Go",
   team: "Team",
   business: "Business",
   enterprise: "Enterprise",
   edu: "Edu",
+  education: "Edu",
+  edu_plus: "Edu Plus",
+  edu_pro: "Edu Pro",
 };
 
 function formatPlanLabel(planType: string | null | undefined): string {

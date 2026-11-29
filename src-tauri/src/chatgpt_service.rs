@@ -1810,18 +1810,21 @@ impl ChatgptService {
             _ = async { if work_custom_instructions {tokio::time::sleep(Duration::from_secs(5)).await} else {std::future::pending::<()>().await} } => Err(failure("timeout", "Work custom instructions read timed out")),
             _ = cancelled(&registration.cancelled) => Err(failure("cancelled", "Service request cancelled")),
             result = async {
-                let mut session = self.session.lock().await;
-                self.prepare(&mut session, generation, &call, false).await?;
+                let mut force_refresh = false;
                 for attempt in 0..2 {
-                    if self.generation() != generation {
-                        return Err(failure("account_changed", "Authenticated identity changed"));
-                    }
-                    let credentials = session.credentials.as_ref().unwrap();
-                    if credentials.identity != request.expected_identity {
-                        return Err(failure("account_changed", "Authenticated identity changed"));
-                    }
-                    let sent_integrity = session.integrity.clone();
-                    let mut http_request = build_http_request(&route, credentials, sent_integrity.as_deref(), &request.profile)?;
+                    let (credentials, sent_integrity) = {
+                        let mut session = self.session.lock().await;
+                        self.prepare(&mut session, generation, &call, force_refresh).await?;
+                        if self.generation() != generation {
+                            return Err(failure("account_changed", "Authenticated identity changed"));
+                        }
+                        let credentials = session.credentials.as_ref().unwrap().clone();
+                        if credentials.identity != request.expected_identity {
+                            return Err(failure("account_changed", "Authenticated identity changed"));
+                        }
+                        (credentials, session.integrity.clone())
+                    };
+                    let mut http_request = build_http_request(&route, &credentials, sent_integrity.as_deref(), &request.profile)?;
                     if work_custom_instructions {
                         http_request.headers.insert("originator".into(), "Codex Desktop".into());
                         http_request.headers.insert("X-OpenAI-Attach-Auth".into(), "1".into());
@@ -1874,13 +1877,18 @@ impl ChatgptService {
                         share_network_allowed(&call, &destination).await?;
                     }
                     if sites_read || cloud_read || gpts_read || images_read || archive_tasks || matches!(request.operation, ServiceOperation::LibraryDirectoryPath | ServiceOperation::LibrarySuggested) { self.check_share_current(&request.expected_identity, &registration)?; }
-                    apply_integrity(&mut session.integrity, sent_integrity.as_deref(), response.headers.get("x-oai-is-update"));
+                    {
+                        let mut session = self.session.lock().await;
+                        if session.generation == generation {
+                            apply_integrity(&mut session.integrity, sent_integrity.as_deref(), response.headers.get("x-oai-is-update"));
+                        }
+                    }
                     if (archive_tasks || work_custom_instructions) && account_instructions_ip_denied(&response) {
                         // A workspace IP refusal is not NDn's unavailable/unsupported source.
                         return Err(ServiceError { code:"ip_not_authorized", message:"Current IP address is not authorized for this workspace", status:Some(401) });
                     }
                     if response.status == 401 && attempt == 0 && !((usage || profile_read || review_connections || repository_read) && account_instructions_ip_denied(&response)) {
-                        self.prepare(&mut session, generation, &call, true).await?;
+                        force_refresh = true;
                         continue;
                     }
                     if ((usage || archive_tasks) && matches!(response.status, 401 | 403 | 404)) ||
@@ -1895,13 +1903,13 @@ impl ChatgptService {
                     if repository_read {
                         decoded.body = cloud_repositories::repository_body(&request.operation, &decoded.body)?;
                     }
-                    if matches!(request.operation, ServiceOperation::SitesList | ServiceOperation::SitesShared | ServiceOperation::SitesPinned | ServiceOperation::SitesDetail) { decoded.site_assets = Some(self.register_sites_assets(&request, &decoded.body, &session.credentials.as_ref().unwrap().origin, images_snapshot)?); }
+                    if matches!(request.operation, ServiceOperation::SitesList | ServiceOperation::SitesShared | ServiceOperation::SitesPinned | ServiceOperation::SitesDetail) { decoded.site_assets = Some(self.register_sites_assets(&request, &decoded.body, &credentials.origin, images_snapshot)?); }
                     if matches!(request.operation, ServiceOperation::GptsDiscovery | ServiceOperation::GptsCategory | ServiceOperation::GptsSearch | ServiceOperation::GptsDetail) {
-                        decoded.gpt_assets = Some(self.register_gpts_assets(&request, &decoded.body, &session.credentials.as_ref().unwrap().origin, images_snapshot)?);
+                        decoded.gpt_assets = Some(self.register_gpts_assets(&request, &decoded.body, &credentials.origin, images_snapshot)?);
                     }
                     if matches!(request.operation, ServiceOperation::ImagesInit | ServiceOperation::ImagesStyles | ServiceOperation::ImagesRecent) {
                         decoded.assets = Some(self.register_images_assets(&request, &decoded.body,
-                            &session.credentials.as_ref().unwrap().origin, images_snapshot)?);
+                            &credentials.origin, images_snapshot)?);
                     }
                     if matches!(request.operation, ServiceOperation::LibraryImage) {
                         if decoded.body.get("status").and_then(Value::as_str).is_some_and(|s|matches!(s,"retry"|"processing"|"pending")) {
@@ -1909,27 +1917,29 @@ impl ChatgptService {
                         }
                         let target = decoded.body.get("content_url").or_else(|| decoded.body.get("download_url"))
                             .and_then(Value::as_str).ok_or_else(|| failure(if decoded.body.get("status").and_then(Value::as_str).is_some_and(|s| matches!(s,"processing"|"pending")) {"processing"} else {"invalid_response"}, "Library image download is not ready"))?;
-                        let credentials=session.credentials.as_ref().unwrap().clone();
-                        let integrity=session.integrity.clone();
-                        drop(session);
-                        decoded.body = self.library_image_bytes(target, &credentials, integrity.as_deref(), &request, &registration, &call, transport).await?;
+                        let latest_integrity = self.session.lock().await.integrity.clone();
+                        decoded.body = self.library_image_bytes(target, &credentials, latest_integrity.as_deref(), &request, &registration, &call, transport).await?;
                         return Ok(decoded);
                     }
                     if profile_read { validate_profile_read(&request.operation, &decoded.body, &request.expected_identity)?; }
                     if usage && wham_usage_identity(&decoded.body, &request.expected_identity)? {
                         // The official personal-account payload may use an empty account_id.
                         // Verify real membership; a renderer-supplied personal flag is not evidence.
-                        let credentials = session.credentials.as_ref().unwrap();
                         if credentials.identity != request.expected_identity { return Err(failure("account_changed", "Authenticated identity changed")); }
-                        let integrity = session.integrity.clone();
-                        let account_request = build_http_request("/backend-api/wham/accounts/check", credentials, integrity.as_deref(), &request.profile)?;
+                        let integrity = self.session.lock().await.integrity.clone();
+                        let account_request = build_http_request("/backend-api/wham/accounts/check", &credentials, integrity.as_deref(), &request.profile)?;
                         share_network_allowed(&call, &account_request.url).await?;
                         self.check_share_current(&request.expected_identity, &registration)?;
                         let account_response = send_bounded(transport, account_request, registration.cancelled.clone(), Duration::from_secs(50)).await?;
                         self.check_share_current(&request.expected_identity, &registration)?;
-                        apply_integrity(&mut session.integrity, integrity.as_deref(), account_response.headers.get("x-oai-is-update"));
+                        {
+                            let mut session = self.session.lock().await;
+                            if session.generation == generation {
+                                apply_integrity(&mut session.integrity, integrity.as_deref(), account_response.headers.get("x-oai-is-update"));
+                            }
+                        }
                         if account_response.status == 401 && attempt == 0 && !account_instructions_ip_denied(&account_response) {
-                            self.prepare(&mut session, generation, &call, true).await?;
+                            force_refresh = true;
                             continue;
                         }
                         let accounts = decode_response(account_response, request.request_id.clone(), request.expected_identity.clone())?;

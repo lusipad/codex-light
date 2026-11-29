@@ -5409,8 +5409,8 @@ dialog.codex-modal-dialog {
 
 .codex-mascot-container {
   position: fixed;
-  bottom: 22px;
-  right: 28px;
+  bottom: 132px;
+  right: 20px;
   z-index: 950;
   display: flex;
   flex-direction: column;

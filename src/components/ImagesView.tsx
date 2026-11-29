@@ -41,7 +41,9 @@ const ImagesAsset: React.FC<AssetProps> = ({ asset, access, scope, alt = "", onD
     ? <img ref={image} className="images-asset" src={src} alt={alt} draggable={false}
       onLoad={() => { if (!scope.aborted) onDecoded?.(src); }}
       onError={() => { if (!scope.aborted) { image.current?.removeAttribute("src"); setSrc(null); setFailed(true); unavailable.current?.(); } }} />
-    : <span className="images-asset-placeholder" aria-label={failed || !asset ? "图像不可用" : "正在加载图像"}><ImageOff size={20} aria-hidden="true" /></span>;
+    : <span className="images-asset-placeholder" aria-label={failed || !asset ? "图像不可用" : "正在加载图像"} aria-busy={!failed && Boolean(asset) && !scope.aborted}>
+      {failed || !asset ? <ImageOff size={20} aria-hidden="true" /> : <span className="library-browse-image-loading" aria-hidden="true" />}
+    </span>;
 };
 
 interface PreviewProps {

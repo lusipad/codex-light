@@ -21,19 +21,35 @@ const currentQuery = () => new URL(window.location.href).searchParams.get("searc
 
 function GptAvatar({ asset, access, scope }: { asset: GptAssetRef | null; access: GptsAccess; scope: AbortSignal }) {
   const [src, setSrc] = useState<{ asset: GptAssetRef; access: GptsAccess; value: string } | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [visible, setVisible] = useState(typeof IntersectionObserver === "undefined");
+  const container = useRef<HTMLSpanElement>(null);
   const image = useRef<HTMLImageElement>(null);
   useEffect(() => {
+    if (visible || !container.current || typeof IntersectionObserver === "undefined") return;
+    const observer = new IntersectionObserver(entries => {
+      if (entries.some(entry => entry.isIntersecting)) {
+        setVisible(true);
+        observer.disconnect();
+      }
+    }, { rootMargin: "200px" });
+    observer.observe(container.current);
+    return () => observer.disconnect();
+  }, [visible]);
+  useEffect(() => {
+    if (!visible) return;
     const controller = new AbortController();
     const revoke = () => { controller.abort(); image.current?.removeAttribute("src"); setSrc(null); };
-    setSrc(null); scope.addEventListener("abort", revoke, { once: true });
+    setSrc(null); setFailed(false); scope.addEventListener("abort", revoke, { once: true });
     if (scope.aborted) revoke();
     else if (asset) void readGptsAvatar(asset, access, controller.signal).then(value => {
       if (!controller.signal.aborted && !scope.aborted) setSrc({ asset, access, value });
-    }).catch(() => { if (!controller.signal.aborted) setSrc(null); });
+    }).catch(() => { if (!controller.signal.aborted) { setSrc(null); setFailed(true); } });
     return () => { controller.abort(); scope.removeEventListener("abort", revoke); image.current?.removeAttribute("src"); };
-  }, [asset, access, scope]);
-  return <span className="gpt-avatar">{src && src.asset === asset && src.access === access && !scope.aborted
-    ? <img ref={image} src={src.value} alt="" draggable={false} onError={() => { image.current?.removeAttribute("src"); setSrc(null); }} />
+  }, [asset, access, scope, visible]);
+  const loaded = Boolean(src && src.asset === asset && src.access === access && !scope.aborted);
+  return <span ref={container} className="gpt-avatar" aria-busy={visible && Boolean(asset) && !loaded && !failed}>{loaded && src
+    ? <img ref={image} src={src.value} alt="" draggable={false} onError={() => { image.current?.removeAttribute("src"); setSrc(null); setFailed(true); }} />
     : <Bot aria-hidden="true" size={22} />}</span>;
 }
 

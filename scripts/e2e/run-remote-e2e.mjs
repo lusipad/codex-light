@@ -1018,21 +1018,23 @@ async function inspectUiView(cdp, viewKey, navigateFn, moduleStage1Ok) {
     return { view: viewKey, ok: false, durationMs: Date.now() - started, bucket: ERROR_BUCKETS.UI_STATE_MISMATCH, message: errMsg };
   }
 
-  // Wait for loading indicators to settle (max 12s)
+  // Wait for loading indicators to settle (max 15s)
   try {
     await waitFor(
       () => cdp.eval(`(() => {
-        const busy = document.querySelector('[aria-busy="true"]');
-        const txt = (document.querySelector('.settings-right-content, main, .app-main-content')?.innerText || '').trim();
-        const loadingText = /正在加载|Loading\\.\\.\\.|加载中/.test(txt) && txt.length < 120;
-        return !busy && !loadingText;
+        const root = document.querySelector('.settings-right-content, main, .app-main-content');
+        if (!root) return false;
+        const busy = root.querySelector('[aria-busy="true"]');
+        const txt = (root.innerText || '').trim();
+        const stillLoadingText = /(?:正在加载|正在读取|加载中|Loading\\.\\.\\.)/.test(txt);
+        return !busy && !stillLoadingText;
       })()`),
       `${viewKey} settled`,
-      12000,
+      15000,
       300,
     );
   } catch {}
-  await sleep(400);
+  await sleep(450);
 
   const metrics = await cdp.eval(`(() => {
     const docOverflow = document.documentElement.scrollWidth > document.documentElement.clientWidth;
@@ -1418,20 +1420,83 @@ try {
     };
   }
 
+  // --- M6: Images & GPTs read-only metadata + first-asset probes ---
+  {
+    const probes = [];
+    if (chatgptIdentity && profile) {
+      const recent = await runProbe(
+        cdp, "images-gpts", "images_recent", "chatgpt_service_read",
+        { request: { ...baseReq(), operation: "images_recent", params: { limit: 6 } } },
+        { allowPolicyGate: true },
+      );
+      probes.push(recent.entry);
+      const firstRecentAsset = Array.isArray(recent.raw?.assets)
+        ? recent.raw.assets.find(a => a && a.role === "recent" && a.assetKey && a.sourceRequestId)
+        : null;
+      if (firstRecentAsset) {
+        probes.push((await runProbe(
+          cdp, "images-gpts", "images_asset_first", "chatgpt_service_read",
+          { request: { ...baseReq(), operation: "images_asset", params: { asset_key: firstRecentAsset.assetKey, source_request_id: firstRecentAsset.sourceRequestId } } },
+          { allowPolicyGate: true },
+        )).entry);
+      }
+
+      const gpts = await runProbe(
+        cdp, "images-gpts", "gpts_discovery", "chatgpt_service_read",
+        { request: { ...baseReq(), operation: "gpts_discovery", params: {} } },
+        { allowPolicyGate: true },
+      );
+      probes.push(gpts.entry);
+      const firstGptAvatar = Array.isArray(gpts.raw?.gptAssets)
+        ? gpts.raw.gptAssets.find(a => a && a.assetKey && a.sourceRequestId)
+        : null;
+      if (firstGptAvatar) {
+        probes.push((await runProbe(
+          cdp, "images-gpts", "gpts_avatar_first", "chatgpt_service_read",
+          { request: { ...baseReq(), operation: "gpts_avatar", params: { asset_key: firstGptAvatar.assetKey, source_request_id: firstGptAvatar.sourceRequestId } } },
+          { allowPolicyGate: true },
+        )).entry);
+      }
+    }
+    report.stage1.modules["images-gpts"] = {
+      ok: probes.length > 0 && probes.every(p => p.ok || p.policyGated),
+      probes,
+    };
+  }
+
   // ==================== STAGE 2: 5 Modules UI Consistency Sweep ====================
   if (!opts.skipUi) {
+    async function clickExploreItem(label) {
+      const opened = await clickRail(cdp, "探索");
+      if (!opened) return false;
+      const clicked = await cdp.eval(`(() => {
+        const btns = Array.from(document.querySelectorAll('.nav-explore-popover button, [role="menu"] button, [role="menuitem"]'));
+        const hit = btns.find(b => (b.textContent || '').trim().includes(${JSON.stringify(label)}));
+        if (!hit) return false;
+        hit.click();
+        return true;
+      })()`);
+      await sleep(500);
+      return clicked;
+    }
+
     const uiChecks = [
       ["m1-rail-plugins", () => clickRail(cdp, "插件"), report.stage1.modules["plugins-skills"]?.ok],
       ["m1-settings-plugins", async () => { await openSettingsSlug(cdp, "plugins-settings"); return true; }, report.stage1.modules["plugins-skills"]?.ok],
+      ["m1-rail-space", () => clickRail(cdp, "Space"), true],
       ["m2-settings-codex-cloud", async () => { await openSettingsSlug(cdp, "codex-cloud"); return true; }, report.stage1.modules["cloud-environments"]?.ok],
       ["m2-settings-cloud-prefs", async () => { await openSettingsSlug(cdp, "cloud-settings"); return true; }, report.stage1.modules["cloud-environments"]?.ok],
       ["m3-home-chatgpt-sidebar", () => clickRail(cdp, "首页"), report.stage1.modules["chatgpt-conversations"]?.ok],
       ["m4-rail-code-review", () => clickRail(cdp, "代码审查"), report.stage1.modules["code-review"]?.ok],
       ["m4-settings-code-review", async () => { await openSettingsSlug(cdp, "code-review"); return true; }, report.stage1.modules["code-review"]?.ok],
+      ["m5-settings-profile", async () => { await openSettingsSlug(cdp, "profile"); return true; }, report.stage1.modules["account-storage"]?.ok],
       ["m5-settings-account", async () => { await openSettingsSlug(cdp, "account"); return true; }, report.stage1.modules["account-storage"]?.ok],
+      ["m5-settings-notifications", async () => { await openSettingsSlug(cdp, "notifications"); return true; }, report.stage1.modules["account-storage"]?.ok],
       ["m5-settings-usage", async () => { await openSettingsSlug(cdp, "usage"); return true; }, report.stage1.modules["account-storage"]?.ok],
       ["m5-settings-storage", async () => { await openSettingsSlug(cdp, "storage"); return true; }, report.stage1.modules["account-storage"]?.ok],
       ["m5-settings-archived", async () => { await openSettingsSlug(cdp, "archived-chats"); return true; }, report.stage1.modules["account-storage"]?.ok],
+      ["m6-explore-images", () => clickExploreItem("图像"), true],
+      ["m6-explore-gpts", () => clickExploreItem("GPT"), true],
     ];
 
     for (const [viewKey, navFn, moduleOk] of uiChecks) {

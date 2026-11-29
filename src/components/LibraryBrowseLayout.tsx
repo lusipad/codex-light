@@ -92,7 +92,7 @@ const LibraryImageArtwork: React.FC<{ item: LibraryItem; access: LibraryAccess }
   const current = state?.key === key ? state : null;
   const width = item.node.width, height = item.node.height;
   const ratio = typeof width === "number" && typeof height === "number" && width > 0 && height > 0 ? Math.max(.5, width / height) : 1;
-  return <span ref={artwork} className="library-browse-image" style={{ aspectRatio: current?.aspect ?? ratio }} aria-busy={!current?.loaded && !current?.error}>
+  return <span ref={artwork} className="library-browse-image" style={{ aspectRatio: current?.aspect ?? ratio }} aria-busy={visible && !current?.loaded && !current?.error}>
     {current?.url && !current.error && <img src={current.url} alt="" loading="lazy" draggable={false} style={{ opacity: current.loaded ? 1 : 0 }}
       onLoad={event => {
         if (request.current?.signal.aborted || currentKey.current !== key || event.currentTarget.src !== current.url) return;

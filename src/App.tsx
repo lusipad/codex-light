@@ -8290,7 +8290,7 @@ const AppWorkspace: React.FC = () => {
                   </div>
                 )}
               </>
-            ) : activeRoute !== "home" && activeRoute !== "thread" && !isCloudChatRoute ? (
+            ) : activeRoute !== "home" && activeRoute !== "thread" && activeRoute !== "code-review" && activeRoute !== "review" && !isCloudChatRoute ? (
               <button
                 type="button"
                 className="back-to-app-pill"
