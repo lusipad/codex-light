@@ -42,8 +42,10 @@ pub(crate) struct PrimaryWindow {
     pub is_new_chat: bool,
 }
 pub(crate) struct State {
+    #[cfg(test)]
     pub eligible: Option<bool>,
     pub supported: bool,
+    #[cfg(test)]
     pub configured_hotkey: Option<Hotkey>,
     pub registration: Registration,
     pub input_epoch: u64,
@@ -51,10 +53,12 @@ pub(crate) struct State {
 pub(crate) struct RegistrationChange {
     pub generation: u64,
     pub hotkey: Option<Hotkey>,
+    #[cfg(test)]
     pub retired: Option<Uuid>,
 }
 pub(crate) struct FlightStart {
     pub id: Uuid,
+    #[cfg(test)]
     pub retired: Option<Uuid>,
 }
 
@@ -136,8 +140,10 @@ impl Default for Controller {
 impl Controller {
     pub fn state(&self) -> State {
         State {
+            #[cfg(test)]
             eligible: self.eligible,
             supported: self.eligible == Some(true) && self.capable,
+            #[cfg(test)]
             configured_hotkey: self.configured,
             registration: self.registration,
             input_epoch: self.input_epoch,
@@ -153,6 +159,8 @@ impl Controller {
         configured: Option<Hotkey>,
     ) -> RegistrationChange {
         let retired = self.retire();
+        #[cfg(not(test))]
+        let _ = retired;
         self.generation += 1;
         self.input_epoch = 0;
         self.eligible = eligible;
@@ -167,6 +175,7 @@ impl Controller {
         RegistrationChange {
             generation: self.generation,
             hotkey,
+            #[cfg(test)]
             retired,
         }
     }
@@ -232,6 +241,8 @@ impl Controller {
             return None;
         }
         let retired = self.retire();
+        #[cfg(not(test))]
+        let _ = retired;
         let id = Uuid::new_v4();
         self.pressed = true;
         self.flight = Some(Flight {
@@ -244,7 +255,11 @@ impl Controller {
             route_authorized: false,
             started: false,
         });
-        Some(FlightStart { id, retired })
+        Some(FlightStart {
+            id,
+            #[cfg(test)]
+            retired,
+        })
     }
     pub fn route_down(
         &mut self,

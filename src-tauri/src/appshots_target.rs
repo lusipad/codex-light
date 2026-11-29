@@ -2,6 +2,7 @@
 //! `process:<path>` is an evidenced consumer format, not proof that the official
 //! helper chooses this identifier for every Windows application type.
 use crate::appshots_host::CaptureTarget;
+use serde::Serialize;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct TargetMetadata {
@@ -10,12 +11,56 @@ pub(crate) struct TargetMetadata {
     pub window_title: Option<String>,
 }
 
+/// Serializable top-level window descriptor for manual Appshots target selection.
+/// `hwnd` and `creation_time` are emitted as decimal strings so 64-bit Windows
+/// FILETIME values (> JS Number.MAX_SAFE_INTEGER) round-trip without precision loss.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CaptureTargetWindow {
+    pub hwnd: String,
+    pub pid: u32,
+    pub creation_time: String,
+    pub title: String,
+    pub app_name: String,
+    pub process_name: String,
+    pub bundle_identifier: String,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum TargetError {
     InvalidTarget,
     TargetChanged,
     Unreadable,
+    #[cfg(not(windows))]
     Unsupported,
+}
+
+impl TargetError {
+    pub(crate) fn message(self) -> &'static str {
+        match self {
+            Self::InvalidTarget => "目标窗口标识无效。",
+            Self::TargetChanged => "目标窗口已关闭或进程已变化，请刷新窗口列表后重试。",
+            Self::Unreadable => "无法读取目标窗口或进程信息（可能受权限限制）。",
+            #[cfg(not(windows))]
+            Self::Unsupported => "当前平台不支持应用快照。",
+        }
+    }
+}
+
+fn process_name_from_identifier(app_identifier: &str, fallback_display_name: &str) -> String {
+    let raw_path = app_identifier
+        .strip_prefix("process:")
+        .unwrap_or(app_identifier);
+    let filename = raw_path.rsplit(['\\', '/']).next().unwrap_or("").trim();
+    if filename.is_empty() {
+        fallback_display_name.to_owned()
+    } else {
+        filename.to_owned()
+    }
+}
+
+fn should_skip_shell_window(title: &str, process_name: &str) -> bool {
+    title.eq_ignore_ascii_case("Program Manager") && process_name.eq_ignore_ascii_case("explorer.exe")
 }
 
 trait TargetReader {
@@ -76,6 +121,17 @@ pub(crate) fn read_target_metadata(target: CaptureTarget) -> Result<TargetMetada
     }
 }
 
+pub(crate) fn list_capturable_targets() -> Result<Vec<CaptureTargetWindow>, TargetError> {
+    #[cfg(windows)]
+    {
+        Ok(win::list_capturable_targets())
+    }
+    #[cfg(not(windows))]
+    {
+        Err(TargetError::Unsupported)
+    }
+}
+
 #[cfg(windows)]
 mod win {
     use super::*;
@@ -110,10 +166,141 @@ mod win {
         fn GetModuleHandleW(name: *const u16) -> *mut c_void;
         fn GetProcAddress(module: *mut c_void, name: *const u8) -> *mut c_void;
     }
+    #[repr(C)]
+    #[derive(Default)]
+    struct Rect {
+        left: i32,
+        top: i32,
+        right: i32,
+        bottom: i32,
+    }
+    type EnumWindowsProc = unsafe extern "system" fn(*mut c_void, isize) -> i32;
     #[link(name = "user32")]
     unsafe extern "system" {
         fn IsWindow(hwnd: *mut c_void) -> i32;
+        fn IsWindowVisible(hwnd: *mut c_void) -> i32;
+        fn IsIconic(hwnd: *mut c_void) -> i32;
+        fn GetWindowLongW(hwnd: *mut c_void, index: i32) -> i32;
+        fn GetWindowRect(hwnd: *mut c_void, rect: *mut Rect) -> i32;
         fn GetWindowThreadProcessId(hwnd: *mut c_void, pid: *mut u32) -> u32;
+        fn EnumWindows(callback: EnumWindowsProc, lparam: isize) -> i32;
+    }
+    #[link(name = "dwmapi")]
+    unsafe extern "system" {
+        fn DwmGetWindowAttribute(
+            hwnd: *mut c_void,
+            attribute: u32,
+            value: *mut c_void,
+            size: u32,
+        ) -> i32;
+    }
+
+    const GWL_EXSTYLE: i32 = -20;
+    const WS_EX_TOOLWINDOW: u32 = 0x0000_0080;
+    const WS_EX_APPWINDOW: u32 = 0x0004_0000;
+    const WS_EX_NOACTIVATE: u32 = 0x0800_0000;
+    const DWMWA_CLOAKED: u32 = 14;
+    const MAX_LISTED_TARGETS: usize = 64;
+
+    struct EnumCollector {
+        current_pid: u32,
+        targets: Vec<CaptureTargetWindow>,
+    }
+
+    unsafe extern "system" fn collect_window(hwnd: *mut c_void, lparam: isize) -> i32 {
+        let collector = &mut *(lparam as *mut EnumCollector);
+        if collector.targets.len() >= MAX_LISTED_TARGETS {
+            return 0;
+        }
+        if hwnd.is_null()
+            || IsWindow(hwnd) == 0
+            || IsWindowVisible(hwnd) == 0
+            || IsIconic(hwnd) != 0
+        {
+            return 1;
+        }
+        let ex_style = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
+        if (ex_style & (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE)) != 0
+            && (ex_style & WS_EX_APPWINDOW) == 0
+        {
+            return 1;
+        }
+        let mut cloaked: u32 = 0;
+        if DwmGetWindowAttribute(
+            hwnd,
+            DWMWA_CLOAKED,
+            (&mut cloaked as *mut u32).cast::<c_void>(),
+            std::mem::size_of::<u32>() as u32,
+        ) == 0
+            && cloaked != 0
+        {
+            return 1;
+        }
+        let mut rect = Rect::default();
+        if GetWindowRect(hwnd, &mut rect) == 0
+            || rect.right <= rect.left
+            || rect.bottom <= rect.top
+        {
+            return 1;
+        }
+        let mut pid = 0u32;
+        if GetWindowThreadProcessId(hwnd, &mut pid) == 0
+            || pid == 0
+            || pid == collector.current_pid
+        {
+            return 1;
+        }
+        let Ok(reader) = Reader::open(pid) else {
+            return 1;
+        };
+        let Ok(creation_time) = reader.creation_time() else {
+            return 1;
+        };
+        let target = CaptureTarget {
+            hwnd: hwnd as usize as u64,
+            pid,
+            process_creation_time: creation_time,
+        };
+        let Ok(metadata) = metadata_with(&reader, target) else {
+            return 1;
+        };
+        let Some(title) = metadata
+            .window_title
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+        else {
+            return 1;
+        };
+        let process_name =
+            process_name_from_identifier(&metadata.app_identifier, &metadata.display_name);
+        if should_skip_shell_window(title, &process_name) {
+            return 1;
+        }
+        collector.targets.push(CaptureTargetWindow {
+            hwnd: target.hwnd.to_string(),
+            pid: target.pid,
+            creation_time: target.process_creation_time.to_string(),
+            title: title.to_owned(),
+            app_name: metadata.display_name,
+            process_name,
+            bundle_identifier: metadata.app_identifier,
+        });
+        1
+    }
+
+    pub(super) fn list_capturable_targets() -> Vec<CaptureTargetWindow> {
+        let mut collector = EnumCollector {
+            current_pid: std::process::id(),
+            targets: Vec::new(),
+        };
+        unsafe {
+            let _ = EnumWindows(
+                collect_window,
+                (&mut collector as *mut EnumCollector) as isize,
+            );
+        }
+        collector.targets
     }
 
     pub(super) type CaptionReader = unsafe extern "system" fn(*mut c_void, *mut u16, i32) -> i32;
@@ -512,5 +699,43 @@ mod tests {
             win::read_caption(target(), None),
             Err(TargetError::Unreadable)
         );
+    }
+
+    #[test]
+    fn process_name_extraction_and_shell_window_filtering_work() {
+        assert_eq!(
+            process_name_from_identifier(r"process:C:\Windows\System32\notepad.exe", "notepad"),
+            "notepad.exe"
+        );
+        assert_eq!(
+            process_name_from_identifier("process:", "FallbackApp"),
+            "FallbackApp"
+        );
+        assert!(should_skip_shell_window("Program Manager", "explorer.exe"));
+        assert!(should_skip_shell_window("program manager", "EXPLORER.EXE"));
+        assert!(!should_skip_shell_window("文件资源管理器", "explorer.exe"));
+        assert!(!should_skip_shell_window("Program Manager", "notepad.exe"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn list_capturable_targets_excludes_self_and_emits_decimal_u64_ids() {
+        let self_pid = std::process::id();
+        let targets = list_capturable_targets().expect("EnumWindows target list should succeed");
+        for item in targets {
+            assert_ne!(item.pid, 0);
+            assert_ne!(item.pid, self_pid, "must not list own Codex process");
+            assert_ne!(item.hwnd.parse::<u64>().expect("decimal hwnd"), 0);
+            assert_ne!(
+                item.creation_time
+                    .parse::<u64>()
+                    .expect("decimal FILETIME creation_time"),
+                0
+            );
+            assert!(!item.title.trim().is_empty());
+            assert!(!item.app_name.trim().is_empty());
+            assert!(!item.process_name.trim().is_empty());
+            assert!(item.bundle_identifier.starts_with("process:"));
+        }
     }
 }

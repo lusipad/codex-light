@@ -32,7 +32,7 @@ import { notificationApprovalActions, notificationApprovalResponse } from "./not
 import { GeneratedImageCard } from "./components/GeneratedImageCard";
 import { McpCallCard } from "./components/McpCallCard";
 import { extractTextFromItem } from "./threadText";
-import { appshotImageInputs, buildAppshotPrompt, type DraftAppshot } from "./appshotContext";
+import { appshotImageInputs, buildAppshotPrompt, capturedAppshotContext, type DraftAppshot } from "./appshotContext";
 import { restoreAppshotHistory } from "./appshotHistory";
 import { useAppshotsEntry, type AppshotComposerInput, type AppshotWorkPlan } from "./useAppshotsEntry";
 import { activateWorkHome } from "./chatgptService";
@@ -4118,18 +4118,122 @@ const AppWorkspace: React.FC = () => {
     }
   }, [setScopedAttachedFiles]);
 
-  const handleAppshot = useCallback(async () => {
-    const scope = attachmentScopeRef.current;
-    try {
-      showAppToast("正在捕获屏幕快照…", "info");
-      const res = await tauriInvoke<{ path: string; name: string }>("capture_appshot");
-      const item = createAttachedFileItem(res.path, res.name, "image");
-      setScopedAttachedFiles(scope, (prev) => mergeAttachmentItems(prev, [item]));
-      showAppToast(`✓ 已添加屏幕快照: ${res.name}`, "success");
-    } catch (err: any) {
-      showAppToast(`截图失败: ${err?.message || String(err)}`, "error");
+  const [appshotPickerOpen, setAppshotPickerOpen] = useState(false);
+  const [appshotPickerScope, setAppshotPickerScope] = useState<string | null>(null);
+  const [appshotTargets, setAppshotTargets] = useState<Array<{
+    hwnd: string;
+    pid: number;
+    creationTime: string;
+    title: string;
+    appName: string;
+    processName: string;
+    bundleIdentifier: string;
+  }>>([]);
+  const [appshotTargetsLoading, setAppshotTargetsLoading] = useState(false);
+  const [appshotTargetsError, setAppshotTargetsError] = useState<string | null>(null);
+  const [appshotCapturingKey, setAppshotCapturingKey] = useState<string | null>(null);
+
+  const refreshAppshotTargets = useCallback(async () => {
+    if (!isTauriRuntime()) {
+      setAppshotTargets([]);
+      setAppshotTargetsError("应用快照仅在原生桌面客户端中可用。");
+      return;
     }
-  }, [setScopedAttachedFiles, showAppToast]);
+    setAppshotTargetsLoading(true);
+    setAppshotTargetsError(null);
+    try {
+      const list = await tauriInvoke<Array<{
+        hwnd: string;
+        pid: number;
+        creationTime: string;
+        title: string;
+        appName: string;
+        processName: string;
+        bundleIdentifier: string;
+      }>>("appshots_list_targets");
+      setAppshotTargets(Array.isArray(list) ? list : []);
+    } catch (err: any) {
+      setAppshotTargets([]);
+      setAppshotTargetsError(err?.message || String(err));
+    } finally {
+      setAppshotTargetsLoading(false);
+    }
+  }, []);
+
+  const handleAppshot = useCallback(() => {
+    setAppshotPickerScope(`${modelAccountIdentity}:${attachmentScopeRef.current}`);
+    setAppshotPickerOpen(true);
+    setAppshotCapturingKey(null);
+    void refreshAppshotTargets();
+  }, [modelAccountIdentity, refreshAppshotTargets]);
+
+  const handleSelectAppshotTarget = useCallback(async (target: {
+    hwnd: string;
+    pid: number;
+    creationTime: string;
+    title: string;
+    appName: string;
+    processName: string;
+    bundleIdentifier: string;
+  }) => {
+    if (appshotCapturingKey) return;
+    const key = `${target.hwnd}:${target.pid}`;
+    const targetScope = appshotPickerScope ?? `${modelAccountIdentity}:${attachmentScopeRef.current}`;
+    const generation = appshotCaptureGenerations.current[targetScope] ?? 0;
+    setAppshotCapturingKey(key);
+    setAppshotTargetsError(null);
+    try {
+      const captured = await tauriInvoke<{
+        id?: string;
+        metadata?: { appName?: string; bundleIdentifier?: string; windowTitle?: string | null };
+        imageDataUrl?: string | null;
+        axTree?: string | null;
+        requestedAt?: string;
+      }>("appshots_capture_target", {
+        request: {
+          hwnd: target.hwnd,
+          pid: target.pid,
+          creationTime: target.creationTime,
+        },
+      });
+      const baseContext = capturedAppshotContext(
+        {
+          appName: captured?.metadata?.appName || target.appName,
+          bundleIdentifier: captured?.metadata?.bundleIdentifier || target.bundleIdentifier,
+          windowTitle: captured?.metadata?.windowTitle ?? target.title,
+          axTree: captured?.axTree ?? null,
+          imageDataUrl: captured?.imageDataUrl ?? null,
+        },
+        captured?.requestedAt || new Date().toISOString(),
+      );
+      if (!baseContext) {
+        throw new Error("捕获结果缺少有效的窗口图像。");
+      }
+      const context = {
+        ...baseContext,
+        transitionSnapshotDataUrl: baseContext.imageDataUrl ?? null,
+        transitionSnapshotHeight: 140,
+      };
+      const draft: DraftAppshot = {
+        id: captured?.id || `manual-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+        context,
+        capture: { scope: targetScope, generation },
+      };
+      setScopedAppshots(targetScope, (current) => {
+        if ((appshotCaptureGenerations.current[targetScope] ?? 0) !== generation) return current;
+        if (current.some((item) => item.id === draft.id)) return current;
+        return [draft, ...current];
+      });
+      setAppshotPickerOpen(false);
+      setAppshotCapturingKey(null);
+      showAppToast(`✓ 已添加应用快照：${context.windowTitle || context.appName}`, "success");
+    } catch (err: any) {
+      const message = err?.message || String(err);
+      setAppshotTargetsError(message);
+      setAppshotCapturingKey(null);
+      showAppToast(`应用快照失败：${message}`, "error");
+    }
+  }, [appshotCapturingKey, appshotPickerScope, modelAccountIdentity, setScopedAppshots, showAppToast]);
 
   const handleRemoveAttachedFile = useCallback(async (id: string) => {
     const scope = attachmentScopeRef.current;
@@ -9615,6 +9719,165 @@ const AppWorkspace: React.FC = () => {
                 onClick={() => void handleConfirmWindowClose()}
               >
                 关闭窗口
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {appshotPickerOpen && !isQuickChatWindow && (
+        <div
+          className="settings-confirm-backdrop"
+          role="presentation"
+          onClick={(event) => {
+            if (event.target === event.currentTarget && !appshotCapturingKey) {
+              setAppshotPickerOpen(false);
+            }
+          }}
+          onKeyDown={(event) => {
+            if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+            if (event.key === "Escape" && !appshotCapturingKey) {
+              event.preventDefault();
+              event.stopPropagation();
+              setAppshotPickerOpen(false);
+            }
+          }}
+        >
+          <div
+            id="appshots-target-picker-dialog"
+            data-testid="appshots-target-picker"
+            className="settings-confirm-dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="appshots-target-picker-title"
+            style={{ width: 480, maxWidth: "calc(100vw - 32px)" }}
+          >
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, marginBottom: 8 }}>
+              <h4 id="appshots-target-picker-title" style={{ margin: 0 }}>选择要捕获的应用窗口</h4>
+              <button
+                type="button"
+                data-testid="appshots-target-refresh"
+                className="settings-confirm-cancel"
+                disabled={appshotTargetsLoading || Boolean(appshotCapturingKey)}
+                onClick={() => void refreshAppshotTargets()}
+              >
+                {appshotTargetsLoading ? "刷新中…" : "刷新"}
+              </button>
+            </div>
+            <p style={{ margin: "0 0 10px", fontSize: 12, color: "var(--text-secondary)" }}>
+              将通过本地隔离进程捕获目标窗口画面与可访问性文本（不包含最小化或 Codex 自身窗口）。
+            </p>
+            {appshotTargetsError && (
+              <div
+                data-testid="appshots-target-error"
+                role="alert"
+                style={{
+                  marginBottom: 10,
+                  padding: "8px 10px",
+                  borderRadius: 8,
+                  border: "1px solid var(--border-default)",
+                  background: "var(--bg-secondary)",
+                  color: "#e05d5d",
+                  fontSize: 12,
+                }}
+              >
+                {appshotTargetsError}
+              </div>
+            )}
+            <div
+              data-testid="appshots-target-list"
+              style={{
+                maxHeight: 300,
+                overflowY: "auto",
+                borderTop: "1px solid var(--border-subtle)",
+                borderBottom: "1px solid var(--border-subtle)",
+                marginBottom: 12,
+              }}
+            >
+              {appshotTargetsLoading && appshotTargets.length === 0 ? (
+                <div style={{ padding: "18px 8px", fontSize: 13, color: "var(--text-secondary)", textAlign: "center" }}>
+                  正在扫描可捕获窗口…
+                </div>
+              ) : appshotTargets.length === 0 ? (
+                <div
+                  data-testid="appshots-target-empty"
+                  style={{ padding: "18px 8px", fontSize: 13, color: "var(--text-secondary)", textAlign: "center" }}
+                >
+                  未发现可捕获的可见应用窗口，请打开或还原目标窗口后点击「刷新」。
+                </div>
+              ) : (
+                appshotTargets.map((target) => {
+                  const itemKey = `${target.hwnd}:${target.pid}`;
+                  const capturing = appshotCapturingKey === itemKey;
+                  return (
+                    <button
+                      key={itemKey}
+                      type="button"
+                      data-testid="appshots-target-item"
+                      data-hwnd={target.hwnd}
+                      data-pid={String(target.pid)}
+                      data-title={target.title}
+                      data-app-name={target.appName}
+                      disabled={Boolean(appshotCapturingKey)}
+                      onClick={() => void handleSelectAppshotTarget(target)}
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        gap: 12,
+                        width: "100%",
+                        padding: "9px 10px",
+                        border: "none",
+                        borderBottom: "1px solid var(--border-subtle)",
+                        background: capturing ? "var(--bg-hover)" : "transparent",
+                        color: "var(--text-primary)",
+                        textAlign: "left",
+                        cursor: appshotCapturingKey ? "wait" : "pointer",
+                      }}
+                    >
+                      <span style={{ minWidth: 0, flex: 1 }}>
+                        <span
+                          style={{
+                            display: "block",
+                            fontSize: 13,
+                            fontWeight: 500,
+                            overflow: "hidden",
+                            textOverflow: "ellipsis",
+                            whiteSpace: "nowrap",
+                          }}
+                        >
+                          {target.title}
+                        </span>
+                        <span
+                          style={{
+                            display: "block",
+                            fontSize: 11,
+                            color: "var(--text-tertiary)",
+                            overflow: "hidden",
+                            textOverflow: "ellipsis",
+                            whiteSpace: "nowrap",
+                          }}
+                        >
+                          {target.appName} ({target.processName} · PID {target.pid})
+                        </span>
+                      </span>
+                      <span style={{ fontSize: 12, color: "var(--text-secondary)", flexShrink: 0 }}>
+                        {capturing ? "捕获中…" : "捕获"}
+                      </span>
+                    </button>
+                  );
+                })
+              )}
+            </div>
+            <div className="settings-confirm-actions">
+              <button
+                type="button"
+                data-testid="appshots-target-cancel"
+                className="settings-confirm-cancel"
+                autoFocus
+                disabled={Boolean(appshotCapturingKey)}
+                onClick={() => setAppshotPickerOpen(false)}
+              >
+                取消
               </button>
             </div>
           </div>

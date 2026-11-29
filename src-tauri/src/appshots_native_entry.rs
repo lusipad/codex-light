@@ -40,6 +40,21 @@ pub(crate) enum ResetReason {
     DesktopReady,
 }
 
+impl ResetReason {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Desktop => "desktop",
+            Self::Lock => "lock",
+            Self::Unlock => "unlock",
+            Self::Logoff => "logoff",
+            Self::Disconnect => "disconnect",
+            Self::Connect => "connect",
+            Self::RemoteControl => "remote-control",
+            Self::DesktopReady => "desktop-ready",
+        }
+    }
+}
+
 #[derive(Debug)]
 pub(crate) enum EntryEvent {
     Installed {

@@ -10,6 +10,7 @@
  *   J4: Settings visual invariants (15 sections), keyboard search/Escape, real preference writes & cold restart readback
  *   J5: Secondary views routing (Space/Scheduled/Plugins/Explore/GPTs/Images/Code Review), narrow 960x700 & dark zero-overflow, 0 console errors, 0 stray procs
  *   J6: Pets Live Preview Stage (light/dark 0-overflow, state/size/reset), rocky/160/always-visible cold-restart readback, in-app Mini Quick Chat, and Phase B standalone mini-pet window
+ *   J7: Win32/UIA Computer Use (window list, PNG+UIA preview, emergency stop, grant/revoke allowlist, --computer-use-mcp) and Appshots target picker -> composer attachment -> preview -> remove
  */
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
@@ -362,6 +363,7 @@ async function runJourney(id, title, fn) {
 }
 
 let session = null;
+let targetWinChild = null;
 
 try {
   // === BOOT 1 (Light mode, 1280x860) ===
@@ -1006,7 +1008,220 @@ try {
       standaloneRendered,
     };
   });
+
+  // J7: Win32/UIA Computer Use + --computer-use-mcp + Appshots target picker -> composer attachment -> preview
+  await runJourney("J7-computer-use-and-appshots", "Win32/UIA Computer Use, MCP stdio smoke, and Appshots full composer flow", async () => {
+    // 1) Launch lightweight isolated normal-privilege target WinForms window
+    const targetScript = [
+      "Add-Type -AssemblyName System.Windows.Forms;",
+      "Add-Type -AssemblyName System.Drawing;",
+      "$f = New-Object System.Windows.Forms.Form;",
+      "$f.Text = 'Codex E2E Target Window';",
+      "$f.Width = 420; $f.Height = 220;",
+      "$f.StartPosition = 'Manual'; $f.Location = New-Object System.Drawing.Point(80, 80);",
+      "$lbl = New-Object System.Windows.Forms.Label;",
+      "$lbl.Text = 'E2E_TARGET_LABEL'; $lbl.Location = New-Object System.Drawing.Point(20, 20); $lbl.AutoSize = $true;",
+      "$tb = New-Object System.Windows.Forms.TextBox;",
+      "$tb.Name = 'E2E_TARGET_TEXT_BOX'; $tb.Text = 'E2E_TARGET_TEXT_BOX';",
+      "$tb.Location = New-Object System.Drawing.Point(20, 55); $tb.Width = 320;",
+      "$f.Controls.Add($lbl); $f.Controls.Add($tb);",
+      "$f.Add_Shown({ [Console]::Out.WriteLine(\"READY:$PID\"); [Console]::Out.Flush() });",
+      "[System.Windows.Forms.Application]::Run($f)"
+    ].join(" ");
+    targetWinChild = spawn("powershell", ["-NoProfile", "-Sta", "-Command", targetScript], {
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+    let targetPid = null;
+    await new Promise((resolve, reject) => {
+      let buf = "";
+      const timer = setTimeout(() => reject(new Error("Timeout waiting for E2E target window READY")), 15000);
+      targetWinChild.stdout.on("data", (chunk) => {
+        buf += chunk.toString("utf8");
+        const m = buf.match(/READY:(\d+)/);
+        if (m) {
+          targetPid = Number(m[1]);
+          clearTimeout(timer);
+          resolve();
+        }
+      });
+      targetWinChild.once("exit", (code) => {
+        clearTimeout(timer);
+        if (!targetPid) reject(new Error(`Target window exited prematurely with ${code}`));
+      });
+    });
+    await sleep(450);
+
+    // 2) Computer Use settings: ready status, detect target window, preview PNG + UIA, emergency stop, allowlist grant/revoke
+    await openSettingsSlug(session.cdp, "computer-use");
+    await waitFor(() => session.cdp.eval(`!!document.querySelector('[data-testid="computer-use-settings"]') && !!document.getElementById('computer-use-status')?.textContent?.trim()`), "computer-use settings ready", 10000);
+    await session.cdp.eval(`document.getElementById('computer-use-refresh-windows')?.click()`);
+
+    const targetRow = await waitFor(() => session.cdp.eval(`(() => {
+      const rows = Array.from(document.querySelectorAll('[data-testid="computer-use-window-row"]'));
+      const row = rows.find(r => (r.textContent || '').includes('Codex E2E Target Window'));
+      if (!row) return null;
+      return { hwnd: row.getAttribute('data-hwnd'), elevated: row.getAttribute('data-elevated') };
+    })()`), "Codex E2E Target Window in #computer-use-window-list", 12000);
+    assert.equal(targetRow.elevated, "false", `Expected non-elevated target window, got elevated=${targetRow.elevated}`);
+
+    await waitFor(() => session.cdp.eval(`(() => {
+      const row = Array.from(document.querySelectorAll('[data-testid="computer-use-window-row"]')).find(r => (r.textContent || '').includes('Codex E2E Target Window'));
+      const btn = row?.querySelector('[data-testid="computer-use-preview-window"]');
+      return !!btn && !btn.disabled;
+    })()`), "Computer Use preview button enabled", 8000);
+
+    await session.cdp.eval(`(() => {
+      const row = Array.from(document.querySelectorAll('[data-testid="computer-use-window-row"]')).find(r => (r.textContent || '').includes('Codex E2E Target Window'));
+      row?.querySelector('[data-testid="computer-use-preview-window"]')?.click();
+    })()`);
+    let cuPreview;
+    try {
+      cuPreview = await waitFor(() => session.cdp.eval(`(() => {
+        const box = document.getElementById('computer-use-preview');
+        const img = document.querySelector('[data-testid="computer-use-preview-image"]');
+        if (!box || !img) return null;
+        const src = img.getAttribute('src') || '';
+        if (!src.startsWith('data:image/png;base64,') || !img.complete || img.naturalWidth <= 50) return null;
+        return { width: img.naturalWidth, height: img.naturalHeight, hasBoxText: (box.textContent || '').includes('E2E_TARGET_TEXT_BOX') };
+      })()`), "Computer Use live PNG + UIA preview", 15000);
+    } catch (err) {
+      const cuDiag = await session.cdp.eval(`(() => ({
+        status: document.getElementById('computer-use-status')?.textContent?.trim(),
+        alerts: Array.from(document.querySelectorAll('[data-testid="computer-use-settings"] [role="alert"]')).map(el => el.textContent?.trim()),
+        hasBox: !!document.getElementById('computer-use-preview'),
+        boxText: document.getElementById('computer-use-preview')?.textContent?.slice(0, 240) ?? null,
+        imgSrcHead: document.querySelector('[data-testid="computer-use-preview-image"]')?.getAttribute('src')?.slice(0, 40) ?? null,
+        imgW: document.querySelector('[data-testid="computer-use-preview-image"]')?.naturalWidth ?? null,
+      }))()`);
+      throw new Error(`${err.message}; cuDiag=${JSON.stringify(cuDiag)}`);
+    }
+    assert.equal(cuPreview.hasBoxText, true, "Computer Use UIA tree missing E2E_TARGET_TEXT_BOX");
+    await session.cdp.shot("j7-computer-use-preview.png");
+
+    // Emergency stop & resume
+    await session.cdp.eval(`document.getElementById('computer-use-emergency-stop')?.click()`);
+    await waitFor(() => session.cdp.eval(`(() => {
+      const stopBtn = document.getElementById('computer-use-emergency-stop');
+      const previewBtn = Array.from(document.querySelectorAll('[data-testid="computer-use-window-row"]')).find(r => (r.textContent || '').includes('Codex E2E Target Window'))?.querySelector('[data-testid="computer-use-preview-window"]');
+      return stopBtn?.textContent?.trim() === '恢复操控' && !stopBtn.disabled && previewBtn?.disabled === true;
+    })()`), "emergency stop disables preview action", 8000);
+    await session.cdp.eval(`document.getElementById('computer-use-emergency-stop')?.click()`);
+    await waitFor(() => session.cdp.eval(`(() => {
+      const stopBtn = document.getElementById('computer-use-emergency-stop');
+      const previewBtn = Array.from(document.querySelectorAll('[data-testid="computer-use-window-row"]')).find(r => (r.textContent || '').includes('Codex E2E Target Window'))?.querySelector('[data-testid="computer-use-preview-window"]');
+      return stopBtn?.textContent?.trim() === '紧急停止' && !stopBtn.disabled && previewBtn?.disabled === false;
+    })()`), "clearing emergency stop re-enables preview action", 8000);
+
+    // Grant & revoke allowlist
+    await session.cdp.eval(`(() => {
+      const row = Array.from(document.querySelectorAll('[data-testid="computer-use-window-row"]')).find(r => (r.textContent || '').includes('Codex E2E Target Window'));
+      row?.querySelector('[data-testid="computer-use-toggle-auth"]')?.click();
+    })()`);
+    await waitFor(() => session.cdp.eval(`document.querySelectorAll('#computer-use-allowlist [data-testid="computer-use-allowlist-row"]').length >= 1`), "allowlist row added", 10000);
+    await session.cdp.eval(`document.querySelector('#computer-use-allowlist [data-testid="computer-use-revoke-app"]')?.click()`);
+    await waitFor(() => session.cdp.eval(`document.querySelectorAll('#computer-use-allowlist [data-testid="computer-use-allowlist-row"]').length === 0`), "allowlist row revoked", 10000);
+
+    // 3) Direct stdio smoke on `codex-tauri.exe --computer-use-mcp`
+    const mcpResult = await new Promise((resolve, reject) => {
+      const mcp = spawn(opts.exe, ["--computer-use-mcp"], {
+        env: { ...process.env, CODEX_HOME: codexHome },
+        stdio: ["pipe", "pipe", "ignore"],
+      });
+      let out = "";
+      const timer = setTimeout(() => {
+        killPidTree(mcp.pid);
+        reject(new Error("Timeout waiting for --computer-use-mcp tools/list response"));
+      }, 10000);
+      mcp.stdout.on("data", (d) => {
+        out += d.toString("utf8");
+        const lines = out.split(/\r?\n/).filter(Boolean);
+        if (lines.length >= 2) {
+          clearTimeout(timer);
+          mcp.stdin.end();
+          killPidTree(mcp.pid);
+          try {
+            const initResp = JSON.parse(lines[0]);
+            const listResp = JSON.parse(lines[1]);
+            resolve({ initResp, listResp });
+          } catch (e) {
+            reject(e);
+          }
+        }
+      });
+      mcp.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2024-11-05" } }) + "\n");
+      mcp.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} }) + "\n");
+    });
+    const mcpToolNames = (mcpResult.listResp?.result?.tools || []).map(t => t.name);
+    assert.ok(mcpToolNames.includes("computer_use_list_windows"), `Missing computer_use_list_windows in ${JSON.stringify(mcpToolNames)}`);
+    assert.ok(!mcpToolNames.includes("computer_use_grant_app"), `MCP must never expose computer_use_grant_app: ${JSON.stringify(mcpToolNames)}`);
+
+    // 4) Appshots: Home -> Composer '+' -> Appshots -> target picker -> attachment PNG -> preview -> remove
+    await clickRail(session.cdp, "首页");
+    await session.cdp.eval(`document.querySelector('button.composer-icon-circle-btn[title="添加文件、照片或切换模式"]')?.click()`);
+    await waitFor(() => session.cdp.eval(`!!document.querySelector('[data-testid="appshots-menu-trigger"]')`), "Appshots menu item in Composer + menu", 5000);
+    await session.cdp.eval(`document.querySelector('[data-testid="appshots-menu-trigger"]')?.click()`);
+    await waitFor(() => session.cdp.eval(`!!document.getElementById('appshots-target-picker-dialog')`), "#appshots-target-picker-dialog open", 8000);
+
+    await waitFor(() => session.cdp.eval(`Array.from(document.querySelectorAll('[data-testid="appshots-target-item"]')).some(b => (b.getAttribute('data-title') || '').includes('Codex E2E Target Window'))`), "Codex E2E Target Window listed in Appshots picker", 12000);
+    await session.cdp.eval(`(() => {
+      const btn = Array.from(document.querySelectorAll('[data-testid="appshots-target-item"]')).find(b => (b.getAttribute('data-title') || '').includes('Codex E2E Target Window'));
+      btn?.click();
+    })()`);
+
+    let appshotThumb;
+    try {
+      appshotThumb = await waitFor(() => session.cdp.eval(`(() => {
+        const card = document.querySelector('.appshot-attachment[data-appshot-attachment="true"]');
+        const img = card?.querySelector('.appshot-transition img');
+        if (!card || !img) return null;
+        const src = img.getAttribute('src') || '';
+        if (!src.startsWith('data:image/png;base64,') || !img.complete || img.naturalWidth <= 50) return null;
+        return { width: img.naturalWidth, height: img.naturalHeight };
+      })()`), "Composer Appshot PNG attachment rendered", 15000);
+    } catch (err) {
+      const appDiag = await session.cdp.eval(`(() => ({
+        pickerOpen: !!document.getElementById('appshots-target-picker-dialog'),
+        pickerError: document.querySelector('[data-testid="appshots-target-error"]')?.textContent?.trim() ?? null,
+        toast: document.querySelector('.app-global-toast')?.textContent?.trim() ?? null,
+        cardCount: document.querySelectorAll('.appshot-attachment').length,
+        cardHtml: document.querySelector('.appshot-attachment')?.outerHTML?.slice(0, 300) ?? null,
+      }))()`);
+      throw new Error(`${err.message}; appDiag=${JSON.stringify(appDiag)}`);
+    }
+    await session.cdp.shot("j7-appshot-composer.png");
+
+    // Open preview modal and inspect accessibility text
+    await session.cdp.eval(`document.querySelector('.appshot-attachment[data-appshot-attachment="true"]')?.click()`);
+    await waitFor(() => session.cdp.eval(`!!document.querySelector('.appshot-preview[role="dialog"]')`), "Appshot preview dialog open", 5000);
+    const hasTextToggle = await session.cdp.eval(`!!document.querySelector('.appshot-preview button[aria-label="显示无障碍文本"]')`);
+    let previewContainsText = false;
+    if (hasTextToggle) {
+      await session.cdp.eval(`document.querySelector('.appshot-preview button[aria-label="显示无障碍文本"]')?.click()`);
+      const textBody = await waitFor(() => session.cdp.eval(`document.querySelector('.appshot-preview-viewport.appshot-preview-text-mode')?.textContent || null`), "Appshot preview text mode", 5000);
+      previewContainsText = textBody.includes("Codex E2E Target Window") || textBody.includes("E2E_TARGET_TEXT_BOX");
+      assert.equal(previewContainsText, true, `Appshot AX text missing target content: ${textBody.slice(0, 200)}`);
+    }
+    await session.cdp.eval(`document.querySelector('.appshot-preview button[aria-label="关闭图片预览"]')?.click()`);
+    await waitFor(() => session.cdp.eval(`!document.querySelector('.appshot-preview[role="dialog"]')`), "Appshot preview closed", 5000);
+
+    // Remove attachment chip and verify cleared
+    await session.cdp.eval(`document.querySelector('.appshot-attachment .appshot-remove')?.click()`);
+    await waitFor(() => session.cdp.eval(`document.querySelectorAll('.appshot-attachment[data-appshot-attachment="true"]').length === 0`), "Appshot attachment removed", 5000);
+
+    return {
+      targetPid,
+      targetRow,
+      cuPreview,
+      mcpToolsCount: mcpToolNames.length,
+      appshotThumb,
+      previewContainsText,
+    };
+  });
 } finally {
+  if (targetWinChild?.pid) {
+    killPidTree(targetWinChild.pid);
+    targetWinChild = null;
+  }
   if (session) {
     report.consoleErrors.push(...session.cdp.consoleErrors);
     report.uncaughtExceptions.push(...session.cdp.uncaughtExceptions);

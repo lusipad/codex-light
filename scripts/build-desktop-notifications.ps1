@@ -19,9 +19,12 @@ $appshotLibrary = Join-Path $output 'appshots.lib'
 $entrySource = Join-Path $repository 'src-tauri/native/appshots_entry_native.cpp'
 $entryObject = Join-Path $output 'appshots_entry_native.obj'
 $entryLibrary = Join-Path $output 'appshots_entry_native.lib'
+$cuSource = Join-Path $repository 'src-tauri/native/computer_use.cpp'
+$cuObject = Join-Path $output 'computer_use.obj'
+$cuLibrary = Join-Path $output 'computer_use.lib'
 # Paths originate from this checked-out repository and OUT_DIR; cmd quoting is
 # needed for MSVC's vcvars environment, never accept application/user content here.
-if (($source + $object + $library + $fontSource + $fontObject + $fontLibrary + $appshotSource + $appshotObject + $appshotLibrary + $entrySource + $entryObject + $entryLibrary + $vcvars).Contains('"')) { throw 'Build paths cannot contain double quotes' }
+if (($source + $object + $library + $fontSource + $fontObject + $fontLibrary + $appshotSource + $appshotObject + $appshotLibrary + $entrySource + $entryObject + $entryLibrary + $cuSource + $cuObject + $cuLibrary + $vcvars).Contains('"')) { throw 'Build paths cannot contain double quotes' }
 $batch = Join-Path $output 'build-desktop-notifications.cmd'
 # C++/WinRT needs the standard C++20 coroutine path: MSVC 14.51 rejects
 # its C++17 fallback to experimental/coroutine. Keep both compiles aligned.
@@ -63,6 +66,10 @@ if errorlevel 1 exit /b %errorlevel%
 cl.exe /nologo /std:c++20 /EHsc /O2 /MD /utf-8 /c "$entrySource" /Fo"$entryObject"
 if errorlevel 1 exit /b %errorlevel%
 lib.exe /nologo /OUT:"$entryLibrary" "$entryObject"
+if errorlevel 1 exit /b %errorlevel%
+cl.exe /nologo /std:c++20 /EHsc /O2 /MD /utf-8 /c "$cuSource" /Fo"$cuObject"
+if errorlevel 1 exit /b %errorlevel%
+lib.exe /nologo /OUT:"$cuLibrary" "$cuObject"
 if errorlevel 1 exit /b %errorlevel%
 $testCommands
 exit /b %errorlevel%

@@ -2,19 +2,27 @@
 //! opaque flights and confirmed service identities, never native window handles.
 use crate::{
     appshots_entry::{Hotkey, PrimaryWindow, Registration, Route, Scope, State as EntryState},
+    appshots_host::{self, CaptureTarget, HostCapture, HostError},
     appshots_preferences,
     appshots_runtime::{
         AppshotsRuntime, HandoffContext, RuntimeConfiguration, RuntimeError, RuntimeEvent,
     },
+    appshots_target::{
+        list_capturable_targets, read_target_metadata, CaptureTargetWindow, TargetMetadata,
+    },
+    appshots_worker::WorkerError,
     chatgpt_service::ServiceIdentity,
     AppState,
 };
 use base64::{engine::general_purpose::STANDARD, Engine};
-use serde::Deserialize;
+use serde::{de, Deserialize, Deserializer};
 use serde_json::{json, Value};
-use std::sync::{
-    atomic::{AtomicBool, AtomicU64, Ordering},
-    Arc, Mutex,
+use std::{
+    sync::{
+        atomic::{AtomicBool, AtomicU64, Ordering},
+        Arc, Mutex,
+    },
+    time::Duration,
 };
 use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
 use uuid::Uuid;
@@ -517,13 +525,13 @@ fn replace_hotkey(
     candidate.hotkey = hotkey;
     let result = configure(candidate.clone())
         .map(|_| ())
-        .map_err(|error| format!("应用快照注册失败：{error:?}"))
+        .map_err(|error| format!("应用快照注册失败：{error}"))
         .and_then(|_| current())
         .and_then(|_| persist());
     if let Err(error) = result {
         return match configure(old.clone()) {
             Ok(_) => Err(error),
-            Err(restore) => Err(format!("{error}；旧注册恢复失败：{restore:?}")),
+            Err(restore) => Err(format!("{error}；旧注册恢复失败：{restore}")),
         };
     }
     // A committed global preference is retained even if the owner is now stale.
@@ -743,6 +751,112 @@ fn metadata(value: &crate::appshots_target::TargetMetadata) -> Value {
     json!({"appName":value.display_name,"bundleIdentifier":value.app_identifier,"windowTitle":value.window_title})
 }
 
+fn deserialize_u64_id<'de, D>(deserializer: D) -> Result<u64, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    struct U64IdVisitor;
+
+    impl<'de> de::Visitor<'de> for U64IdVisitor {
+        type Value = u64;
+
+        fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            formatter.write_str("a positive 64-bit unsigned integer or decimal string")
+        }
+
+        fn visit_u64<E>(self, value: u64) -> Result<u64, E>
+        where
+            E: de::Error,
+        {
+            Ok(value)
+        }
+
+        fn visit_str<E>(self, value: &str) -> Result<u64, E>
+        where
+            E: de::Error,
+        {
+            let trimmed = value.trim();
+            if trimmed.is_empty() || !trimmed.bytes().all(|byte| byte.is_ascii_digit()) {
+                return Err(E::custom("invalid decimal u64"));
+            }
+            trimmed.parse::<u64>().map_err(E::custom)
+        }
+    }
+
+    deserializer.deserialize_any(U64IdVisitor)
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CaptureTargetRequest {
+    #[serde(deserialize_with = "deserialize_u64_id")]
+    pub hwnd: u64,
+    pub pid: u32,
+    #[serde(deserialize_with = "deserialize_u64_id")]
+    pub creation_time: u64,
+}
+
+fn validate_capture_target(
+    request: &CaptureTargetRequest,
+    self_pid: u32,
+) -> Result<CaptureTarget, String> {
+    if request.hwnd == 0 || request.pid == 0 || request.creation_time == 0 {
+        return Err("目标窗口参数无效。".into());
+    }
+    if request.pid == self_pid {
+        return Err("不能截取 Codex 自身窗口，请选择其他应用窗口。".into());
+    }
+    Ok(CaptureTarget {
+        hwnd: request.hwnd,
+        pid: request.pid,
+        process_creation_time: request.creation_time,
+    })
+}
+
+fn format_host_error(error: HostError) -> String {
+    match error {
+        HostError::InvalidTarget => "目标窗口标识无效。".into(),
+        HostError::InvalidOutput => "应用快照临时输出目录不可用。".into(),
+        HostError::Unavailable => "无法启动应用快照捕获工作进程。".into(),
+        HostError::Transport | HostError::InvalidResponse | HostError::ResponseTooLarge => {
+            "应用快照工作进程通信失败，请重试。".into()
+        }
+        HostError::InvalidImage => "捕获到的窗口图像无效或已损坏。".into(),
+        HostError::Cancelled => "应用快照已取消。".into(),
+        HostError::TimedOut => "捕获目标窗口超时，请确认窗口未最小化或阻塞后重试。".into(),
+        HostError::ReapFailed => "应用快照工作进程未能正常退出。".into(),
+        HostError::CleanupFailed => "应用快照临时文件清理失败。".into(),
+        HostError::Worker(worker) => match worker {
+            WorkerError::TargetChanged => "目标窗口已关闭或进程已变化，请刷新窗口列表后重试。".into(),
+            WorkerError::PermissionDenied => "权限不足，无法捕获该窗口（例如管理员权限进程）。".into(),
+            WorkerError::Unsupported => "当前系统或窗口不支持图形捕获。".into(),
+            WorkerError::FrameTimeout => "等待窗口画面超时，请确认窗口可见后重试。".into(),
+            WorkerError::InvalidRequest
+            | WorkerError::RequestTooLarge
+            | WorkerError::InputError => "应用快照请求参数无效。".into(),
+            WorkerError::CaptureFailed
+            | WorkerError::OutputFailed
+            | WorkerError::InvalidNativeResult => "捕获目标窗口失败，请确认窗口未最小化后重试。".into(),
+        },
+    }
+}
+
+fn manual_capture_payload(
+    target: &TargetMetadata,
+    capture: HostCapture,
+    requested_at: String,
+) -> Value {
+    json!({
+        "id": capture.request_id,
+        "metadata": metadata(target),
+        "imageDataUrl": format!("data:image/png;base64,{}", STANDARD.encode(capture.png)),
+        "axTree": capture.capture.text,
+        "width": capture.capture.width,
+        "height": capture.capture.height,
+        "requestedAt": requested_at,
+    })
+}
+
 fn failure_payload(id: Option<Uuid>, error: crate::appshots_runtime::RuntimeFailure) -> Value {
     // Target lookup fails before Route has introduced its flight to the renderer.
     // Keep that error visible instead of sending an unknown ID it must discard.
@@ -751,7 +865,7 @@ fn failure_payload(id: Option<Uuid>, error: crate::appshots_runtime::RuntimeFail
     } else {
         id
     };
-    json!({"type":"failed","id":id.map(|value|value.to_string()),"message":format!("应用快照失败：{error:?}")})
+    json!({"type":"failed","id":id.map(|value|value.to_string()),"message":format!("应用快照失败：{error}")})
 }
 
 impl AppshotsBridge {
@@ -903,12 +1017,18 @@ pub(crate) async fn appshots_entry_configure(
                 || event_app.state::<AppState>().chatgpt_service.generation() != event_identity.generation { return; }
             let payload = match event {
                 RuntimeEvent::State(value) => state_payload(&value),
-                RuntimeEvent::Route { id, scope, route, capture_generation, metadata: target, .. } => json!({"type":"route","id":id.to_string(),"captureGeneration":capture_generation,
-                    "account":scope.account,"composer":scope.composer,"route":match route {Route::Current=>"current",Route::NewChat=>"new-chat",Route::Skip=>"skip"},
-                    "metadata":metadata(&target),"requestedAt":chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis,true)}),
-                RuntimeEvent::CaptureReady { id, scope, capture_generation, metadata: target, capture, .. } => json!({"type":"capture","id":id.to_string(),"captureGeneration":capture_generation,
-                    "account":scope.account,"composer":scope.composer,"metadata":metadata(&target),
-                    "imageDataUrl":format!("data:image/png;base64,{}",STANDARD.encode(capture.png)),"axTree":capture.capture.text}),
+                RuntimeEvent::Route { id, scope, route, capture_generation, origin, metadata: target } => {
+                    if origin != "main" { return; }
+                    json!({"type":"route","id":id.to_string(),"captureGeneration":capture_generation,
+                        "account":scope.account,"composer":scope.composer,"route":match route {Route::Current=>"current",Route::NewChat=>"new-chat",Route::Skip=>"skip"},
+                        "metadata":metadata(&target),"requestedAt":chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis,true)})
+                }
+                RuntimeEvent::CaptureReady { id, scope, capture_generation, origin, metadata: target, capture } => {
+                    if origin != "main" { return; }
+                    json!({"type":"capture","id":id.to_string(),"requestId":capture.request_id,"captureGeneration":capture_generation,
+                        "account":scope.account,"composer":scope.composer,"metadata":metadata(&target),
+                        "imageDataUrl":format!("data:image/png;base64,{}",STANDARD.encode(capture.png)),"axTree":capture.capture.text})
+                }
                 RuntimeEvent::Retired { id } => json!({"type":"retired","id":id.to_string()}),
                 RuntimeEvent::Failed { id, error } => failure_payload(id, error),
             };
@@ -927,7 +1047,7 @@ pub(crate) async fn appshots_entry_configure(
             // This requires an independent Work projection, not the Appshots gate.
             work_allowed:request.work_allowed,
         };
-        let result = runtime.configure(config.clone()).map_err(|e| format!("应用快照注册失败：{e:?}"))?;
+        let result = runtime.configure(config.clone()).map_err(|e| format!("应用快照注册失败：{e}"))?;
         *slot = Some(Session {revision,identity,runtime,config});
         let mut payload = context_payload(&result, &slot.as_ref().unwrap().config);
         payload["introAccepted"] = json!(intro_accepted);
@@ -1075,6 +1195,51 @@ pub(crate) async fn appshots_entry_decline(
     request: FlightRequest,
 ) -> Result<Value, String> {
     flight_action(app, window, bridge.inner().clone(), request, "decline").await
+}
+
+/// Enumerate capturable visible top-level application windows (excluding Codex itself).
+/// Local manual capture does not require a ChatGPT account or remote feature gate.
+#[tauri::command]
+pub async fn appshots_list_targets(
+    window: WebviewWindow,
+) -> Result<Vec<CaptureTargetWindow>, String> {
+    require_main(&window)?;
+    tauri::async_runtime::spawn_blocking(list_capturable_targets)
+        .await
+        .map_err(|e| format!("读取可捕获窗口列表失败：{e}"))?
+        .map_err(|e| e.message().to_owned())
+}
+
+/// Manually capture a selected window via the isolated `--appshots-worker` pipeline
+/// (WGC PNG + UIA accessibility text) and immediately remove temporary files.
+#[tauri::command]
+pub async fn appshots_capture_target(
+    app: AppHandle,
+    window: WebviewWindow,
+    request: CaptureTargetRequest,
+) -> Result<Value, String> {
+    require_main(&window)?;
+    let target = validate_capture_target(&request, std::process::id())?;
+    let target_meta = tauri::async_runtime::spawn_blocking(move || read_target_metadata(target))
+        .await
+        .map_err(|e| format!("验证目标窗口失败：{e}"))?
+        .map_err(|e| e.message().to_owned())?;
+    let root = app
+        .path()
+        .app_cache_dir()
+        .map_err(|e| e.to_string())?
+        .join("appshots");
+    let create_root = root.clone();
+    tauri::async_runtime::spawn_blocking(move || std::fs::create_dir_all(&create_root))
+        .await
+        .map_err(|e| format!("无法准备应用快照缓存目录：{e}"))?
+        .map_err(|e| format!("无法创建应用快照临时目录：{e}"))?;
+    let (_cancel_tx, cancel_rx) = tokio::sync::oneshot::channel();
+    let capture = appshots_host::capture_target(target, &root, Duration::from_secs(12), cancel_rx)
+        .await
+        .map_err(format_host_error)?;
+    let requested_at = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+    Ok(manual_capture_payload(&target_meta, capture, requested_at))
 }
 
 #[cfg(test)]
@@ -1748,5 +1913,122 @@ mod tests {
             .as_str()
             .unwrap()
             .contains("应用快照失败"));
+    }
+
+    #[test]
+    fn manual_capture_request_preserves_64bit_filetime_strings_and_rejects_invalid_inputs() {
+        // Year-2026 Windows FILETIME exceeds JS Number.MAX_SAFE_INTEGER (9_007_199_254_740_991).
+        let exact_filetime: u64 = 134_000_000_000_123_457;
+        let parsed: CaptureTargetRequest = serde_json::from_value(json!({
+            "hwnd": "196844",
+            "pid": 4321,
+            "creationTime": exact_filetime.to_string(),
+        }))
+        .expect("decimal strings should parse losslessly");
+        assert_eq!(parsed.hwnd, 196_844);
+        assert_eq!(parsed.pid, 4321);
+        assert_eq!(parsed.creation_time, exact_filetime);
+
+        // Numeric u64 inputs remain accepted for small test fixtures.
+        let numeric: CaptureTargetRequest = serde_json::from_value(json!({
+            "hwnd": 100,
+            "pid": 200,
+            "creationTime": 300,
+        }))
+        .expect("u64 integer fields should also parse");
+        assert_eq!((numeric.hwnd, numeric.pid, numeric.creation_time), (100, 200, 300));
+
+        // Reject malformed strings, negatives, overflow, and unknown fields.
+        for bad in [
+            json!({"hwnd": "", "pid": 1, "creationTime": "1"}),
+            json!({"hwnd": "-5", "pid": 1, "creationTime": "1"}),
+            json!({"hwnd": "0x10", "pid": 1, "creationTime": "1"}),
+            json!({"hwnd": "1", "pid": 1, "creationTime": "99999999999999999999999"}),
+            json!({"hwnd": "1", "pid": 1, "creationTime": "1", "extra": true}),
+        ] {
+            assert!(
+                serde_json::from_value::<CaptureTargetRequest>(bad).is_err(),
+                "invalid manual capture payload must fail deserialization"
+            );
+        }
+    }
+
+    #[test]
+    fn manual_capture_validation_rejects_zero_fields_and_self_pid() {
+        let self_pid = 8888;
+        for invalid in [
+            CaptureTargetRequest { hwnd: 0, pid: 10, creation_time: 10 },
+            CaptureTargetRequest { hwnd: 10, pid: 0, creation_time: 10 },
+            CaptureTargetRequest { hwnd: 10, pid: 10, creation_time: 0 },
+            CaptureTargetRequest { hwnd: 10, pid: self_pid, creation_time: 10 },
+        ] {
+            assert!(validate_capture_target(&invalid, self_pid).is_err());
+        }
+        let ok = validate_capture_target(
+            &CaptureTargetRequest {
+                hwnd: 12345,
+                pid: 6789,
+                creation_time: 134_000_000_000_123_457,
+            },
+            self_pid,
+        )
+        .expect("distinct non-zero target should validate");
+        assert_eq!(
+            (ok.hwnd, ok.pid, ok.process_creation_time),
+            (12345, 6789, 134_000_000_000_123_457)
+        );
+    }
+
+    #[test]
+    fn manual_capture_payload_emits_expected_renderer_contract() {
+        use crate::appshots_worker::{TextSource, TextStatus, WorkerCapture};
+        let target_meta = TargetMetadata {
+            app_identifier: r"process:C:\Windows\System32\notepad.exe".into(),
+            display_name: "notepad".into(),
+            window_title: Some("notes.txt - 记事本".into()),
+        };
+        let capture = HostCapture {
+            request_id: "req-manual-1".into(),
+            png: vec![0x89, b'P', b'N', b'G'],
+            capture: WorkerCapture {
+                width: 640,
+                height: 480,
+                text_status: TextStatus::AvailableUnknownExtent,
+                text_source: TextSource::TextPattern,
+                text: Some("Hello from Notepad".into()),
+            },
+        };
+        let payload = manual_capture_payload(
+            &target_meta,
+            capture,
+            "2026-11-29T10:00:00.000Z".into(),
+        );
+        assert_eq!(payload["id"], "req-manual-1");
+        assert_eq!(payload["metadata"]["appName"], "notepad");
+        assert_eq!(
+            payload["metadata"]["bundleIdentifier"],
+            r"process:C:\Windows\System32\notepad.exe"
+        );
+        assert_eq!(payload["metadata"]["windowTitle"], "notes.txt - 记事本");
+        assert_eq!(
+            payload["imageDataUrl"],
+            format!("data:image/png;base64,{}", STANDARD.encode([0x89, b'P', b'N', b'G']))
+        );
+        assert_eq!(payload["axTree"], "Hello from Notepad");
+        assert_eq!(payload["width"], 640);
+        assert_eq!(payload["height"], 480);
+        assert_eq!(payload["requestedAt"], "2026-11-29T10:00:00.000Z");
+    }
+
+    #[test]
+    fn host_error_and_runtime_display_formatters_cover_failure_modes() {
+        assert!(format_host_error(HostError::TimedOut).contains("超时"));
+        assert!(format_host_error(HostError::Worker(WorkerError::PermissionDenied)).contains("权限"));
+        assert!(format_host_error(HostError::Worker(WorkerError::TargetChanged)).contains("刷新"));
+        assert!(format_host_error(HostError::Worker(WorkerError::CaptureFailed)).contains("失败"));
+        assert_eq!(RuntimeError::NativeStart(87).to_string(), "NativeStart(87)");
+        assert!(RuntimeError::Cleanup(Arc::new(HostError::CleanupFailed))
+            .to_string()
+            .contains("Cleanup"));
     }
 }

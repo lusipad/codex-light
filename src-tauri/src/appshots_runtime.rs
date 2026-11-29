@@ -40,6 +40,17 @@ pub(crate) enum RuntimeFailure {
     Cleanup(Arc<HostError>),
 }
 
+impl std::fmt::Display for RuntimeFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Native(code) => write!(f, "原生热键或窗口监听错误（错误码 {code}）"),
+            Self::Target(error) => f.write_str(error.message()),
+            Self::Capture(error) => write!(f, "窗口捕获失败（{error:?}）"),
+            Self::Cleanup(error) => write!(f, "捕获清理失败（{error:?}）"),
+        }
+    }
+}
+
 pub(crate) enum RuntimeEvent {
     State(State),
     Route {
@@ -73,6 +84,17 @@ pub(crate) enum RuntimeError {
     OwnerPanicked,
     NativeStart(u32),
     Cleanup(Arc<HostError>),
+}
+
+impl std::fmt::Display for RuntimeError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Closed => f.write_str("Closed"),
+            Self::OwnerPanicked => f.write_str("OwnerPanicked"),
+            Self::NativeStart(code) => write!(f, "NativeStart({code})"),
+            Self::Cleanup(error) => write!(f, "Cleanup({error:?})"),
+        }
+    }
 }
 
 pub(crate) struct HandoffContext {
@@ -109,6 +131,7 @@ enum Command {
         RuntimeConfiguration,
         mpsc::Sender<Result<State, RuntimeError>>,
     ),
+    #[cfg(test)]
     Claim(
         Uuid,
         String,
@@ -133,6 +156,7 @@ enum Command {
         Scope,
         mpsc::Sender<Result<bool, RuntimeError>>,
     ),
+    #[cfg(test)]
     Handoff(
         Uuid,
         String,
@@ -187,9 +211,6 @@ impl AppshotsRuntime {
     pub fn state(&self) -> Result<State, RuntimeError> {
         self.request(Command::ReadState)
     }
-    pub fn claim(&self, id: Uuid, origin: String, scope: Scope) -> Result<bool, RuntimeError> {
-        self.request(|reply| Command::Claim(id, origin, scope, reply))
-    }
     pub fn claim_route(
         &self,
         id: Uuid,
@@ -216,15 +237,6 @@ impl AppshotsRuntime {
     }
     pub fn decline(&self, id: Uuid, origin: String, scope: Scope) -> Result<bool, RuntimeError> {
         self.request(|reply| Command::Decline(id, origin, scope, reply))
-    }
-    pub fn handoff_new_chat(
-        &self,
-        id: Uuid,
-        origin: String,
-        from: Scope,
-        to: Scope,
-    ) -> Result<bool, RuntimeError> {
-        self.request(|reply| Command::Handoff(id, origin, from, to, reply))
     }
     pub fn handoff_context(
         &self,
@@ -506,11 +518,13 @@ impl Owner {
                 Command::Configure(_, reply) | Command::ReadState(reply) => {
                     let _ = reply.send(Err(error));
                 }
-                Command::Claim(_, _, _, reply)
-                | Command::Reserve(_, _, _, reply)
+                #[cfg(test)]
+                Command::Claim(_, _, _, reply) | Command::Handoff(_, _, _, _, reply) => {
+                    let _ = reply.send(Err(error));
+                }
+                Command::Reserve(_, _, _, reply)
                 | Command::Commit(_, _, _, reply)
-                | Command::Decline(_, _, _, reply)
-                | Command::Handoff(_, _, _, _, reply) => {
+                | Command::Decline(_, _, _, reply) => {
                     let _ = reply.send(Err(error));
                 }
                 Command::HandoffContext(_, _, _, reply) => {
@@ -555,6 +569,7 @@ impl Owner {
                 let result = self.configure(config);
                 let _ = reply.send(result);
             }
+            #[cfg(test)]
             Command::Claim(id, origin, scope, reply) => {
                 let accepted = self.claim(id, &origin, &scope);
                 let _ = reply.send(Ok(accepted));
@@ -601,6 +616,7 @@ impl Owner {
                 }
                 let _ = reply.send(self.health().map(|_| accepted));
             }
+            #[cfg(test)]
             Command::Handoff(id, origin, from, to, reply) => {
                 let generation = self
                     .config
@@ -686,7 +702,11 @@ impl Owner {
                 }
                 self.state();
             }
-            EntryEvent::Reset { input_epoch, .. } => {
+            EntryEvent::Reset {
+                input_epoch,
+                reason,
+            } => {
+                let _reset_reason = reason.as_str();
                 if input_epoch > self.controller.state().input_epoch {
                     self.controller.input_reset(self.generation, input_epoch);
                     self.retire();

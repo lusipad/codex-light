@@ -9,6 +9,10 @@ fn main() {
         codex_tauri_lib::schedule_mcp::run_stdio();
         return;
     }
+    if std::env::args().nth(1).as_deref() == Some(codex_tauri_lib::computer_use::ARGUMENT) {
+        codex_tauri_lib::computer_use::run_stdio();
+        return;
+    }
     std::panic::set_hook(Box::new(|info| {
         let msg = format!("Codex Light Crash: {}\n", info);
         let log_path = dirs::home_dir()

@@ -1134,6 +1134,7 @@ export const ComposerBox: React.FC<ComposerBoxProps> = ({
                     <button
                       type="button"
                       role="menuitem"
+                      data-testid="appshots-menu-trigger"
                       className="popover-menu-item"
                       onClick={() => {
                         closeComposerMenu();
@@ -1142,7 +1143,7 @@ export const ComposerBox: React.FC<ComposerBoxProps> = ({
                     >
                       <div className="popover-item-header">
                         <CameraIcon size={14} />
-                        <span className="popover-item-title">截屏（主屏幕）</span>
+                        <span className="popover-item-title">应用快照</span>
                       </div>
                     </button>
                   )}

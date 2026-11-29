@@ -1,13 +1,368 @@
-import React from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import { tauriInvoke } from "../bridge";
 import { useAppshotsSettings } from "../useAppshotsSettings";
 import { AppshotsSettingsView } from "./AppshotsSettings";
 
+interface ComputerUseAuthorizedApp {
+  appId: string;
+  processName: string;
+  displayName: string;
+  grantedAt: string;
+}
+
+interface ComputerUseServiceInfo {
+  engine: string;
+  protocolVersion: number;
+  platform: string;
+  supported: boolean;
+  emergencyStopped: boolean;
+  callerElevated: boolean;
+  callerIntegrity: string;
+  authorizedApps: ComputerUseAuthorizedApp[];
+  capabilities: string[];
+}
+
+interface ComputerUseWindowRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+interface ComputerUseWindowInfo {
+  hwnd: string;
+  pid: number;
+  creationTime: string;
+  processName: string;
+  processPath: string;
+  appId: string;
+  title: string;
+  rect: ComputerUseWindowRect;
+  elevated: boolean;
+  authorized: boolean;
+}
+
+interface ComputerUseUiaElement {
+  index: number;
+  controlType: string;
+  name: string;
+  automationId: string;
+  value: string | null;
+  isPassword: boolean;
+  isEnabled: boolean;
+  isOffscreen: boolean;
+  rect: ComputerUseWindowRect;
+}
+
+interface ComputerUseWindowState {
+  window: ComputerUseWindowInfo;
+  width: number;
+  height: number;
+  captureSource: string;
+  screenshotDataUrl: string | null;
+  elements: ComputerUseUiaElement[];
+  truncated: boolean;
+}
+
 export function ComputerUseSettings({ onManagePlugins }: { onManagePlugins: () => void }) {
-  return <div className="settings-scroll-container settings-general-content"><div className="card-section">
-    <p role="status">尚未连接电脑操控的原生权限和应用控制服务，无法读取可操控应用及授权状态。</p>
-    <p className="card-subtitle-desc">可在插件设置中查看和管理已安装插件。安装插件后的操控能力仍需对应主机工具与权限支持。</p>
-    <button type="button" className="secondary-btn" onClick={onManagePlugins}>管理插件</button>
-  </div></div>;
+  const [info, setInfo] = useState<ComputerUseServiceInfo | null>(null);
+  const [windows, setWindows] = useState<ComputerUseWindowInfo[]>([]);
+  const [preview, setPreview] = useState<ComputerUseWindowState | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [busyAction, setBusyAction] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const mounted = useRef(true);
+
+  const refresh = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const [nextInfo, nextWindows] = await Promise.all([
+        tauriInvoke<ComputerUseServiceInfo>("computer_use_service_info"),
+        tauriInvoke<ComputerUseWindowInfo[]>("computer_use_list_windows", { includeSelf: false }),
+      ]);
+      if (!mounted.current) return;
+      setInfo(nextInfo);
+      setWindows(Array.isArray(nextWindows) ? nextWindows : []);
+    } catch (err) {
+      if (!mounted.current) return;
+      setError(`读取电脑操控原生引擎状态失败：${String(err)}`);
+    } finally {
+      if (mounted.current) setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    mounted.current = true;
+    void refresh();
+    return () => {
+      mounted.current = false;
+    };
+  }, [refresh]);
+
+  const handleToggleEmergencyStop = async () => {
+    if (busyAction || !info) return;
+    setBusyAction("stop");
+    setError(null);
+    try {
+      const next = await tauriInvoke<ComputerUseServiceInfo>(
+        info.emergencyStopped ? "computer_use_clear_stop" : "computer_use_emergency_stop",
+      );
+      if (!mounted.current) return;
+      setInfo(next);
+      if (next.emergencyStopped) setPreview(null);
+    } catch (err) {
+      if (mounted.current) setError(`切换紧急停止状态失败：${String(err)}`);
+    } finally {
+      if (mounted.current) setBusyAction(null);
+    }
+  };
+
+  const handleGrantApp = async (win: ComputerUseWindowInfo) => {
+    if (busyAction || win.elevated) return;
+    setBusyAction(`grant:${win.appId}`);
+    setError(null);
+    try {
+      const apps = await tauriInvoke<ComputerUseAuthorizedApp[]>("computer_use_grant_app", {
+        appId: win.appId,
+        processName: win.processName,
+        displayName: win.processName.replace(/\.exe$/i, "") || win.processName,
+      });
+      if (!mounted.current) return;
+      setInfo(prev => (prev ? { ...prev, authorizedApps: apps } : prev));
+      const allowed = new Set(apps.map(a => a.appId));
+      setWindows(prev => prev.map(item => ({ ...item, authorized: !item.elevated && allowed.has(item.appId) })));
+    } catch (err) {
+      if (mounted.current) setError(`授权应用失败：${String(err)}`);
+    } finally {
+      if (mounted.current) setBusyAction(null);
+    }
+  };
+
+  const handleRevokeApp = async (appId: string) => {
+    if (busyAction) return;
+    setBusyAction(`revoke:${appId}`);
+    setError(null);
+    try {
+      const apps = await tauriInvoke<ComputerUseAuthorizedApp[]>("computer_use_revoke_app", { appId });
+      if (!mounted.current) return;
+      setInfo(prev => (prev ? { ...prev, authorizedApps: apps } : prev));
+      const allowed = new Set(apps.map(a => a.appId));
+      setWindows(prev => prev.map(item => ({ ...item, authorized: !item.elevated && allowed.has(item.appId) })));
+    } catch (err) {
+      if (mounted.current) setError(`撤销授权失败：${String(err)}`);
+    } finally {
+      if (mounted.current) setBusyAction(null);
+    }
+  };
+
+  const handlePreviewWindow = async (win: ComputerUseWindowInfo) => {
+    if (busyAction || win.elevated || info?.emergencyStopped) return;
+    setBusyAction(`preview:${win.hwnd}`);
+    setError(null);
+    try {
+      const state = await tauriInvoke<ComputerUseWindowState>("computer_use_get_window_state", {
+        window: { hwnd: win.hwnd, pid: win.pid, creationTime: win.creationTime },
+        includeScreenshot: true,
+        includeUia: true,
+      });
+      if (!mounted.current) return;
+      setPreview(state);
+    } catch (err) {
+      if (mounted.current) setError(`读取窗口状态失败：${String(err)}`);
+    } finally {
+      if (mounted.current) setBusyAction(null);
+    }
+  };
+
+  const statusText = loading && !info
+    ? "正在检测 Win32/UIA 原生电脑操控引擎…"
+    : !info
+      ? "尚未连接电脑操控原生服务，无法读取可操控应用及授权状态。"
+      : info.emergencyStopped
+        ? `引擎已紧急停止（${info.engine} · 协议 v${info.protocolVersion}），全部自动化读写操作均已阻断。`
+        : `原生引擎已就绪（${info.engine} · 协议 v${info.protocolVersion} · 当前权限 ${info.callerIntegrity}），已授权 ${info.authorizedApps.length} 个应用。`;
+
+  return (
+    <div className="settings-scroll-container settings-general-content" data-testid="computer-use-settings">
+      <div className="card-section">
+        <h3>原生引擎与安全控制</h3>
+        <div className="settings-row">
+          <div>
+            <strong>Win32 / UIA 桌面操控引擎</strong>
+            <p id="computer-use-status" role="status" className="card-subtitle-desc">{statusText}</p>
+          </div>
+          <div style={{ display: "flex", alignItems: "center", gap: 8, flexShrink: 0, flexWrap: "wrap" }}>
+            <button
+              id="computer-use-refresh-windows"
+              type="button"
+              className="secondary-btn-sm"
+              disabled={loading || busyAction !== null}
+              onClick={() => void refresh()}
+            >
+              {loading ? "刷新中…" : "刷新窗口"}
+            </button>
+            {info && (
+              <button
+                id="computer-use-emergency-stop"
+                type="button"
+                className="secondary-btn-sm"
+                disabled={busyAction !== null}
+                onClick={() => void handleToggleEmergencyStop()}
+                style={info.emergencyStopped ? undefined : { color: "var(--accent-red, #ef4444)" }}
+              >
+                {info.emergencyStopped ? "恢复操控" : "紧急停止"}
+              </button>
+            )}
+            <button
+              id="computer-use-manage-plugins"
+              type="button"
+              className="secondary-btn-sm"
+              onClick={onManagePlugins}
+            >
+              管理插件
+            </button>
+          </div>
+        </div>
+        {error && (
+          <div role="alert" className="error-banner" style={{ marginTop: 12 }}>
+            <span>{error}</span>
+          </div>
+        )}
+      </div>
+
+      <div className="card-section" id="computer-use-allowlist">
+        <h3>已授权应用白名单</h3>
+        {!info || info.authorizedApps.length === 0 ? (
+          <p className="card-subtitle-desc">
+            默认拒绝所有写操作（点击 / 按键 / 键入）。请在下方窗口列表中手动批准需要操控的普通权限应用；提权或高完整性窗口始终被拦截（WINDOWS_ELEVATED_TARGET_BLOCKED）。
+          </p>
+        ) : (
+          info.authorizedApps.map(app => (
+            <div
+              key={app.appId}
+              className="settings-row"
+              data-testid="computer-use-allowlist-row"
+              data-app-id={app.appId}
+            >
+              <div>
+                <strong>{app.displayName}</strong>
+                <p className="card-subtitle-desc">{app.processName} · {app.appId}</p>
+              </div>
+              <button
+                type="button"
+                className="secondary-btn-sm"
+                data-testid="computer-use-revoke-app"
+                disabled={busyAction !== null}
+                onClick={() => void handleRevokeApp(app.appId)}
+              >
+                撤销
+              </button>
+            </div>
+          ))
+        )}
+      </div>
+
+      <div className="card-section" id="computer-use-window-list">
+        <h3>当前可见窗口实时探测（{windows.length}）</h3>
+        {windows.length === 0 ? (
+          <p className="card-subtitle-desc">当前未检测到其他可枚举的可见桌面窗口，可点击上方「刷新窗口」重新扫描。</p>
+        ) : (
+          windows.slice(0, 20).map(win => (
+            <div
+              key={`${win.hwnd}:${win.pid}:${win.creationTime}`}
+              className="settings-row"
+              data-testid="computer-use-window-row"
+              data-hwnd={String(win.hwnd)}
+              data-elevated={String(win.elevated)}
+            >
+              <div>
+                <strong>{win.title}</strong>
+                <p className="card-subtitle-desc">
+                  {win.processName} · {win.rect.width}×{win.rect.height}
+                  {win.elevated ? " · 提权窗口（已拦截输入）" : win.authorized ? " · 已授权" : " · 未授权"}
+                </p>
+              </div>
+              <div style={{ display: "flex", alignItems: "center", gap: 8, flexShrink: 0 }}>
+                <button
+                  type="button"
+                  className="secondary-btn-sm"
+                  data-testid="computer-use-preview-window"
+                  disabled={win.elevated || info?.emergencyStopped || busyAction !== null}
+                  title={win.elevated ? "WINDOWS_ELEVATED_TARGET_BLOCKED：提权窗口已拒绝访问" : "捕获截图与 UIA 控件树预览"}
+                  onClick={() => void handlePreviewWindow(win)}
+                >
+                  {busyAction === `preview:${win.hwnd}` ? "读取中…" : "预览"}
+                </button>
+                <button
+                  type="button"
+                  className="secondary-btn-sm"
+                  data-testid="computer-use-toggle-auth"
+                  disabled={win.elevated || busyAction !== null}
+                  title={win.elevated ? "提权窗口不可授权" : win.authorized ? "从白名单撤销" : "批准此应用执行操控"}
+                  onClick={() => void (win.authorized ? handleRevokeApp(win.appId) : handleGrantApp(win))}
+                >
+                  {win.elevated ? "已拦截" : win.authorized ? "撤销" : "授权"}
+                </button>
+              </div>
+            </div>
+          ))
+        )}
+      </div>
+
+      {preview && (
+        <div className="card-section" id="computer-use-preview" data-testid="computer-use-preview">
+          <h3>
+            <span>窗口状态预览：{preview.window.title}</span>
+            <button
+              type="button"
+              className="secondary-btn-sm"
+              onClick={() => setPreview(null)}
+            >
+              关闭预览
+            </button>
+          </h3>
+          <p className="card-subtitle-desc">
+            通道：{preview.captureSource} · 分辨率：{preview.width}×{preview.height} · UIA 控件：{preview.elements.length}
+            {preview.truncated ? "（已截断）" : ""}
+          </p>
+          {preview.screenshotDataUrl && (
+            <img
+              data-testid="computer-use-preview-image"
+              src={preview.screenshotDataUrl}
+              alt={preview.window.title}
+              style={{
+                marginTop: 12,
+                maxWidth: "100%",
+                maxHeight: 260,
+                objectFit: "contain",
+                borderRadius: 8,
+                border: "1px solid var(--settings-divider, var(--border-subtle))",
+              }}
+            />
+          )}
+          {preview.elements.length > 0 && (
+            <div style={{ marginTop: 12, display: "flex", flexDirection: "column", gap: 6 }}>
+              {preview.elements.slice(0, 12).map(el => (
+                <div
+                  key={el.index}
+                  style={{
+                    fontSize: 12,
+                    color: "var(--settings-subtitle-color, var(--text-secondary))",
+                    borderBottom: "1px solid var(--settings-divider, var(--border-subtle))",
+                    paddingBottom: 6,
+                  }}
+                >
+                  #{el.index} [{el.controlType}] {el.name || el.automationId || "(无名称)"}
+                  {el.value !== null ? ` = ${el.isPassword ? "[REDACTED]" : el.value}` : ""}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
 }
 
 export function AppshotsSettings({ scope, connected, onError }: { scope: string; connected: boolean; onError?: (message: string) => void }) {

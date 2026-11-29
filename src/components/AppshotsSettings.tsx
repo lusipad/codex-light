@@ -28,6 +28,9 @@ export function AppshotsSettingsView(props: AppshotsSettingsViewProps) {
   if (!props.available) return <section className="settings-scroll-container appshots-settings" aria-labelledby="appshots-settings-title">
     <h1 id="appshots-settings-title">应用快照</h1>
     <p role="status">{props.unavailableMessage ?? "应用快照尚不可用。"}</p>
+    <p className="appshots-settings-local-note" data-testid="appshots-offline-manual-note">
+      提示：全局快捷键入口依赖已登录 ChatGPT 账号及服务端策略；离线或本地模式下，仍可在聊天输入框左下角「+」菜单中点击「应用快照」手动选择并捕获本地应用窗口。
+    </p>
     {props.onRetry && <button type="button" className="secondary-btn" onClick={props.onRetry}>重试</button>}
   </section>;
   const hotkeyValue = props.configuredHotkey === null ? "none"

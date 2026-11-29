@@ -4,6 +4,7 @@ pub mod app_server;
 pub mod automations;
 mod automation_tool;
 pub mod schedule_mcp;
+pub mod computer_use;
 pub mod appshots_worker;
 mod appshots_host;
 mod appshots_preferences;
@@ -2887,6 +2888,7 @@ pub fn run() {
         .manage(local_environment_setup::SetupState::default())
         .manage(worktree_cleanup_runtime::WorktreeCleanupRuntime::default())
         .manage(appshots_bridge::AppshotsBridge::default())
+        .manage(computer_use::ComputerUseState::default())
         .on_window_event(|window, event| {
             if window.label() == "main" {
                 let bridge = window.app_handle().state::<appshots_bridge::AppshotsBridge>();
@@ -2894,6 +2896,7 @@ pub fn run() {
                     tauri::WindowEvent::Focused(focused) => bridge.focus_changed(*focused),
                     tauri::WindowEvent::Destroyed => {
                         bridge.invalidate();
+                        window.app_handle().state::<computer_use::ComputerUseState>().emergency_stop();
                         pets::destroy_mini_pet_window(window.app_handle());
                     }
                     _ => (),
@@ -3180,6 +3183,18 @@ pub fn run() {
             appshots_bridge::appshots_entry_claim,
             appshots_bridge::appshots_entry_accept,
             appshots_bridge::appshots_entry_decline,
+            appshots_bridge::appshots_list_targets,
+            appshots_bridge::appshots_capture_target,
+            computer_use::computer_use_service_info,
+            computer_use::computer_use_list_windows,
+            computer_use::computer_use_get_window_state,
+            computer_use::computer_use_click,
+            computer_use::computer_use_press_key,
+            computer_use::computer_use_type_text,
+            computer_use::computer_use_grant_app,
+            computer_use::computer_use_revoke_app,
+            computer_use::computer_use_emergency_stop,
+            computer_use::computer_use_clear_stop,
             show_desktop_notification,
             exec_shell_command,
         ])

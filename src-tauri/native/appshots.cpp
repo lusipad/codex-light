@@ -22,6 +22,10 @@
 #include <string>
 #include "appshots.h"
 
+#ifndef PW_RENDERFULLCONTENT
+#define PW_RENDERFULLCONTENT 0x00000002
+#endif
+
 using namespace winrt;
 using namespace winrt::Windows::Graphics::Capture;
 using namespace winrt::Windows::Graphics::DirectX;
@@ -91,6 +95,33 @@ struct Output {
     }
 };
 
+com_ptr<IStream> encode_bgra_png(const BYTE* pixels, uint32_t width, uint32_t height, uint32_t row_pitch) {
+    if (!pixels || !valid_size(width, height) || row_pitch < width * 4U)
+        throw Failure{capture_failed, E_INVALIDARG};
+    const uint64_t mapped_bytes = static_cast<uint64_t>(row_pitch) * height;
+    if (mapped_bytes > UINT32_MAX) throw Failure{capture_failed, E_INVALIDARG};
+    com_ptr<IWICImagingFactory> factory;
+    check_hresult(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
+        __uuidof(IWICImagingFactory), factory.put_void()));
+    com_ptr<IStream> stream;
+    check_hresult(CreateStreamOnHGlobal(nullptr, TRUE, stream.put()));
+    com_ptr<IWICBitmapEncoder> encoder;
+    check_hresult(factory->CreateEncoder(GUID_ContainerFormatPng, nullptr, encoder.put()));
+    check_hresult(encoder->Initialize(stream.get(), WICBitmapEncoderNoCache));
+    com_ptr<IWICBitmapFrameEncode> frame;
+    check_hresult(encoder->CreateNewFrame(frame.put(), nullptr));
+    check_hresult(frame->Initialize(nullptr));
+    check_hresult(frame->SetSize(width, height));
+    WICPixelFormatGUID format = GUID_WICPixelFormat32bppBGRA;
+    check_hresult(frame->SetPixelFormat(&format));
+    if (!IsEqualGUID(format, GUID_WICPixelFormat32bppBGRA)) throw Failure{capture_failed, E_UNEXPECTED};
+    check_hresult(frame->WritePixels(height, row_pitch, static_cast<UINT>(mapped_bytes),
+        const_cast<BYTE*>(pixels)));
+    check_hresult(frame->Commit());
+    check_hresult(encoder->Commit());
+    return stream;
+}
+
 com_ptr<IStream> encode_png(ID3D11Device* device, ID3D11DeviceContext* context,
     ID3D11Texture2D* texture, uint32_t width, uint32_t height) {
     D3D11_TEXTURE2D_DESC description{};
@@ -112,28 +143,132 @@ com_ptr<IStream> encode_png(ID3D11Device* device, ID3D11DeviceContext* context,
         ID3D11DeviceContext* context; ID3D11Texture2D* texture;
         ~Unmap() { context->Unmap(texture, 0); }
     } unmap{context, staging.get()};
-    const uint64_t mapped_bytes = static_cast<uint64_t>(mapped.RowPitch) * height;
-    if (mapped_bytes > UINT32_MAX) throw Failure{capture_failed, E_INVALIDARG};
-    com_ptr<IWICImagingFactory> factory;
-    check_hresult(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
-        __uuidof(IWICImagingFactory), factory.put_void()));
-    com_ptr<IStream> stream;
-    check_hresult(CreateStreamOnHGlobal(nullptr, TRUE, stream.put()));
-    com_ptr<IWICBitmapEncoder> encoder;
-    check_hresult(factory->CreateEncoder(GUID_ContainerFormatPng, nullptr, encoder.put()));
-    check_hresult(encoder->Initialize(stream.get(), WICBitmapEncoderNoCache));
-    com_ptr<IWICBitmapFrameEncode> frame;
-    check_hresult(encoder->CreateNewFrame(frame.put(), nullptr));
-    check_hresult(frame->Initialize(nullptr));
-    check_hresult(frame->SetSize(width, height));
-    WICPixelFormatGUID format = GUID_WICPixelFormat32bppBGRA;
-    check_hresult(frame->SetPixelFormat(&format));
-    if (!IsEqualGUID(format, GUID_WICPixelFormat32bppBGRA)) throw Failure{capture_failed, E_UNEXPECTED};
-    check_hresult(frame->WritePixels(height, mapped.RowPitch, static_cast<UINT>(mapped_bytes),
-        static_cast<BYTE*>(mapped.pData)));
-    check_hresult(frame->Commit());
-    check_hresult(encoder->Commit());
-    return stream;
+    return encode_bgra_png(static_cast<const BYTE*>(mapped.pData), width, height, mapped.RowPitch);
+}
+
+bool capture_wgc(const Target& target, uint32_t frame_timeout_ms, com_ptr<IStream>& out_stream,
+    uint32_t& out_width, uint32_t& out_height) {
+    if (!GraphicsCaptureSession::IsSupported()) return false;
+    CaptureScope capture;
+    auto factory = get_activation_factory<GraphicsCaptureItem, IGraphicsCaptureItemInterop>();
+    HRESULT item_result = factory->CreateForWindow(target.window,
+        guid_of<GraphicsCaptureItem>(), put_abi(capture.item));
+    target.check();
+    if (item_result == E_ACCESSDENIED) throw Failure{5, item_result};
+    if (FAILED(item_result) || !capture.item) return false;
+    auto signal = std::make_shared<Handle>();
+    signal->value = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    if (!signal->value) return false;
+    capture.closed_token = capture.item.Closed([closed = target.closed, signal](auto const&, auto const&) {
+        closed->store(true); SetEvent(signal->value);
+    });
+    capture.closed_subscribed = true;
+    target.check();
+    com_ptr<ID3D11Device> device;
+    com_ptr<ID3D11DeviceContext> context;
+    HRESULT device_result = D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr,
+        D3D11_CREATE_DEVICE_BGRA_SUPPORT, nullptr, 0, D3D11_SDK_VERSION,
+        device.put(), nullptr, context.put());
+    if (FAILED(device_result)) {
+        device_result = D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr,
+            D3D11_CREATE_DEVICE_BGRA_SUPPORT, nullptr, 0, D3D11_SDK_VERSION,
+            device.put(), nullptr, context.put());
+        if (FAILED(device_result)) return false;
+    }
+    auto dxgi = device.as<IDXGIDevice>();
+    com_ptr<IInspectable> inspectable;
+    if (FAILED(CreateDirect3D11DeviceFromDXGIDevice(dxgi.get(), inspectable.put()))) return false;
+    auto direct3d = inspectable.as<IDirect3DDevice>();
+    auto size = capture.item.Size();
+    if (size.Width <= 0 || size.Height <= 0
+        || !valid_size(static_cast<uint32_t>(size.Width), static_cast<uint32_t>(size.Height)))
+        return false;
+    capture.pool = Direct3D11CaptureFramePool::CreateFreeThreaded(direct3d,
+        DirectXPixelFormat::B8G8R8A8UIntNormalized, 2, size);
+    capture.frame_token = capture.pool.FrameArrived([signal](auto const&, auto const&) { SetEvent(signal->value); });
+    capture.frames_subscribed = true;
+    capture.session = capture.pool.CreateCaptureSession(capture.item);
+    capture.session.StartCapture();
+    const uint32_t wgc_budget_ms = (std::min)(frame_timeout_ms, 2500U);
+    const ULONGLONG deadline = GetTickCount64() + wgc_budget_ms;
+    Direct3D11CaptureFrame frame{nullptr};
+    while (!frame) {
+        target.check();
+        if (GetTickCount64() >= deadline) return false;
+        DWORD wait = WaitForSingleObject(signal->value, 40);
+        if (wait == WAIT_FAILED) return false;
+        target.check();
+        frame = capture.pool.TryGetNextFrame();
+    }
+    auto content = frame.ContentSize();
+    if (content.Width <= 0 || content.Height <= 0
+        || !valid_size(static_cast<uint32_t>(content.Width), static_cast<uint32_t>(content.Height)))
+        return false;
+    auto access = frame.Surface().as<::Windows::Graphics::DirectX::Direct3D11::IDirect3DDxgiInterfaceAccess>();
+    com_ptr<ID3D11Texture2D> texture;
+    if (FAILED(access->GetInterface(__uuidof(ID3D11Texture2D), texture.put_void()))) return false;
+    out_stream = encode_png(device.get(), context.get(), texture.get(),
+        static_cast<uint32_t>(content.Width), static_cast<uint32_t>(content.Height));
+    target.check();
+    out_width = static_cast<uint32_t>(content.Width);
+    out_height = static_cast<uint32_t>(content.Height);
+    return true;
+}
+
+bool capture_print_window(const Target& target, com_ptr<IStream>& out_stream,
+    uint32_t& out_width, uint32_t& out_height) {
+    if (IsIconic(target.window)) return false;
+    RECT rc{};
+    if (!GetWindowRect(target.window, &rc)) return false;
+    const int width = rc.right - rc.left;
+    const int height = rc.bottom - rc.top;
+    if (width <= 0 || height <= 0
+        || !valid_size(static_cast<uint32_t>(width), static_cast<uint32_t>(height)))
+        return false;
+    HDC screen_dc = GetDC(nullptr);
+    if (!screen_dc) return false;
+    struct ReleaseDc {
+        HDC dc;
+        ~ReleaseDc() { ReleaseDC(nullptr, dc); }
+    } release_screen{screen_dc};
+    HDC mem_dc = CreateCompatibleDC(screen_dc);
+    if (!mem_dc) return false;
+    struct DeleteDc {
+        HDC dc;
+        ~DeleteDc() { DeleteDC(dc); }
+    } delete_mem{mem_dc};
+    BITMAPINFO bmi{};
+    bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    bmi.bmiHeader.biWidth = width;
+    bmi.bmiHeader.biHeight = -height; // top-down 32bpp BGRA
+    bmi.bmiHeader.biPlanes = 1;
+    bmi.bmiHeader.biBitCount = 32;
+    bmi.bmiHeader.biCompression = BI_RGB;
+    void* bits = nullptr;
+    HBITMAP bmp = CreateDIBSection(mem_dc, &bmi, DIB_RGB_COLORS, &bits, nullptr, 0);
+    if (!bmp || !bits) return false;
+    struct DeleteBmp {
+        HBITMAP handle;
+        ~DeleteBmp() { DeleteObject(handle); }
+    } delete_bmp{bmp};
+    HGDIOBJ previous = SelectObject(mem_dc, bmp);
+    BOOL ok = PrintWindow(target.window, mem_dc, PW_RENDERFULLCONTENT);
+    if (!ok) ok = PrintWindow(target.window, mem_dc, 0);
+    SelectObject(mem_dc, previous);
+    target.check();
+    if (!ok) return false;
+    BYTE* pixels = static_cast<BYTE*>(bits);
+    const size_t pixel_count = static_cast<size_t>(width) * static_cast<size_t>(height);
+    for (size_t i = 0; i < pixel_count; ++i) {
+        pixels[i * 4 + 3] = 0xFF;
+    }
+    const uint32_t u_width = static_cast<uint32_t>(width);
+    const uint32_t u_height = static_cast<uint32_t>(height);
+    out_stream = encode_bgra_png(pixels, u_width, u_height, u_width * 4U);
+    target.check();
+    out_width = u_width;
+    out_height = u_height;
+    return true;
 }
 
 void write_new_png(IStream* stream, const wchar_t* path, Output& output) {
@@ -280,63 +415,34 @@ extern "C" int32_t __cdecl codex_appshot_capture(uint64_t hwnd, uint32_t pid,
             throw Failure{error == ERROR_ACCESS_DENIED ? 5U : target_changed, HRESULT_FROM_WIN32(error)};
         }
         target.check();
-        if (!GraphicsCaptureSession::IsSupported()) throw Failure{3, E_NOTIMPL};
-        CaptureScope capture;
-        auto factory = get_activation_factory<GraphicsCaptureItem, IGraphicsCaptureItemInterop>();
-        HRESULT item_result = factory->CreateForWindow(target.window,
-            guid_of<GraphicsCaptureItem>(), put_abi(capture.item));
-        target.check();
-        check_hresult(item_result);
-        auto signal = std::make_shared<Handle>();
-        signal->value = CreateEventW(nullptr, FALSE, FALSE, nullptr);
-        if (!signal->value) throw hresult_error(HRESULT_FROM_WIN32(GetLastError()));
-        capture.closed_token = capture.item.Closed([closed = target.closed, signal](auto const&, auto const&) {
-            closed->store(true); SetEvent(signal->value);
-        });
-        capture.closed_subscribed = true;
-        target.check();
-        com_ptr<ID3D11Device> device;
-        com_ptr<ID3D11DeviceContext> context;
-        check_hresult(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr,
-            D3D11_CREATE_DEVICE_BGRA_SUPPORT, nullptr, 0, D3D11_SDK_VERSION,
-            device.put(), nullptr, context.put()));
-        auto dxgi = device.as<IDXGIDevice>();
-        com_ptr<IInspectable> inspectable;
-        check_hresult(CreateDirect3D11DeviceFromDXGIDevice(dxgi.get(), inspectable.put()));
-        auto direct3d = inspectable.as<IDirect3DDevice>();
-        auto size = capture.item.Size();
-        if (size.Width <= 0 || size.Height <= 0 || !valid_size(size.Width, size.Height))
-            throw Failure{capture_failed, E_INVALIDARG};
-        capture.pool = Direct3D11CaptureFramePool::CreateFreeThreaded(direct3d,
-            DirectXPixelFormat::B8G8R8A8UIntNormalized, 2, size);
-        capture.frame_token = capture.pool.FrameArrived([signal](auto const&, auto const&) { SetEvent(signal->value); });
-        capture.frames_subscribed = true;
-        capture.session = capture.pool.CreateCaptureSession(capture.item);
-        capture.session.StartCapture();
-        const ULONGLONG deadline = GetTickCount64() + frame_timeout_ms;
-        Direct3D11CaptureFrame frame{nullptr};
-        while (!frame) {
-            target.check();
-            if (GetTickCount64() >= deadline) throw Failure{frame_timeout, HRESULT_FROM_WIN32(WAIT_TIMEOUT)};
-            DWORD wait = WaitForSingleObject(signal->value, 50);
-            if (wait == WAIT_FAILED) throw hresult_error(HRESULT_FROM_WIN32(GetLastError()));
-            target.check();
-            frame = capture.pool.TryGetNextFrame();
+        com_ptr<IStream> encoded;
+        uint32_t captured_width = 0;
+        uint32_t captured_height = 0;
+        bool captured = false;
+        try {
+            captured = capture_wgc(target, frame_timeout_ms, encoded, captured_width, captured_height);
+        } catch (const Failure&) {
+            throw;
+        } catch (const hresult_error& error) {
+            if (error.code() == E_ACCESSDENIED) throw Failure{5, error.code()};
+            captured = false;
+        } catch (...) {
+            captured = false;
         }
-        auto content = frame.ContentSize();
-        if (content.Width <= 0 || content.Height <= 0 || !valid_size(content.Width, content.Height))
-            throw Failure{capture_failed, E_INVALIDARG};
-        auto access = frame.Surface().as<::Windows::Graphics::DirectX::Direct3D11::IDirect3DDxgiInterfaceAccess>();
-        com_ptr<ID3D11Texture2D> texture;
-        check_hresult(access->GetInterface(__uuidof(ID3D11Texture2D), texture.put_void()));
-        auto encoded = encode_png(device.get(), context.get(), texture.get(), content.Width, content.Height);
+        if (!captured) {
+            target.check();
+            captured = capture_print_window(target, encoded, captured_width, captured_height);
+        }
+        if (!captured || !encoded) {
+            throw Failure{capture_failed, E_FAIL};
+        }
         target.check();
         stage = output_failed;
         Output output;
         write_new_png(encoded.get(), png_path, output);
         target.check();
-        result->width = content.Width;
-        result->height = content.Height;
+        result->width = captured_width;
+        result->height = captured_height;
         // UIA is deliberately isolated to this worker. A hung provider requires the
         // parent to terminate and wait for the worker; frame_timeout_ms does not bound UIA.
         try { read_text(target, *result, utf8_text, text_capacity); }
