@@ -633,7 +633,23 @@ try {
       }
     }
 
-    // Keyboard shortcuts client-side filter + Escape clear
+    // Batch 4A E2E regression: Settings sidebar #settings-search Escape / ArrowDown / Enter
+    await session.cdp.eval(`(() => {
+      const input = document.getElementById('settings-search');
+      if (!input) throw new Error('#settings-search missing');
+      input.focus();
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+      setter.call(input, '宠物');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    })()`);
+    await sleep(150);
+    await session.cdp.key("Enter");
+    await waitFor(() => session.cdp.eval(`!!document.querySelector('[data-testid="pets-live-stage"]')`), "#settings-search Enter navigated to pets", 8000);
+    await session.cdp.eval(`document.getElementById('settings-search')?.focus()`);
+    await session.cdp.key("Escape");
+    await waitFor(() => session.cdp.eval(`document.getElementById('settings-search')?.value === ''`), "#settings-search Escape cleared query", 5000);
+
+    // Keyboard shortcuts client-side filter + Escape clear + Batch 4A keystroke-search blur auto-exit
     await openSettingsSlug(session.cdp, "keyboard-shortcuts");
     const kbBefore = await session.cdp.eval(`document.querySelectorAll('.keyboard-settings-row').length`);
     assert.ok(kbBefore > 5, `Expected >5 keyboard rows, got ${kbBefore}`);
@@ -653,8 +669,32 @@ try {
     const kbAfterEsc = await session.cdp.eval(`document.querySelector('input[aria-label="搜索键盘快捷键"]')?.value ?? null`);
     assert.equal(kbAfterEsc, "", `Escape did not clear keyboard search: got ${JSON.stringify(kbAfterEsc)}`);
 
+    // Verify clicking outside during keystroke-search cleanly exits capture mode
+    const kbKeystrokeBlurExited = await session.cdp.eval(`(() => {
+      const toggle = document.querySelector('button[aria-label="使用快捷键搜索"]');
+      if (!toggle) return 'no-toggle';
+      toggle.click();
+      return 'clicked';
+    })()`);
+    if (kbKeystrokeBlurExited === "clicked") {
+      await waitFor(() => session.cdp.eval(`document.querySelector('button[aria-label="使用快捷键搜索"]')?.getAttribute('aria-pressed') === 'true'`), "keystroke search active", 5000);
+      await session.cdp.eval(`document.getElementById('settings-search')?.focus()`);
+      await waitFor(() => session.cdp.eval(`document.querySelector('button[aria-label="使用快捷键搜索"]')?.getAttribute('aria-pressed') !== 'true'`), "keystroke search exited on blur", 5000);
+    }
+
     // Perform real persistent writes before cold restart (3 General + 3 Git/Worktree + prefix/keepCount/theme)
     await openSettingsSlug(session.cdp, "general-settings");
+    // Batch 4A E2E regression: Full Access confirmation modal Escape + focus restoration
+    const fullAccessReady = await session.cdp.eval(`(() => {
+      const sw = document.getElementById('general-full-access');
+      return !!sw && !sw.disabled && !sw.checked;
+    })()`);
+    if (fullAccessReady) {
+      await session.cdp.eval(`document.getElementById('general-full-access')?.click()`);
+      await waitFor(() => session.cdp.eval(`!!document.querySelector('.settings-confirm-dialog')`), "Full Access confirm dialog visible", 5000);
+      await session.cdp.key("Escape");
+      await waitFor(() => session.cdp.eval(`!document.querySelector('.settings-confirm-dialog') && document.activeElement?.id === 'general-full-access' && !document.getElementById('general-full-access')?.checked`), "Full Access confirm dismissed on Escape and restored focus", 5000);
+    }
     await selectPreferenceOption(session.cdp, "general-app-language", "English");
     await waitFor(() => session.cdp.eval(`(() => {
       const html = document.documentElement;
@@ -1348,7 +1388,14 @@ try {
       const btn = document.getElementById('browser-clear-data');
       return (root && dir.includes('browser-profile') && status.includes('已就绪') && btn && !btn.disabled) ? dir.trim() : null;
     })()`), "browser-use settings ready", 10000);
+    // Batch 5A E2E regression: Browser Clear Data confirmation dialog (cancel + focus restore, then confirm)
     await session.cdp.eval(`document.getElementById('browser-clear-data')?.click()`);
+    await waitFor(() => session.cdp.eval(`!!document.getElementById('browser-clear-data-confirm-dialog')?.open`), "#browser-clear-data-confirm-dialog open", 6000);
+    await session.cdp.eval(`document.getElementById('browser-clear-data-confirm-cancel')?.click()`);
+    await waitFor(() => session.cdp.eval(`!document.getElementById('browser-clear-data-confirm-dialog') && !document.querySelector('[data-testid="browser-clear-notice"]')`), "#browser-clear-data-confirm-dialog cancelled without clearing", 6000);
+    await session.cdp.eval(`document.getElementById('browser-clear-data')?.click()`);
+    await waitFor(() => session.cdp.eval(`!!document.getElementById('browser-clear-data-confirm-dialog')?.open`), "#browser-clear-data-confirm-dialog reopened", 6000);
+    await session.cdp.eval(`document.getElementById('browser-clear-data-confirm-submit')?.click()`);
     const browserClearNotice = await waitFor(() => session.cdp.eval(`document.querySelector('[data-testid="browser-clear-notice"]')?.textContent?.trim() || null`), "browser-clear-notice shown", 10000);
 
     // Voice settings: microphone, honest offline Realtime gate, zh-CN + whisper-local + playSounds=false, composer button, cold restart
