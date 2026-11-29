@@ -1,0 +1,17 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "mini-pet",
+  "description": "Minimal capability for the transparent always-on-top Mini Pet floating window",
+  "windows": ["mini-pet"],
+  "permissions": [
+    "core:default",
+    "core:event:default",
+    "core:window:default",
+    "core:window:allow-start-dragging",
+    "core:window:allow-set-size",
+    "core:window:allow-set-position",
+    "core:window:allow-outer-position",
+    "core:window:allow-show",
+    "core:window:allow-hide"
+  ]
+}

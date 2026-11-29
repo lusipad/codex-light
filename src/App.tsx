@@ -156,6 +156,7 @@ import { ProjectsIndexView } from "./components/ProjectsIndexView";
 import { ActivityArchiveDialog, ProjectEditDialog } from "./components/ProjectEditDialog";
 import { InboxView } from "./components/InboxView";
 import { MiniPetWidget } from "./components/MiniPetWidget";
+import type { BuiltInPetState } from "./components/BuiltInPetAvatar";
 import { fileDedupeKey, fileSearchRoot, QuickSearchModal } from "./components/QuickSearchModal";
 import type { RecentFile } from "./components/QuickSearchModal";
 import { restoreInboxHistory } from "./inboxState";
@@ -424,7 +425,149 @@ function normalizeTurnsFromList(page: any, reverse = true): TurnData[] {
   return ordered.map(mapTurnObject);
 }
 
+interface MiniPetSyncPayload {
+  status?: BuiltInPetState;
+  isStreaming?: boolean;
+  pendingApprovalCount?: number;
+  selectedAvatarId?: string | null;
+  petSize?: number;
+  petVisibility?: "always-visible" | "on-demand";
+}
+
+const MiniPetStandaloneShell: React.FC = () => {
+  useAppearancePreferences();
+  const petPreferencesState = usePetPreferences();
+  const [liveState, setLiveState] = useState<MiniPetSyncPayload>({});
+  const expandedRef = useRef(false);
+  const ackWaitersRef = useRef<Map<string, (accepted: boolean) => void>>(new Map());
+
+  useEffect(() => {
+    document.documentElement.classList.add("mini-pet-standalone-root");
+    return () => {
+      document.documentElement.classList.remove("mini-pet-standalone-root");
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    let disposed = false;
+    let unlistenState: (() => void) | undefined;
+    let unlistenAck: (() => void) | undefined;
+    void Promise.all([
+      tauriListen<MiniPetSyncPayload>("mini-pet:state", (payload) => {
+        if (disposed || !payload) return;
+        setLiveState(payload);
+      }),
+      tauriListen<{ requestId?: string; accepted?: boolean }>("mini-pet:quick-prompt-ack", (payload) => {
+        if (disposed || !payload?.requestId) return;
+        const resolve = ackWaitersRef.current.get(payload.requestId);
+        if (resolve) {
+          ackWaitersRef.current.delete(payload.requestId);
+          resolve(payload.accepted === true);
+        }
+      }),
+    ]).then(([stopState, stopAck]) => {
+      if (disposed) {
+        stopState();
+        stopAck();
+        return;
+      }
+      unlistenState = stopState;
+      unlistenAck = stopAck;
+      void import("@tauri-apps/api/event")
+        .then(({ emitTo }) => emitTo("main", "mini-pet:ready", {}))
+        .catch(() => {});
+    }).catch(() => {});
+    return () => {
+      disposed = true;
+      unlistenState?.();
+      unlistenAck?.();
+      for (const resolve of ackWaitersRef.current.values()) resolve(false);
+      ackWaitersRef.current.clear();
+    };
+  }, []);
+
+  const effectiveSpecies =
+    liveState.selectedAvatarId !== undefined
+      ? (liveState.selectedAvatarId ?? "codex")
+      : (petPreferencesState.preferences.selectedAvatarId ?? "codex");
+  const effectiveSize = liveState.petSize ?? petPreferencesState.preferences.petSize;
+  const effectiveVisibility = liveState.petVisibility ?? petPreferencesState.preferences.petVisibility;
+
+  const handleStandaloneExpandedChange = useCallback((expanded: boolean) => {
+    expandedRef.current = expanded;
+    if (!isTauriRuntime()) return;
+    void tauriInvoke("mini_pet_window_resize", { petSize: effectiveSize, expanded }).catch(() => {});
+  }, [effectiveSize]);
+
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    void tauriInvoke("mini_pet_window_resize", { petSize: effectiveSize, expanded: expandedRef.current }).catch(() => {});
+  }, [effectiveSize]);
+
+  const handleStandaloneQuickPrompt = useCallback(async (prompt: string): Promise<boolean> => {
+    if (!isTauriRuntime()) return false;
+    const requestId = typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+      ? crypto.randomUUID()
+      : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    return new Promise<boolean>((resolve) => {
+      const timer = window.setTimeout(() => {
+        if (ackWaitersRef.current.delete(requestId)) resolve(false);
+      }, 15000);
+      ackWaitersRef.current.set(requestId, (accepted) => {
+        window.clearTimeout(timer);
+        resolve(accepted);
+      });
+      void import("@tauri-apps/api/event")
+        .then(({ emitTo }) => emitTo("main", "mini-pet:quick-prompt", { requestId, prompt }))
+        .catch(() => {
+          window.clearTimeout(timer);
+          if (ackWaitersRef.current.delete(requestId)) resolve(false);
+        });
+    });
+  }, []);
+
+  return (
+    <MiniPetWidget
+      visible
+      standalone
+      species={effectiveSpecies}
+      size={effectiveSize}
+      visibility={effectiveVisibility}
+      isStreaming={Boolean(liveState.isStreaming)}
+      status={liveState.status ?? (liveState.isStreaming ? "running" : "idle")}
+      pendingApprovalCount={liveState.pendingApprovalCount ?? 0}
+      installedPets={petPreferencesState.pets}
+      onQuickPrompt={handleStandaloneQuickPrompt}
+      onNewChat={() => {
+        if (!isTauriRuntime()) return;
+        void import("@tauri-apps/api/event")
+          .then(({ emitTo }) => emitTo("main", "mini-pet:new-chat", {}))
+          .catch(() => {});
+      }}
+      onOpenSettings={(section) => {
+        if (!isTauriRuntime()) return;
+        void import("@tauri-apps/api/event")
+          .then(({ emitTo }) => emitTo("main", "mini-pet:open-settings", { section }))
+          .catch(() => {});
+      }}
+      onExpandedChange={handleStandaloneExpandedChange}
+      onClose={() => {
+        if (!isTauriRuntime()) return;
+        void tauriInvoke("mini_pet_window_hide").catch(() => {});
+      }}
+    />
+  );
+};
+
 export const App: React.FC = () => {
+  if (typeof window !== "undefined" && new URLSearchParams(window.location.search).get("utility") === "mini-pet") {
+    return <MiniPetStandaloneShell />;
+  }
+  return <AppWorkspace />;
+};
+
+const AppWorkspace: React.FC = () => {
   useEffect(() => installWorktreeCleanup(), []);
   const isQuickChatWindow = new URLSearchParams(window.location.search).get("utility") === "quick-chat";
   const threadWindowId = new URLSearchParams(window.location.search).get("threadWindow");
@@ -1350,6 +1493,10 @@ export const App: React.FC = () => {
   const [sessionVerbosity, setSessionVerbosity] = useState<"low" | "medium" | "high">("medium");
 
   const [petVisible, setPetVisible] = useState<boolean>(false);
+  const [desktopMiniPetVisible, setDesktopMiniPetVisible] = useState<boolean>(false);
+  const [petTransientStatus, setPetTransientStatus] = useState<"waving" | "failed" | null>(null);
+  const petVisibilityInitializedRef = useRef(false);
+  const prevStreamingForPetRef = useRef(false);
   const petPreferencesState = usePetPreferences();
   const [showQuickSearch, setShowQuickSearch] = useState<boolean>(false);
   const [quickSearchMode, setQuickSearchMode] = useState<"root" | "chats" | "files">("root");
@@ -5290,6 +5437,146 @@ export const App: React.FC = () => {
     []
   );
 
+  useEffect(() => {
+    if (!petPreferencesState.ready || petVisibilityInitializedRef.current || isQuickChatWindow || isThreadWindow) return;
+    petVisibilityInitializedRef.current = true;
+    if (petPreferencesState.preferences.petVisibility === "always-visible" && !desktopMiniPetVisible) {
+      setPetVisible(true);
+    }
+  }, [petPreferencesState.ready, petPreferencesState.preferences.petVisibility, desktopMiniPetVisible, isQuickChatWindow, isThreadWindow]);
+
+  useEffect(() => {
+    const wasStreaming = prevStreamingForPetRef.current;
+    prevStreamingForPetRef.current = isStreaming;
+    if (!wasStreaming || isStreaming) return;
+    const lastTurn = turns[turns.length - 1];
+    const nextTransient: "waving" | "failed" = lastTurn?.status === "failed" ? "failed" : "waving";
+    setPetTransientStatus(nextTransient);
+    const timer = window.setTimeout(() => {
+      setPetTransientStatus((current) => (current === nextTransient ? null : current));
+    }, 2500);
+    return () => window.clearTimeout(timer);
+  }, [isStreaming, turns]);
+
+  const petStatus: BuiltInPetState =
+    activePendingRequests.length > 0
+      ? "waiting"
+      : isStreaming
+        ? "running"
+        : petTransientStatus ?? "idle";
+
+  const miniPetSyncPayloadRef = useRef<MiniPetSyncPayload>({});
+  miniPetSyncPayloadRef.current = {
+    status: petStatus,
+    isStreaming,
+    pendingApprovalCount: activePendingRequests.length,
+    selectedAvatarId: petPreferencesState.preferences.selectedAvatarId,
+    petSize: petPreferencesState.preferences.petSize,
+    petVisibility: petPreferencesState.preferences.petVisibility,
+  };
+  const miniPetSendMessageRef = useRef(handleSendMessage);
+  miniPetSendMessageRef.current = handleSendMessage;
+  const miniPetNewChatRef = useRef(startNewThread);
+  miniPetNewChatRef.current = startNewThread;
+
+  const pushMiniPetSyncState = useCallback(() => {
+    if (!isTauriRuntime()) return;
+    void import("@tauri-apps/api/event")
+      .then(({ emitTo }) => emitTo("mini-pet", "mini-pet:state", miniPetSyncPayloadRef.current))
+      .catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    if (!isTauriRuntime() || isQuickChatWindow || isThreadWindow) return;
+    let disposed = false;
+    let cleanups: Array<() => void> = [];
+    const focusMainWindow = async () => {
+      try {
+        const { getCurrentWindow } = await import("@tauri-apps/api/window");
+        const main = getCurrentWindow();
+        await main.show();
+        await main.unminimize();
+        await main.setFocus();
+      } catch {
+        // ignore focus error
+      }
+    };
+    void Promise.all([
+      tauriListen<{ visible?: boolean }>("mini-pet:visibility", (payload) => {
+        if (disposed) return;
+        const nowVisible = Boolean(payload?.visible);
+        setDesktopMiniPetVisible(nowVisible);
+        try {
+          sessionStorage.setItem("codex_desktop_mini_pet_visible_v1", nowVisible ? "true" : "false");
+        } catch {
+          // ignore storage failure
+        }
+        if (nowVisible) {
+          setPetVisible(false);
+          pushMiniPetSyncState();
+        }
+      }),
+      tauriListen("mini-pet:ready", () => {
+        if (!disposed) pushMiniPetSyncState();
+      }),
+      tauriListen<{ requestId?: string; prompt?: string }>("mini-pet:quick-prompt", (payload) => {
+        if (disposed || !payload?.requestId || !payload.prompt) return;
+        const requestId = payload.requestId;
+        void Promise.resolve(miniPetSendMessageRef.current(payload.prompt))
+          .then((accepted) =>
+            import("@tauri-apps/api/event").then(({ emitTo }) =>
+              emitTo("mini-pet", "mini-pet:quick-prompt-ack", { requestId, accepted: accepted === true })
+            )
+          )
+          .catch(() =>
+            import("@tauri-apps/api/event").then(({ emitTo }) =>
+              emitTo("mini-pet", "mini-pet:quick-prompt-ack", { requestId, accepted: false })
+            )
+          );
+      }),
+      tauriListen("mini-pet:new-chat", () => {
+        if (disposed) return;
+        void miniPetNewChatRef.current();
+        void focusMainWindow();
+      }),
+      tauriListen<{ section?: string }>("mini-pet:open-settings", (payload) => {
+        if (disposed) return;
+        setSettingsInitialSection((payload?.section as SettingsSectionSlug) || "pets");
+        setActiveRoute("settings");
+        void focusMainWindow();
+      }),
+    ]).then((stops) => {
+      if (disposed) stops.forEach((stop) => stop());
+      else cleanups = stops;
+    }).catch(() => {});
+    return () => {
+      disposed = true;
+      cleanups.forEach((stop) => stop());
+    };
+  }, [isQuickChatWindow, isThreadWindow, pushMiniPetSyncState]);
+
+  useEffect(() => {
+    if (!desktopMiniPetVisible) return;
+    pushMiniPetSyncState();
+  }, [
+    desktopMiniPetVisible,
+    petStatus,
+    isStreaming,
+    activePendingRequests.length,
+    petPreferencesState.preferences.selectedAvatarId,
+    petPreferencesState.preferences.petSize,
+    petPreferencesState.preferences.petVisibility,
+    pushMiniPetSyncState,
+  ]);
+
+  const handleToggleInAppPet = useCallback((nextVisible: boolean) => {
+    if (nextVisible && desktopMiniPetVisible && isTauriRuntime()) {
+      void tauriInvoke("mini_pet_window_hide").catch(() => {});
+      setDesktopMiniPetVisible(false);
+    }
+    setPetVisible(nextVisible);
+  }, [desktopMiniPetVisible]);
+
   const handleSaveGoal = useCallback(
     async (objective: string) => {
       const trimmed = objective.trim();
@@ -7473,8 +7760,8 @@ export const App: React.FC = () => {
         unreadInboxCount={unreadInboxCount}
         appServerConnected={appServerStatus.connected}
         accountInfo={accountInfo}
-        petVisible={petVisible}
-        onTogglePet={() => setPetVisible((v) => !v)}
+        petVisible={petVisible || desktopMiniPetVisible}
+        onTogglePet={() => handleToggleInAppPet(!(petVisible && !desktopMiniPetVisible))}
         onToggleSidebar={() => setSidebarCollapsed((v) => !v)}
         onNavigate={(route) => { if (route === "library") setLibraryCleanupTab(null); setActiveRoute(route); }}
         onOpenUsage={() => {
@@ -8276,8 +8563,8 @@ export const App: React.FC = () => {
               initialSection={settingsInitialSection}
               activeWorkspaceRoot={activeWorkspace?.path || ""}
               petPreferencesState={petPreferencesState}
-              petVisible={petVisible}
-              onTogglePetVisible={setPetVisible}
+              petVisible={petVisible && !desktopMiniPetVisible}
+              onTogglePetVisible={handleToggleInAppPet}
               onRestartAppServer={(cliPath) =>
                 tauriInvoke("app_server_restart", {
                   customCliPath: cliPath || null,
@@ -9181,13 +9468,16 @@ export const App: React.FC = () => {
 
       {/* ── 6. Floating Mini Virtual Pet Companion Widget ── */}
       <MiniPetWidget
-        visible={petVisible && petPreferencesState.ready}
+        visible={petVisible && !desktopMiniPetVisible && petPreferencesState.ready}
         species={petPreferencesState.preferences.selectedAvatarId ?? "codex"}
         size={petPreferencesState.preferences.petSize}
         visibility={petPreferencesState.preferences.petVisibility}
         isStreaming={isStreaming}
+        status={petStatus}
+        pendingApprovalCount={activePendingRequests.length}
         installedPets={petPreferencesState.pets}
         onQuickPrompt={(prompt) => handleSendMessage(prompt)}
+        onNewChat={() => { void startNewThread(); }}
         onOpenSettings={(slug) => {
           setSettingsInitialSection((slug as SettingsSectionSlug) || "pets");
           setActiveRoute("settings");

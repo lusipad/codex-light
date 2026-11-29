@@ -83,12 +83,15 @@ console.log("PASS PT02: empty-refresh clearing and browser-decoder failure gate;
 
 slots = []; let miniTree, sendCount = 0, sendResult, closed = 0;
 const listeners = new Map(), mini = {};
+const BuiltInPetAvatar = props => ({ type: "BuiltInPetAvatar", props, children: [] });
+const isBuiltInPetSpecies = s => s === "codex" || s === "rocky";
 vm.runInNewContext(compile("src/components/MiniPetWidget.tsx"), {
   exports: mini, setTimeout: () => 1, clearTimeout: () => {},
   document: { addEventListener: (name, callback) => listeners.set(name, callback),
     removeEventListener: name => listeners.delete(name) },
-  require: name => name === "react" ? react : name === "../types" ? { PET_SPECIES_LIST: [{ id: "codex", name: "Local", emoji: "*" }] }
-    : name === "./PetSprite" ? { PetSprite: "PetSprite" } : {},
+  require: name => name === "react" ? react : name === "../types" ? { PET_SPECIES_LIST: [{ id: "codex", name: "Local", emoji: "*" }, { id: "rocky", name: "Rocky", emoji: "R" }] }
+    : name === "./PetSprite" ? { PetSprite: "PetSprite" }
+    : name === "./BuiltInPetAvatar" ? { BuiltInPetAvatar, isBuiltInPetSpecies } : {},
 });
 const miniProps = { visible: true, species: "one", size: 160, visibility: "on-demand", isStreaming: false,
   installedPets: [{ id: "one", displayName: "One", spritesheetDataUrl: "data:image/webp;base64,x", spriteVersionNumber: 1 }],
@@ -119,11 +122,40 @@ assert.equal(input().props.value, "");
 input().props.onChange({ target: { value: "retry" } }); renderMini();
 const final = sendButton().props.onClick(); miniCleanup(); const snapshot = slots.slice();
 sendResult(true); await final; assert.deepEqual(slots, snapshot);
-miniProps.species = "missing"; renderMini();
+// Built-in species renders BuiltInPetAvatar and status badge reflects waiting
+miniProps.species = "codex"; miniProps.status = "waiting"; miniProps.pendingApprovalCount = 2; renderMini();
+assert.equal(nodes(miniTree).find(node => node.type === BuiltInPetAvatar).props.species, "codex");
+assert.equal(nodes(miniTree).find(node => node.type === BuiltInPetAvatar).props.state, "waiting");
+assert.match(JSON.stringify(miniTree), /等待审批 \(2\)/);
+// Viewport clamping keeps dragged Mini inside bounds
+assert.deepEqual({ ...mini.clampMiniPetPosition({ left: -200, top: -50 }, 960, 700, 112, 121) }, { left: 12, top: 48 });
+assert.deepEqual({ ...mini.clampMiniPetPosition({ left: 2000, top: 2000 }, 960, 700, 112, 121) }, { left: 836, top: 567 });
+miniProps.species = "missing"; miniProps.status = "idle"; renderMini();
 assert.match(JSON.stringify(miniTree), /宠物不可用/);
-console.log("PASS PT04: production Mini size/version, on-demand cleanup, IME, send single-flight, failed draft retention, acknowledged cleanup, unmount isolation and missing-resource state");
+console.log("PASS PT04: production Mini size/version, on-demand cleanup, IME, send single-flight, failed draft retention, acknowledged cleanup, unmount isolation, built-in avatar, waiting badge, drag clamp and missing-resource state");
 
-slots = []; let settingsTree, patches = [], loads = 0, toggled = [];
+// BuiltInPetAvatar real 6-state & hover -> jumping verification
+slots = []; const avatarMod = {};
+vm.runInNewContext(compile("src/components/BuiltInPetAvatar.tsx"), {
+  exports: avatarMod,
+  require: name => name === "react" ? react : name.endsWith(".css") ? {} : {},
+});
+const renderBuiltIn = p => { cursor = 0; effects = []; return avatarMod.BuiltInPetAvatar(p); };
+let builtInTree = renderBuiltIn({ species: "codex", size: 120, state: "idle", respondToHover: true });
+assert.equal(builtInTree.props["data-pet-species"], "codex");
+assert.equal(builtInTree.props["data-pet-state"], "idle");
+builtInTree.props.onMouseEnter();
+builtInTree = renderBuiltIn({ species: "codex", size: 120, state: "idle", respondToHover: true });
+assert.equal(builtInTree.props["data-pet-state"], "jumping");
+builtInTree.props.onMouseLeave();
+for (const st of ["idle", "running", "waiting", "jumping", "failed", "waving"]) {
+  const t = renderBuiltIn({ species: "rocky", size: 112, state: st });
+  assert.equal(t.props["data-pet-species"], "rocky");
+  assert.equal(t.props["data-pet-state"], st);
+}
+console.log("PASS PT05: BuiltInPetAvatar original codex/rocky SVG 6 states and hover jump transition");
+
+slots = []; let settingsTree, patches = [], loads = 0, toggled = [], desktopCalls = [];
 const settings = {};
 const GeneralPreferenceSelect = props => ({ type: "GeneralPreferenceSelect", props, children: [] });
 const PetSprite = props => ({ type: "PetSprite", props, children: [] });
@@ -133,8 +165,17 @@ vm.runInNewContext(compile("src/components/PetsSettings.tsx"), { exports: settin
     if (name.endsWith(".css")) return {};
     if (name === "./GeneralPreferenceSelect") return { GeneralPreferenceSelect };
     if (name === "./PetSprite") return { PetSprite };
+    if (name === "./BuiltInPetAvatar") return { BuiltInPetAvatar, isBuiltInPetSpecies };
     if (name === "../types") return { PET_SPECIES_LIST: [{ id: "codex", name: "Codex", emoji: "✨", desc: "本地表情回退" }, { id: "rocky", name: "Rocky", emoji: "🪨", desc: "本地表情回退" }] };
-    if (name === "../bridge") return { tauriInvoke: async () => { throw Error("folder failed"); } };
+    if (name === "../bridge") return {
+      isTauriRuntime: () => false,
+      tauriListen: async () => () => {},
+      tauriInvoke: async (cmd, args) => {
+        if (cmd === "mini_pet_window_show") { desktopCalls.push(["show", args]); return true; }
+        if (cmd === "mini_pet_window_hide") { desktopCalls.push(["hide"]); return false; }
+        throw Error("folder failed");
+      },
+    };
     throw Error(`unexpected import ${name}`);
   },
 });
@@ -201,6 +242,27 @@ assert.equal(nodes(settingsTree).find(node => node.type === "input").props.value
 await nodes(settingsTree).find(node => node.type === "button" && buttonText(node) === "打开文件夹").props.onClick();
 renderSettings(); assert.match(JSON.stringify(settingsTree), /folder failed/);
 
+// Live preview stage tracks sizeDraft & state dock, and desktop floating window switch enforces mutual exclusion
+const stage = () => nodes(settingsTree).find(node => node.props?.["data-testid"] === "pets-live-stage");
+assert.equal(stage().props["data-preview-size"], 112);
+assert.equal(stage().props["data-preview-state"], "idle");
+nodes(settingsTree).find(node => node.type === "button" && buttonText(node) === "工作中").props.onClick();
+renderSettings();
+assert.equal(stage().props["data-preview-state"], "running");
+
+petVisible = true; renderSettings();
+const desktopSwitch = () => nodes(settingsTree).find(node => node.props?.id === "pet-desktop-window-toggle");
+assert.equal(desktopSwitch().props.checked, false);
+await desktopSwitch().props.onChange({ target: { checked: true } });
+renderSettings();
+assert.equal(desktopSwitch().props.checked, true);
+assert.equal(desktopCalls[0][0], "show");
+assert.equal(toggled.at(-1), false, "enabling desktop floating window hides in-app Mini to prevent duplicate");
+await desktopSwitch().props.onChange({ target: { checked: false } });
+renderSettings();
+assert.equal(desktopSwitch().props.checked, false);
+assert.equal(desktopCalls[1][0], "hide");
+
 // Error state keeps Retry button enabled even when ready=false
 settingsState.ready = false;
 settingsState.error = "读取失败";
@@ -213,4 +275,6 @@ assert.equal(loads, 2);
 const view = fs.readFileSync("src/components/SettingsView.tsx", "utf8");
 assert.ok(view.includes('<PetsSettings state={petPreferencesState}'));
 assert.ok(!view.includes("setPetScale") && !view.includes("setPetVisibility"));
-console.log("PASS PT03 actual settings 26.1120 layout, selection, visibility, slider keyboard/pointer/reset writes, folder failure, error recovery and shared state wiring");
+assert.ok(app.includes('utility") === "mini-pet"'), "App.tsx exposes lightweight ?utility=mini-pet standalone shell");
+assert.ok(app.includes('petVisibility === "always-visible"'), "App.tsx initializes Mini visibility from always-visible preference");
+console.log("PASS PT03/PT06 actual settings 26.1120 layout, live stage, desktop window mutual exclusion, selection, visibility, slider keyboard/pointer/reset writes, folder failure, error recovery and shared state wiring");

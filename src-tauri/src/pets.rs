@@ -1,8 +1,260 @@
 use base64::Engine;
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use tauri::{Emitter, LogicalSize, Manager, PhysicalPosition, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use tokio::sync::Mutex;
+
+pub const MINI_PET_WINDOW_LABEL: &str = "mini-pet";
+
+pub struct MiniPetWindowState {
+    lock: Mutex<()>,
+    shutting_down: Arc<AtomicBool>,
+}
+
+impl Default for MiniPetWindowState {
+    fn default() -> Self {
+        Self {
+            lock: Mutex::new(()),
+            shutting_down: Arc::new(AtomicBool::new(false)),
+        }
+    }
+}
+
+pub fn mini_pet_window_dimensions(pet_size: u32, expanded: bool) -> (f64, f64) {
+    let clamped = pet_size.clamp(80, 224) as f64;
+    let avatar_height = (clamped * 208.0 / 192.0).round();
+    if expanded {
+        let width = (clamped + 48.0).max(428.0);
+        let height = (avatar_height + 148.0).max(264.0);
+        (width, height)
+    } else {
+        let width = (clamped + 44.0).clamp(132.0, 272.0);
+        let height = (avatar_height + 58.0).clamp(152.0, 304.0);
+        (width, height)
+    }
+}
+
+trait MiniPetWindowActions {
+    fn is_visible(&self) -> Result<bool, String>;
+    fn show_window(&self) -> Result<(), String>;
+    fn hide_window(&self) -> Result<(), String>;
+    fn set_logical_size(&self, width: f64, height: f64) -> Result<(), String>;
+}
+
+impl MiniPetWindowActions for WebviewWindow {
+    fn is_visible(&self) -> Result<bool, String> {
+        WebviewWindow::is_visible(self).map_err(|e| e.to_string())
+    }
+    fn show_window(&self) -> Result<(), String> {
+        WebviewWindow::show(self).map_err(|e| e.to_string())?;
+        let _ = WebviewWindow::unminimize(self);
+        Ok(())
+    }
+    fn hide_window(&self) -> Result<(), String> {
+        WebviewWindow::hide(self).map_err(|e| e.to_string())
+    }
+    fn set_logical_size(&self, width: f64, height: f64) -> Result<(), String> {
+        WebviewWindow::set_size(self, tauri::Size::Logical(LogicalSize::new(width, height)))
+            .map_err(|e| e.to_string())
+    }
+}
+
+fn toggle_existing_mini_pet(
+    window: &impl MiniPetWindowActions,
+    pet_size: u32,
+    expanded: bool,
+) -> Result<bool, String> {
+    if window.is_visible()? {
+        window.hide_window()?;
+        Ok(false)
+    } else {
+        let (w, h) = mini_pet_window_dimensions(pet_size, expanded);
+        window.set_logical_size(w, h)?;
+        window.show_window()?;
+        Ok(true)
+    }
+}
+
+fn emit_mini_pet_visibility(app: &tauri::AppHandle, visible: bool) {
+    let _ = app.emit_to("main", "mini-pet:visibility", json!({ "visible": visible }));
+}
+
+fn resize_preserving_bottom_right(window: &WebviewWindow, width: f64, height: f64) -> Result<(), String> {
+    let scale = window.scale_factor().unwrap_or(1.0).max(0.5);
+    let prev_pos = window.outer_position().ok();
+    let prev_size = window.outer_size().ok();
+    window
+        .set_size(tauri::Size::Logical(LogicalSize::new(width, height)))
+        .map_err(|e| e.to_string())?;
+    if let (Some(pos), Some(old_size)) = (prev_pos, prev_size) {
+        let new_w = (width * scale).round() as i32;
+        let new_h = (height * scale).round() as i32;
+        let delta_x = old_size.width as i32 - new_w;
+        let delta_y = old_size.height as i32 - new_h;
+        let target_x = (pos.x + delta_x).max(0);
+        let target_y = (pos.y + delta_y).max(0);
+        let _ = window.set_position(tauri::Position::Physical(PhysicalPosition::new(target_x, target_y)));
+    }
+    Ok(())
+}
+
+fn main_window_additional_browser_args(windows: &[tauri::utils::config::WindowConfig]) -> Option<&str> {
+    windows
+        .iter()
+        .find(|w| w.label == "main")
+        .and_then(|w| w.additional_browser_args.as_deref())
+        .filter(|s| !s.trim().is_empty())
+}
+
+fn build_mini_pet_window(
+    app: &tauri::AppHandle,
+    shutting_down: Arc<AtomicBool>,
+    pet_size: u32,
+    expanded: bool,
+) -> Result<WebviewWindow, String> {
+    let (width, height) = mini_pet_window_dimensions(pet_size, expanded);
+    let mut builder = WebviewWindowBuilder::new(
+        app,
+        MINI_PET_WINDOW_LABEL,
+        WebviewUrl::App("index.html?utility=mini-pet".into()),
+    )
+    .title("Codex Mini")
+    .inner_size(width, height)
+    .resizable(false)
+    .decorations(false)
+    .transparent(true)
+    .shadow(false)
+    .always_on_top(true)
+    .skip_taskbar(true)
+    .minimizable(false)
+    .maximizable(false)
+    .fullscreen(false)
+    .visible(false);
+
+    // Windows WebView2 requires sibling windows sharing WEBVIEW2_USER_DATA_FOLDER
+    // to pass identical additional_browser_args (otherwise creation fails with 0x8007139F).
+    if let Some(args) = main_window_additional_browser_args(&app.config().app.windows) {
+        builder = builder.additional_browser_args(args);
+    }
+
+    let window = builder
+        .build()
+        .map_err(|e| format!("无法创建 Mini 桌面浮窗：{e}"))?;
+
+    if let Ok(Some(monitor)) = app.primary_monitor() {
+        let scale = monitor.scale_factor().max(0.5);
+        let work = monitor.work_area();
+        let phys_w = (width * scale).round() as i32;
+        let phys_h = (height * scale).round() as i32;
+        let margin = (24.0 * scale).round() as i32;
+        let x = (work.position.x + work.size.width as i32 - phys_w - margin).max(work.position.x);
+        let y = (work.position.y + work.size.height as i32 - phys_h - margin).max(work.position.y);
+        let _ = window.set_position(tauri::Position::Physical(PhysicalPosition::new(x, y)));
+    }
+
+    let retained = window.clone();
+    let app_handle = app.clone();
+    window.on_window_event(move |event| {
+        if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+            if shutting_down.load(Ordering::Relaxed) {
+                return;
+            }
+            api.prevent_close();
+            if let Err(error) = retained.hide() {
+                eprintln!("[mini-pet] 无法隐藏浮窗：{error}");
+            }
+            emit_mini_pet_visibility(&app_handle, false);
+        }
+    });
+    Ok(window)
+}
+
+#[tauri::command]
+pub async fn mini_pet_window_show(
+    app: tauri::AppHandle,
+    pet_size: Option<u32>,
+    expanded: Option<bool>,
+) -> Result<bool, String> {
+    let state = app.state::<MiniPetWindowState>();
+    let _guard = state.lock.lock().await;
+    state.shutting_down.store(false, Ordering::Relaxed);
+    let size = pet_size.unwrap_or(112);
+    let is_expanded = expanded.unwrap_or(false);
+    let window = match app.get_webview_window(MINI_PET_WINDOW_LABEL) {
+        Some(existing) => {
+            let (w, h) = mini_pet_window_dimensions(size, is_expanded);
+            resize_preserving_bottom_right(&existing, w, h)?;
+            existing
+        }
+        None => build_mini_pet_window(&app, state.shutting_down.clone(), size, is_expanded)?,
+    };
+    window.show_window()?;
+    emit_mini_pet_visibility(&app, true);
+    Ok(true)
+}
+
+#[tauri::command]
+pub async fn mini_pet_window_hide(app: tauri::AppHandle) -> Result<bool, String> {
+    let state = app.state::<MiniPetWindowState>();
+    let _guard = state.lock.lock().await;
+    if let Some(window) = app.get_webview_window(MINI_PET_WINDOW_LABEL) {
+        window.hide_window()?;
+    }
+    emit_mini_pet_visibility(&app, false);
+    Ok(false)
+}
+
+#[tauri::command]
+pub async fn mini_pet_window_toggle(
+    app: tauri::AppHandle,
+    pet_size: Option<u32>,
+    expanded: Option<bool>,
+) -> Result<bool, String> {
+    let state = app.state::<MiniPetWindowState>();
+    let _guard = state.lock.lock().await;
+    state.shutting_down.store(false, Ordering::Relaxed);
+    let size = pet_size.unwrap_or(112);
+    let is_expanded = expanded.unwrap_or(false);
+    let visible = match app.get_webview_window(MINI_PET_WINDOW_LABEL) {
+        Some(existing) => toggle_existing_mini_pet(&existing, size, is_expanded)?,
+        None => {
+            let window = build_mini_pet_window(&app, state.shutting_down.clone(), size, is_expanded)?;
+            window.show_window()?;
+            true
+        }
+    };
+    emit_mini_pet_visibility(&app, visible);
+    Ok(visible)
+}
+
+#[tauri::command]
+pub async fn mini_pet_window_resize(
+    app: tauri::AppHandle,
+    pet_size: u32,
+    expanded: bool,
+) -> Result<(f64, f64), String> {
+    let state = app.state::<MiniPetWindowState>();
+    let _guard = state.lock.lock().await;
+    let dims = mini_pet_window_dimensions(pet_size, expanded);
+    if let Some(window) = app.get_webview_window(MINI_PET_WINDOW_LABEL) {
+        resize_preserving_bottom_right(&window, dims.0, dims.1)?;
+    }
+    Ok(dims)
+}
+
+pub fn destroy_mini_pet_window(app: &tauri::AppHandle) {
+    if let Some(state) = app.try_state::<MiniPetWindowState>() {
+        state.shutting_down.store(true, Ordering::Relaxed);
+    }
+    if let Some(window) = app.get_webview_window(MINI_PET_WINDOW_LABEL) {
+        let _ = window.destroy();
+    }
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -223,5 +475,77 @@ mod tests {
         trailing.extend_from_slice(b"BAD!");
         trailing[4..8].copy_from_slice(&22u32.to_le_bytes());
         assert!(sheet_dimensions(&trailing).is_err());
+    }
+
+    #[test]
+    fn mini_pet_window_dimensions_are_compact_and_expand_for_quick_chat() {
+        let (cw, ch) = mini_pet_window_dimensions(112, false);
+        let (ew, eh) = mini_pet_window_dimensions(112, true);
+        assert!(cw >= 132.0 && cw <= 200.0 && ch >= 152.0 && ch <= 220.0);
+        assert!(ew >= 428.0 && eh > ch);
+        assert_eq!(mini_pet_window_dimensions(10, false), mini_pet_window_dimensions(80, false));
+        assert_eq!(mini_pet_window_dimensions(999, true), mini_pet_window_dimensions(224, true));
+    }
+
+    #[test]
+    fn mini_pet_toggle_hides_visible_and_resizes_before_showing_hidden() {
+        use std::cell::RefCell;
+
+        struct StubWindow {
+            visible: bool,
+            fail: Option<&'static str>,
+            calls: RefCell<Vec<&'static str>>,
+        }
+        impl StubWindow {
+            fn record(&self, name: &'static str) -> Result<(), String> {
+                self.calls.borrow_mut().push(name);
+                if self.fail == Some(name) { Err(name.into()) } else { Ok(()) }
+            }
+        }
+        impl MiniPetWindowActions for StubWindow {
+            fn is_visible(&self) -> Result<bool, String> { self.record("visible")?; Ok(self.visible) }
+            fn show_window(&self) -> Result<(), String> { self.record("show") }
+            fn hide_window(&self) -> Result<(), String> { self.record("hide") }
+            fn set_logical_size(&self, _w: f64, _h: f64) -> Result<(), String> { self.record("resize") }
+        }
+
+        let open = StubWindow { visible: true, fail: None, calls: RefCell::default() };
+        assert_eq!(toggle_existing_mini_pet(&open, 112, false).unwrap(), false);
+        assert_eq!(*open.calls.borrow(), ["visible", "hide"]);
+
+        let hidden = StubWindow { visible: false, fail: None, calls: RefCell::default() };
+        assert_eq!(toggle_existing_mini_pet(&hidden, 160, true).unwrap(), true);
+        assert_eq!(*hidden.calls.borrow(), ["visible", "resize", "show"]);
+
+        let failing = StubWindow { visible: false, fail: Some("resize"), calls: RefCell::default() };
+        assert_eq!(toggle_existing_mini_pet(&failing, 160, false), Err("resize".into()));
+        assert_eq!(*failing.calls.borrow(), ["visible", "resize"]);
+    }
+
+    #[test]
+    fn mini_pet_inherits_non_empty_main_window_browser_args() {
+        let empty = vec![tauri::utils::config::WindowConfig {
+            label: "main".into(),
+            additional_browser_args: Some("   ".into()),
+            ..Default::default()
+        }];
+        assert_eq!(main_window_additional_browser_args(&empty), None);
+
+        let configured = vec![
+            tauri::utils::config::WindowConfig {
+                label: "other".into(),
+                additional_browser_args: Some("--ignored".into()),
+                ..Default::default()
+            },
+            tauri::utils::config::WindowConfig {
+                label: "main".into(),
+                additional_browser_args: Some("--remote-debugging-port=9235".into()),
+                ..Default::default()
+            },
+        ];
+        assert_eq!(
+            main_window_additional_browser_args(&configured),
+            Some("--remote-debugging-port=9235")
+        );
     }
 }

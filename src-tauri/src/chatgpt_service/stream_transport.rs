@@ -68,6 +68,11 @@ where
         return Err(failure("cancelled", "Stream request cancelled"));
     }
     let mut config = curl_config_with_post_limit(&request, 2 * 1024 * 1024)?;
+    let system_proxy = tokio::select! {
+        _ = cancelled(&cancel) => return Err(failure("cancelled", "Stream request cancelled")),
+        proxy = windows_proxy::resolve_windows_proxy_for_url(&request.url) => proxy,
+    };
+    windows_proxy::append_curl_proxy_config(&mut config, system_proxy.as_deref())?;
     let body_file = curl_upload_body(&request, &mut config)?;
     #[cfg(windows)]
     let executable = std::path::PathBuf::from(
@@ -168,7 +173,7 @@ where
                 .await
                 .map_err(|_| failure("network_error", "Stream transport wait failed"))?;
             if !status.success() {
-                return Err(failure("network_error", "Stream transport failed"));
+                return Err(windows_proxy::curl_exit_error(status.code(), true));
             }
             response.finish()
         };

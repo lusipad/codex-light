@@ -66,6 +66,7 @@ pub use durable_models::{DurableModelsRequest, DurableModelsResponse};
 mod durable_thread;
 mod work_access;
 mod stream_transport;
+mod windows_proxy;
 mod conversation_list;
 pub use conversation_list::{ConversationListRequest, ConversationListResponse};
 mod conversation_history;
@@ -4096,6 +4097,11 @@ async fn curl_request_timed(request: HttpRequest, cancel: Arc<AtomicBool>, limit
         return Err(failure("cancelled", "Service request cancelled"));
     }
     let mut config = curl_config(&request)?;
+    let system_proxy = tokio::select! {
+        _ = cancelled(&cancel) => return Err(failure("cancelled", "Service request cancelled")),
+        proxy = windows_proxy::resolve_windows_proxy_for_url(&request.url) => proxy,
+    };
+    windows_proxy::append_curl_proxy_config(&mut config, system_proxy.as_deref())?;
     // curl's stdin belongs to its private config (including credential headers).
     // A host-created, create_new file carries bytes without shell/config interpretation;
     // RAII removes it on success, cancellation, timeout and failures.
@@ -4174,10 +4180,7 @@ async fn curl_request_timed(request: HttpRequest, cancel: Arc<AtomicBool>, limit
             .await
             .map_err(|_| failure("network_error", "HTTP transport failed"))?;
         if !status.success() {
-            return Err(failure(
-                "network_error",
-                "ChatGPT service network request failed",
-            ));
+            return Err(windows_proxy::curl_exit_error(status.code(), false));
         }
         let response = parse_http(&bytes)?;
         if response.body.len() as u64 > limit { return Err(failure("response_too_large", "ChatGPT service response exceeded size limit")); }

@@ -2874,6 +2874,7 @@ pub fn run() {
         .manage(personal_instructions::PersonalInstructionsState::default())
         .manage(appearance_preferences::AppearancePreferencesState::default())
         .manage(quick_chat::QuickChatState::default())
+        .manage(pets::MiniPetWindowState::default())
         .manage(thread_window::ThreadWindowState::default())
         .manage(notification_broker::NotificationBroker::default())
         .manage(notification_preferences::NotificationPreferencesState::default())
@@ -2891,7 +2892,10 @@ pub fn run() {
                 let bridge = window.app_handle().state::<appshots_bridge::AppshotsBridge>();
                 match event {
                     tauri::WindowEvent::Focused(focused) => bridge.focus_changed(*focused),
-                    tauri::WindowEvent::Destroyed => bridge.invalidate(),
+                    tauri::WindowEvent::Destroyed => {
+                        bridge.invalidate();
+                        pets::destroy_mini_pet_window(window.app_handle());
+                    }
                     _ => (),
                 }
             }
@@ -3161,6 +3165,10 @@ pub fn run() {
             pet_preferences_get,
             pet_preferences_update,
             pets_open_folder,
+            pets::mini_pet_window_toggle,
+            pets::mini_pet_window_show,
+            pets::mini_pet_window_hide,
+            pets::mini_pet_window_resize,
             capture_appshot,
             appshots_bridge::appshots_settings_read,
             appshots_bridge::appshots_hotkey_set,

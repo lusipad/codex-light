@@ -1,0 +1,383 @@
+/* Original pixel-vector built-in pet avatars + MiniPetWidget theme/drag/standalone styles */
+
+.builtin-pet-avatar {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  user-select: none;
+  pointer-events: auto;
+  --pet-look-x: 0px;
+  --pet-look-y: 0px;
+}
+
+.builtin-pet-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  shape-rendering: geometricPrecision;
+}
+
+.builtin-pet-body {
+  transform-box: fill-box;
+  transform-origin: center bottom;
+}
+
+.builtin-pet-eyes {
+  transform: translate(var(--pet-look-x, 0px), var(--pet-look-y, 0px));
+  transition: transform 80ms linear;
+}
+
+.builtin-pet-blink {
+  transform-box: fill-box;
+  transform-origin: center center;
+}
+
+.builtin-pet-arm-right {
+  transform-box: fill-box;
+  transform-origin: left center;
+}
+
+.builtin-pet-sparks,
+.builtin-pet-halo,
+.builtin-pet-wave-sparks {
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* ── 6-state animations ── */
+.builtin-pet-avatar[data-pet-state="idle"] .builtin-pet-body {
+  animation: petIdleBreathe 3.2s ease-in-out infinite;
+}
+
+.builtin-pet-avatar[data-pet-state="idle"] .builtin-pet-blink {
+  animation: petIdleBlink 4.6s ease-in-out infinite;
+}
+
+.builtin-pet-avatar[data-pet-state="jumping"] .builtin-pet-body {
+  animation: petJumpBounce 0.58s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+.builtin-pet-avatar[data-pet-state="running"] .builtin-pet-body {
+  animation: petRunningPulse 1.15s ease-in-out infinite;
+}
+
+.builtin-pet-avatar[data-pet-state="running"] .builtin-pet-sparks {
+  opacity: 1;
+  animation: petSparksFloat 1.1s ease-in-out infinite;
+}
+
+.builtin-pet-avatar[data-pet-state="running"] .builtin-pet-visor-scan {
+  animation: petVisorScan 1.1s linear infinite;
+}
+
+.builtin-pet-avatar[data-pet-state="waiting"] .builtin-pet-body {
+  animation: petWaitingBob 1.5s ease-in-out infinite;
+}
+
+.builtin-pet-avatar[data-pet-state="waiting"] .builtin-pet-halo {
+  opacity: 1;
+  animation: petAmberPulse 1.4s ease-in-out infinite;
+}
+
+.builtin-pet-avatar[data-pet-state="waiting"] .builtin-pet-arm-right {
+  animation: petWaveArm 0.85s ease-in-out infinite;
+}
+
+.builtin-pet-avatar[data-pet-state="failed"] .builtin-pet-body {
+  animation: petFailedShake 0.42s ease-in-out 2;
+}
+
+.builtin-pet-avatar[data-pet-state="waving"] .builtin-pet-body {
+  animation: petJumpBounce 0.72s ease-in-out infinite;
+}
+
+.builtin-pet-avatar[data-pet-state="waving"] .builtin-pet-arm-right {
+  animation: petWaveArm 0.48s ease-in-out infinite;
+}
+
+.builtin-pet-avatar[data-pet-state="waving"] .builtin-pet-wave-sparks {
+  opacity: 1;
+  animation: petSparksFloat 0.9s ease-in-out infinite;
+}
+
+@keyframes petIdleBreathe {
+  0%, 100% { transform: translateY(0px) scaleY(1); }
+  50% { transform: translateY(-2.2px) scaleY(1.018); }
+}
+
+@keyframes petIdleBlink {
+  0%, 91%, 96%, 100% { transform: scaleY(1); }
+  93.5% { transform: scaleY(0.12); }
+}
+
+@keyframes petJumpBounce {
+  0%, 100% { transform: translateY(0px) scale(1, 1); }
+  35% { transform: translateY(-7px) scale(0.97, 1.04); }
+  65% { transform: translateY(-1px) scale(1.03, 0.96); }
+}
+
+@keyframes petRunningPulse {
+  0%, 100% { transform: translateY(0px); }
+  50% { transform: translateY(-3px); }
+}
+
+@keyframes petVisorScan {
+  0% { transform: translateX(-14px); opacity: 0.25; }
+  50% { opacity: 0.95; }
+  100% { transform: translateX(14px); opacity: 0.25; }
+}
+
+@keyframes petSparksFloat {
+  0%, 100% { transform: translateY(0px); opacity: 0.55; }
+  50% { transform: translateY(-4px); opacity: 1; }
+}
+
+@keyframes petWaitingBob {
+  0%, 100% { transform: translateY(0px) rotate(0deg); }
+  50% { transform: translateY(-3px) rotate(-2deg); }
+}
+
+@keyframes petAmberPulse {
+  0%, 100% { opacity: 0.35; transform: scale(0.96); }
+  50% { opacity: 0.95; transform: scale(1.04); }
+}
+
+@keyframes petWaveArm {
+  0%, 100% { transform: rotate(0deg); }
+  35% { transform: rotate(-28deg); }
+  70% { transform: rotate(10deg); }
+}
+
+@keyframes petFailedShake {
+  0%, 100% { transform: translateX(0px); }
+  20% { transform: translateX(-4px); }
+  45% { transform: translateX(4px); }
+  70% { transform: translateX(-3px); }
+  85% { transform: translateX(2px); }
+}
+
+/* ── MiniPetWidget refinements (drag, light/dark themes, badges, quick actions, standalone) ── */
+.codex-mascot-container.is-draggable {
+  right: auto;
+  bottom: auto;
+}
+
+.codex-mascot-container.is-draggable .codex-quick-chat-shell {
+  position: absolute;
+  bottom: calc(100% + 12px);
+  right: 0;
+}
+
+.codex-mascot-container.is-draggable.capsule-align-left .codex-quick-chat-shell {
+  right: auto;
+  left: 0;
+  align-items: flex-start;
+}
+
+.codex-mascot-container.is-draggable.capsule-below .codex-quick-chat-shell {
+  bottom: auto;
+  top: calc(100% + 12px);
+}
+
+.codex-mascot-container.is-dragging .codex-avatar-button,
+.codex-mascot-container.is-dragging .codex-avatar-button:hover {
+  cursor: grabbing;
+  transform: scale(1.03);
+}
+
+.codex-avatar-button.is-builtin {
+  cursor: grab;
+  touch-action: none;
+}
+
+.codex-mascot-container.is-standalone {
+  position: fixed;
+  inset: 0;
+  right: 0;
+  bottom: 0;
+  padding: 12px 14px 10px;
+  justify-content: flex-end;
+  align-items: flex-end;
+  gap: 10px;
+  pointer-events: none;
+}
+
+.codex-quick-chat-shell {
+  pointer-events: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+  max-width: min(440px, calc(100vw - 24px));
+}
+
+.codex-quick-chat-capsule {
+  min-width: min(360px, calc(100vw - 28px));
+  max-width: min(440px, calc(100vw - 28px));
+  height: auto;
+  min-height: 42px;
+  flex-wrap: wrap;
+  padding: 5px 6px 5px 14px;
+}
+
+.codex-quick-chat-capsule .quick-chat-input {
+  height: 30px;
+}
+
+.quick-chat-error-alert {
+  width: 100%;
+  padding: 2px 6px 4px 0;
+  color: #f87171;
+  font-size: calc(11.5px * var(--font-ui-scale, 1));
+  line-height: 16px;
+}
+
+.quick-chat-pill-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 6px;
+  border-radius: 9999px;
+  background: rgba(24, 24, 28, 0.86);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.3);
+}
+
+.quick-chat-pill-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 9999px;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.82);
+  font: inherit;
+  font-size: calc(12px * var(--font-ui-scale, 1));
+  font-weight: 450;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.quick-chat-pill-btn:hover {
+  background: rgba(255, 255, 255, 0.12);
+  color: #ffffff;
+}
+
+.quick-chat-pill-btn:focus-visible {
+  outline: 2px solid var(--border-focus, #0285ff);
+  outline-offset: 1px;
+}
+
+/* Light theme crisp surface for Quick Chat capsule, pill bar & status badges */
+[data-theme="light"] .codex-quick-chat-capsule {
+  background: rgba(255, 255, 255, 0.96);
+  border-color: rgba(26, 28, 31, 0.12);
+  box-shadow: 0 10px 28px rgba(15, 23, 42, 0.14), 0 1px 2px rgba(15, 23, 42, 0.06);
+}
+
+[data-theme="light"] .quick-chat-leading-icon {
+  color: rgba(26, 28, 31, 0.56);
+}
+
+[data-theme="light"] .quick-chat-input {
+  color: #1a1c1f;
+}
+
+[data-theme="light"] .quick-chat-input::placeholder {
+  color: rgba(26, 28, 31, 0.45);
+}
+
+[data-theme="light"] .quick-chat-send-btn.ready {
+  background: #1a1c1f;
+  color: #ffffff;
+}
+
+[data-theme="light"] .quick-chat-send-btn.ready:hover {
+  background: #30343a;
+}
+
+[data-theme="light"] .quick-chat-send-btn.disabled {
+  background: rgba(26, 28, 31, 0.08);
+  color: rgba(26, 28, 31, 0.28);
+}
+
+[data-theme="light"] .quick-chat-icon-btn {
+  color: rgba(26, 28, 31, 0.62);
+}
+
+[data-theme="light"] .quick-chat-icon-btn:hover {
+  background: rgba(26, 28, 31, 0.08);
+  color: #1a1c1f;
+}
+
+[data-theme="light"] .quick-chat-error-alert {
+  color: #ba2623;
+}
+
+[data-theme="light"] .quick-chat-pill-bar {
+  background: rgba(255, 255, 255, 0.94);
+  border-color: rgba(26, 28, 31, 0.1);
+  box-shadow: 0 6px 18px rgba(15, 23, 42, 0.12);
+}
+
+[data-theme="light"] .quick-chat-pill-btn {
+  color: rgba(26, 28, 31, 0.78);
+}
+
+[data-theme="light"] .quick-chat-pill-btn:hover {
+  background: rgba(26, 28, 31, 0.07);
+  color: #1a1c1f;
+}
+
+[data-theme="light"] .mascot-notification-badge {
+  background: rgba(255, 255, 255, 0.95);
+  color: #1a1c1f;
+  border-color: rgba(26, 28, 31, 0.12);
+  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.12);
+}
+
+.mascot-notification-badge.waiting .mascot-badge-dot {
+  background: #f59e0b;
+  box-shadow: 0 0 8px #f59e0b;
+}
+
+.mascot-notification-badge.failed .mascot-badge-dot {
+  background: #ef4444;
+  box-shadow: 0 0 8px #ef4444;
+}
+
+.mascot-notification-badge.waving .mascot-badge-dot {
+  background: #22c55e;
+  box-shadow: 0 0 8px #22c55e;
+}
+
+/* Transparent root shell for independent ?utility=mini-pet window */
+html.mini-pet-standalone-root,
+html.mini-pet-standalone-root body,
+html.mini-pet-standalone-root #root {
+  background: transparent !important;
+  overflow: hidden !important;
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .builtin-pet-avatar * {
+    animation: none !important;
+    transition: none !important;
+  }
+
+  .mascot-badge-dot {
+    animation: none !important;
+  }
+}

@@ -12,6 +12,95 @@
   line-height: 24px;
 }
 
+/* Live Preview Stage aligned to 26.1120 17-settings-pets.png */
+.pets-live-stage {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  min-height: 224px;
+  padding: 24px 16px 20px;
+  border-bottom: 1px solid var(--settings-divider, var(--border-subtle));
+  background: transparent;
+  overflow: hidden;
+}
+
+.pets-live-stage-viewport {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 124px;
+  max-width: 100%;
+}
+
+.pets-stage-unavailable {
+  color: var(--settings-muted-text, var(--text-secondary));
+  font-size: calc(13px * var(--font-ui-scale, 1));
+}
+
+.pets-stage-dock {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 2px;
+  max-width: 100%;
+  padding: 4px;
+  border: 1px solid var(--settings-control-border, var(--border-subtle));
+  border-radius: 9999px;
+  background: var(--settings-control-bg, var(--bg-primary));
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.08);
+}
+
+[data-theme="dark"] .pets-stage-dock {
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
+}
+
+.pets-stage-dock-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 26px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: 9999px;
+  background: transparent;
+  color: var(--settings-muted-text, var(--text-secondary));
+  font: inherit;
+  font-size: calc(12.5px * var(--font-ui-scale, 1));
+  font-weight: 450;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.pets-stage-dock-btn:hover {
+  color: var(--settings-text-primary, var(--text-primary));
+  background: var(--settings-nav-hover-bg, var(--bg-pill));
+}
+
+.pets-stage-dock-btn.active,
+.pets-stage-dock-btn[aria-pressed="true"] {
+  background: var(--settings-nav-active-bg, var(--bg-pill-active));
+  color: var(--settings-text-primary, var(--text-primary));
+  font-weight: 500;
+}
+
+.pets-stage-dock-btn:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: 2px;
+}
+
+.pets-stage-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--settings-muted-text, var(--text-secondary));
+  font-size: calc(12px * var(--font-ui-scale, 1));
+  font-variant-numeric: tabular-nums;
+}
+
 .pets-settings .settings-general-group {
   gap: 0;
 }

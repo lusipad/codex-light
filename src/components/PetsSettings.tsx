@@ -1,9 +1,10 @@
 import React, { useEffect, useRef, useState } from "react";
 import type { PetPreferencesState } from "../petPreferences";
-import { tauriInvoke } from "../bridge";
+import { isTauriRuntime, tauriInvoke, tauriListen } from "../bridge";
 import { PET_SPECIES_LIST } from "../types";
 import { GeneralPreferenceSelect } from "./GeneralPreferenceSelect";
 import { PetSprite } from "./PetSprite";
+import { BuiltInPetAvatar, isBuiltInPetSpecies, type BuiltInPetState } from "./BuiltInPetAvatar";
 import "./SettingsGeneralRows.css";
 import "./PetsSettings.css";
 
@@ -57,17 +58,78 @@ const VISIBILITY_OPTIONS = [
   { value: "on-demand", label: "按需显示", description: "通过菜单显示，点击其他位置时隐藏。" },
 ];
 
+const PREVIEW_STATES: ReadonlyArray<{ value: BuiltInPetState; label: string }> = [
+  { value: "idle", label: "待机" },
+  { value: "running", label: "工作中" },
+  { value: "waiting", label: "待审批" },
+  { value: "waving", label: "挥手" },
+];
+
+const BUILT_IN_DESCRIPTIONS: Record<string, string> = {
+  codex: "本地内置云朵极客矢量精灵",
+  rocky: "本地内置像素岩灵矢量精灵",
+};
+
+const DESKTOP_MINI_PET_SESSION_KEY = "codex_desktop_mini_pet_visible_v1";
+
+function readDesktopMiniPetVisible(): boolean {
+  try {
+    return typeof sessionStorage !== "undefined" && sessionStorage.getItem(DESKTOP_MINI_PET_SESSION_KEY) === "true";
+  } catch {
+    return false;
+  }
+}
+
+function writeDesktopMiniPetVisible(visible: boolean): void {
+  try {
+    if (typeof sessionStorage !== "undefined") {
+      sessionStorage.setItem(DESKTOP_MINI_PET_SESSION_KEY, visible ? "true" : "false");
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
 export function PetsSettings({ state, visible, onSetVisible }: {
   state: PetPreferencesState; visible: boolean; onSetVisible: (visible: boolean) => void;
 }) {
   const { preferences, pets, ready, busy, error, save, load } = state;
   const [folderError, setFolderError] = useState<string | null>(null);
+  const [previewState, setPreviewState] = useState<BuiltInPetState>("idle");
+  const [desktopWindowVisible, setDesktopWindowVisible] = useState<boolean>(readDesktopMiniPetVisible());
+  const [desktopWindowBusy, setDesktopWindowBusy] = useState(false);
+  const [desktopWindowError, setDesktopWindowError] = useState<string | null>(null);
   const folderGeneration = useRef(0);
+  const desktopPendingRef = useRef(false);
   useEffect(() => () => { folderGeneration.current++; }, []);
   const [sizeDraft, setSizeDraft] = useState(preferences.petSize);
   useEffect(() => { setSizeDraft(preferences.petSize); }, [preferences.petSize, ready]);
+
+  useEffect(() => {
+    if (typeof isTauriRuntime !== "function" || !isTauriRuntime() || typeof tauriListen !== "function") return;
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+    void tauriListen<{ visible?: boolean }>("mini-pet:visibility", (payload) => {
+      if (!disposed) {
+        const nextVisible = Boolean(payload?.visible);
+        writeDesktopMiniPetVisible(nextVisible);
+        setDesktopWindowVisible(nextVisible);
+      }
+    }).then((stop) => {
+      if (disposed) stop();
+      else unlisten = stop;
+    }).catch(() => {});
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, []);
+
   const selected = preferences.selectedAvatarId ?? "codex";
-  const unavailable = !PET_SPECIES_LIST.some(pet => pet.id === selected) && !pets.some(pet => pet.id === selected);
+  const selectedCustomPet = pets.find(pet => pet.id === selected) ?? null;
+  const selectedBuiltInMeta = PET_SPECIES_LIST.find(pet => pet.id === selected) ?? null;
+  const unavailable = !selectedBuiltInMeta && !selectedCustomPet;
+  const selectedLabel = selectedCustomPet?.displayName || selectedBuiltInMeta?.name || "不可用";
   const sizePercent = Math.max(0, Math.min(100, ((sizeDraft - 80) / 144) * 100));
 
   const openFolder = async () => {
@@ -79,21 +141,108 @@ export function PetsSettings({ state, visible, onSetVisible }: {
     }
   };
 
+  const handleToggleInAppMini = async () => {
+    const next = !visible;
+    if (next && desktopWindowVisible && typeof isTauriRuntime === "function" && isTauriRuntime()) {
+      try {
+        await tauriInvoke("mini_pet_window_hide");
+        writeDesktopMiniPetVisible(false);
+        setDesktopWindowVisible(false);
+      } catch {
+        // continue toggling in-app mini
+      }
+    }
+    onSetVisible(next);
+  };
+
+  const handleToggleDesktopWindow = async (next: boolean) => {
+    if (desktopPendingRef.current) return;
+    desktopPendingRef.current = true;
+    setDesktopWindowBusy(true);
+    setDesktopWindowError(null);
+    try {
+      const result = next
+        ? await tauriInvoke<boolean>("mini_pet_window_show", { petSize: preferences.petSize, expanded: false })
+        : await tauriInvoke<boolean>("mini_pet_window_hide");
+      const nowVisible = result === true;
+      writeDesktopMiniPetVisible(nowVisible);
+      setDesktopWindowVisible(nowVisible);
+      if (nowVisible && visible) onSetVisible(false);
+    } catch (cause) {
+      setDesktopWindowError(`无法切换桌面置顶浮窗：${String(cause)}`);
+    } finally {
+      desktopPendingRef.current = false;
+      setDesktopWindowBusy(false);
+    }
+  };
+
   return (
     <div className="settings-scroll-container pets-settings" aria-busy={busy}>
       <p className="pets-overview">选择一个智能伙伴，在应用中陪伴你</p>
+
+      {/* ── Live Preview Stage (aligned to 26.1120 17-settings-pets.png) ── */}
+      <div
+        className="pets-live-stage"
+        data-testid="pets-live-stage"
+        data-preview-species={selected}
+        data-preview-size={sizeDraft}
+        data-preview-state={previewState}
+      >
+        <div className="pets-live-stage-viewport">
+          {selectedCustomPet?.spritesheetDataUrl ? (
+            <PetSprite
+              spritesheetUrl={selectedCustomPet.spritesheetDataUrl}
+              spriteVersionNumber={selectedCustomPet.spriteVersionNumber}
+              size={sizeDraft}
+              state={previewState}
+              respondToHover
+              trackCursor
+            />
+          ) : isBuiltInPetSpecies(selected) ? (
+            <BuiltInPetAvatar
+              species={selected}
+              size={sizeDraft}
+              state={previewState}
+              respondToHover
+              trackCursor
+            />
+          ) : (
+            <span role="alert" className="pets-stage-unavailable">已选宠物当前不可用</span>
+          )}
+        </div>
+
+        <div className="pets-stage-dock" role="group" aria-label="预览动画状态">
+          {PREVIEW_STATES.map((item) => (
+            <button
+              key={item.value}
+              type="button"
+              className={`pets-stage-dock-btn${previewState === item.value ? " active" : ""}`}
+              aria-pressed={previewState === item.value}
+              onClick={() => setPreviewState(item.value)}
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
+
+        <div className="pets-stage-meta">
+          <span>{selectedLabel}</span>
+          <span>·</span>
+          <span>{sizeDraft} px</span>
+        </div>
+      </div>
 
       <section className="settings-general-group" aria-labelledby="pets-pick-heading">
         <div className="pets-section-header">
           <div className="pets-section-heading-copy">
             <h2 id="pets-pick-heading">选择智能伙伴</h2>
-            <p>Mini 管理聊天，并提示需要关注的事项。当前 Mini 显示在应用内；官方独立桌面窗口和云端宠物创建尚未接入。</p>
+            <p>Mini 管理聊天，并提示需要关注的事项。支持应用内浮层与可选独立透明桌面浮窗；官方云端宠物创建尚未接入。</p>
           </div>
           <div className="pets-section-actions">
             <button type="button" className="pets-icon-btn" aria-label="刷新" title="刷新" disabled={busy} onClick={load}>
               <RefreshIcon />
             </button>
-            <button type="button" className="pets-toolbar-btn" disabled={!ready || busy} onClick={() => onSetVisible(!visible)}>
+            <button id="pets-toggle-mini" type="button" className="pets-toolbar-btn" disabled={!ready || busy} onClick={() => void handleToggleInAppMini()}>
               {visible ? "收起 Mini" : "唤醒 Mini"}
             </button>
           </div>
@@ -147,18 +296,20 @@ export function PetsSettings({ state, visible, onSetVisible }: {
 
           <div className="settings-general-row pets-fallback-header">
             <div className="settings-general-copy">
-              <span className="pets-fallback-title">本地表情回退</span>
-              <p>以下表情不代表官方内置精灵资源。</p>
+              <span className="pets-fallback-title">内置矢量伙伴</span>
+              <p>本地原创内置矢量精灵（本地自定义精灵图优先显示，非官方云端创建资源）。</p>
             </div>
           </div>
 
           {PET_SPECIES_LIST.map(pet => (
             <div key={pet.id} className="settings-general-row pets-avatar-row">
               <div className="pets-avatar-main">
-                <div className="pets-avatar-thumb pets-avatar-emoji" aria-hidden="true">{pet.emoji}</div>
+                <div className="pets-avatar-thumb" data-avatar-id={pet.id}>
+                  <BuiltInPetAvatar species={pet.id} size={46} state="idle" respondToHover />
+                </div>
                 <div className="settings-general-copy">
                   <span className="pets-avatar-name">{pet.name}</span>
-                  <p>{pet.desc}</p>
+                  <p>{BUILT_IN_DESCRIPTIONS[pet.id] || pet.desc}</p>
                 </div>
               </div>
               <div className="pets-avatar-control">
@@ -220,6 +371,33 @@ export function PetsSettings({ state, visible, onSetVisible }: {
                 <span className="pets-size-readout">{sizeDraft} px</span>
                 <button type="button" className="pets-ghost-btn" disabled={!ready || busy}
                   onClick={() => { setSizeDraft(112); return save({ petSize: 112 }); }}>重置</button>
+              </div>
+            </div>
+          </div>
+
+          <div className="settings-general-row">
+            <div className="settings-general-copy">
+              <label htmlFor="pet-desktop-window-toggle">桌面置顶浮窗</label>
+              <p id="pet-desktop-window-description">
+                在独立透明置顶窗口中显示 Mini（开启时自动收起应用内 Mini 避免双影，主窗口关闭时自动退出）
+              </p>
+              {desktopWindowError && <p role="alert">{desktopWindowError}</p>}
+            </div>
+            <div className="settings-general-control">
+              <div className="bottom-panel-launcher-setting">
+                <label className="switch-control">
+                  <input
+                    id="pet-desktop-window-toggle"
+                    type="checkbox"
+                    role="switch"
+                    checked={desktopWindowVisible}
+                    aria-label="桌面置顶浮窗"
+                    aria-describedby="pet-desktop-window-description"
+                    disabled={!ready || busy || desktopWindowBusy}
+                    onChange={event => handleToggleDesktopWindow(event.target.checked)}
+                  />
+                  <span className="switch-slider" aria-hidden="true" />
+                </label>
               </div>
             </div>
           </div>

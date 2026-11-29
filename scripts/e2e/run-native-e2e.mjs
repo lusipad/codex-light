@@ -9,6 +9,7 @@
  *   J3: Real integrated PowerShell PTY terminal execution (ASCII + Chinese output)
  *   J4: Settings visual invariants (15 sections), keyboard search/Escape, real preference writes & cold restart readback
  *   J5: Secondary views routing (Space/Scheduled/Plugins/Explore/GPTs/Images/Code Review), narrow 960x700 & dark zero-overflow, 0 console errors, 0 stray procs
+ *   J6: Pets Live Preview Stage (light/dark 0-overflow, state/size/reset), rocky/160/always-visible cold-restart readback, in-app Mini Quick Chat, and Phase B standalone mini-pet window
  */
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
@@ -849,6 +850,161 @@ try {
     }
     await session.cdp.shot("j5-narrow-960x700-dark.png");
     return { exploreCount, viewChecks, narrowChecks };
+  });
+
+  // J6: Pets Live Preview Stage + in-app Mini Quick Chat + Cold Restart + Phase B standalone mini-pet window
+  await runJourney("J6-pets", "Pets Live Preview Stage, rocky/160/always-visible cold restart, in-app Quick Chat, and standalone mini-pet window", async () => {
+    await session.cdp.send("Emulation.setDeviceMetricsOverride", { width: 1280, height: 860, deviceScaleFactor: 1, mobile: false });
+    await sleep(250);
+
+    // 1) Dark theme pets Live Preview Stage zero-overflow check
+    await openSettingsSlug(session.cdp, "pets");
+    await waitFor(() => session.cdp.eval(`!!document.querySelector('[data-testid="pets-live-stage"] [data-testid="builtin-pet-avatar"]')`), "dark pets live stage ready", 10000);
+    const darkPetsOverflow = await session.cdp.eval(`document.documentElement.scrollWidth > document.documentElement.clientWidth`);
+    assert.equal(darkPetsOverflow, false, "pets settings overflows in dark theme");
+
+    // 2) Switch to Light theme for light Live Preview Stage + interactive controls
+    await openSettingsSlug(session.cdp, "appearance");
+    await waitFor(() => session.cdp.eval(`!!document.querySelector('input[name="appearance-mode"][value="light"]')`), "light appearance radio in J6", 10000);
+    await session.cdp.eval(`document.querySelector('input[name="appearance-mode"][value="light"]')?.click()`);
+    await waitFor(() => session.cdp.eval(`document.documentElement.getAttribute('data-theme') === 'light'`), "light theme applied in J6", 10000);
+
+    await openSettingsSlug(session.cdp, "pets");
+    await waitFor(() => session.cdp.eval(`!!document.querySelector('[data-testid="pets-live-stage"] [data-testid="builtin-pet-avatar"]')`), "light pets live stage ready", 10000);
+    const lightPetsOverflow = await session.cdp.eval(`document.documentElement.scrollWidth > document.documentElement.clientWidth`);
+    assert.equal(lightPetsOverflow, false, "pets settings overflows in light theme");
+
+    // Stage state buttons: 工作中 (running) & 待审批 (waiting)
+    await session.cdp.eval(`Array.from(document.querySelectorAll('[aria-label="预览动画状态"] button')).find(b => b.textContent?.trim() === '工作中')?.click()`);
+    await waitFor(() => session.cdp.eval(`document.querySelector('[data-testid="pets-live-stage"]')?.getAttribute('data-preview-state') === 'running'`), "stage state running", 5000);
+    await session.cdp.eval(`Array.from(document.querySelectorAll('[aria-label="预览动画状态"] button')).find(b => b.textContent?.trim() === '待审批')?.click()`);
+    await waitFor(() => session.cdp.eval(`document.querySelector('[data-testid="pets-live-stage"]')?.getAttribute('data-preview-state') === 'waiting'`), "stage state waiting", 5000);
+
+    // Slider -> 160 -> Reset -> 112
+    assert.equal(await setInputValue(session.cdp, "#pet-size", "160"), true, "#pet-size slider missing");
+    await waitFor(() => session.cdp.eval(`document.querySelector('[data-testid="pets-live-stage"]')?.getAttribute('data-preview-size') === '160'`), "stage size === 160", 5000);
+    await waitFor(() => session.cdp.eval(`(() => { const s = document.getElementById('pet-size'); return !!s && !s.disabled; })()`), "#pet-size save completed", 8000);
+    await session.cdp.eval(`Array.from(document.querySelectorAll('.pets-size-control button')).find(b => b.textContent?.trim() === '重置')?.click()`);
+    await waitFor(() => session.cdp.eval(`document.querySelector('[data-testid="pets-live-stage"]')?.getAttribute('data-preview-size') === '112'`), "stage size reset to 112", 5000);
+    await waitFor(() => session.cdp.eval(`(() => { const s = document.getElementById('pet-size'); return !!s && !s.disabled; })()`), "#pet-size reset save completed", 8000);
+
+    // 3) Select rocky, size=160, visibility=always-visible, wake in-app Mini & test Quick Chat capsule
+    await session.cdp.eval(`document.querySelector('.pets-avatar-row:has([data-avatar-id="rocky"]) button.pets-select-btn')?.click()`);
+    await waitFor(() => session.cdp.eval(`document.querySelector('[data-testid="pets-live-stage"]')?.getAttribute('data-preview-species') === 'rocky'`), "rocky species selected", 8000);
+    assert.equal(await setInputValue(session.cdp, "#pet-size", "160"), true, "Failed setting #pet-size to 160");
+    await waitFor(() => session.cdp.eval(`(() => {
+      const stage = document.querySelector('[data-testid="pets-live-stage"]');
+      const slider = document.getElementById('pet-size');
+      return stage?.getAttribute('data-preview-size') === '160' && slider && !slider.disabled;
+    })()`), "rocky petSize=160 saved", 8000);
+
+    await selectPreferenceOption(session.cdp, "pet-visibility", "始终可见");
+    await waitFor(() => session.cdp.eval(`document.querySelector('#pet-visibility span')?.textContent?.trim() === '始终可见' && !document.getElementById('pet-visibility')?.disabled`), "pet-visibility saved as always-visible", 8000);
+
+    // Verify #pets-toggle-mini both hides (if already shown via always-visible default) and wakes in-app Mini
+    const toggleLabel = await session.cdp.eval(`document.getElementById('pets-toggle-mini')?.textContent?.trim() ?? ''`);
+    if (toggleLabel === "收起 Mini") {
+      await session.cdp.eval(`document.getElementById('pets-toggle-mini')?.click()`);
+      await waitFor(() => session.cdp.eval(`!document.querySelector('[data-testid="codex-mascot-container"][data-standalone="false"]') && document.getElementById('pets-toggle-mini')?.textContent?.trim() === '唤醒 Mini'`), "in-app Mini collapsed via #pets-toggle-mini", 8000);
+    }
+    await session.cdp.eval(`document.getElementById('pets-toggle-mini')?.click()`);
+    await waitFor(() => session.cdp.eval(`!!document.querySelector('[data-testid="codex-mascot-container"][data-standalone="false"]') && document.getElementById('pets-toggle-mini')?.textContent?.trim() === '收起 Mini'`), "in-app Mini mascot visible", 8000);
+    await session.cdp.eval(`document.querySelector('[data-testid="avatar-mascot-button"]')?.click()`);
+    await waitFor(() => session.cdp.eval(`!!document.querySelector('[data-testid="codex-quick-chat-capsule"] input.quick-chat-input')`), "Quick Chat capsule open", 5000);
+    await session.cdp.eval(`document.querySelector('[data-testid="codex-quick-chat-capsule"] input.quick-chat-input')?.focus()`);
+    await session.cdp.send("Input.insertText", { text: "中文悬浮快捷问答测试" });
+    const typedQuickChat = await session.cdp.eval(`document.querySelector('[data-testid="codex-quick-chat-capsule"] input.quick-chat-input')?.value ?? ''`);
+    assert.ok(typedQuickChat.includes("中文悬浮快捷问答测试"), `Quick Chat Chinese input mismatch: ${JSON.stringify(typedQuickChat)}`);
+    await session.cdp.shot("j6-pets-stage-and-mini.png");
+    await session.cdp.key("Escape");
+    await waitFor(() => session.cdp.eval(`!document.querySelector('[data-testid="codex-quick-chat-capsule"]')`), "Quick Chat capsule collapsed on Escape", 5000);
+
+    // 4) Cold restart readback: rocky / 160 / always-visible + in-app Mini auto-visible
+    report.consoleErrors.push(...session.cdp.consoleErrors);
+    report.uncaughtExceptions.push(...session.cdp.uncaughtExceptions);
+    session.cdp.close();
+    killPidTree(session.child.pid);
+    session = null;
+    await sleep(800);
+    assert.equal(sweepStrayProcesses(webviewProfile, opts.cdpPort), 0, "Stray processes remained before J6 cold restart");
+
+    session = await launchApp(1280, 860, "light");
+    const autoMiniSpecies = await waitFor(() => session.cdp.eval(`(() => {
+      const container = document.querySelector('[data-testid="codex-mascot-container"][data-standalone="false"]');
+      const svg = container?.querySelector('[data-testid="builtin-pet-avatar"]');
+      return svg?.getAttribute('data-pet-species') || null;
+    })()`), "always-visible Mini auto-visible after cold restart", 12000);
+    assert.equal(autoMiniSpecies, "rocky", `Expected auto Mini species rocky after restart, got ${autoMiniSpecies}`);
+
+    await openSettingsSlug(session.cdp, "pets");
+    const persistedPets = await waitFor(() => session.cdp.eval(`(() => {
+      const stage = document.querySelector('[data-testid="pets-live-stage"]');
+      const size = document.getElementById('pet-size')?.value;
+      const vis = document.querySelector('#pet-visibility span')?.textContent?.trim();
+      const rockyBtn = document.querySelector('.pets-avatar-row:has([data-avatar-id="rocky"]) button.pets-select-btn');
+      if (stage?.getAttribute('data-preview-species') !== 'rocky' || stage?.getAttribute('data-preview-size') !== '160') return null;
+      if (size !== '160' || vis !== '始终可见' || rockyBtn?.getAttribute('aria-pressed') !== 'true') return null;
+      return { species: 'rocky', size: '160', visibility: 'always-visible' };
+    })()`), "pets rocky/160/always-visible persisted after cold restart", 10000);
+
+    // 5) Phase B standalone transparent always-on-top mini-pet window
+    await waitFor(() => session.cdp.eval(`(() => {
+      const t = document.getElementById('pet-desktop-window-toggle');
+      return !!t && !t.disabled;
+    })()`), "#pet-desktop-window-toggle enabled", 8000);
+    await session.cdp.eval(`document.getElementById('pet-desktop-window-toggle')?.click()`);
+    try {
+      await waitFor(() => session.cdp.eval(`document.getElementById('pet-desktop-window-toggle')?.checked === true && !document.querySelector('[data-testid="codex-mascot-container"]')`), "in-app Mini hidden when standalone mini-pet enabled", 12000);
+    } catch (err) {
+      const diag = await session.cdp.eval(`(() => ({
+        checked: document.getElementById('pet-desktop-window-toggle')?.checked ?? null,
+        disabled: document.getElementById('pet-desktop-window-toggle')?.disabled ?? null,
+        hasMascot: !!document.querySelector('[data-testid="codex-mascot-container"]'),
+        alerts: Array.from(document.querySelectorAll('[role="alert"]')).map(el => el.textContent?.trim()),
+      }))()`);
+      await session.cdp.shot("j6-debug-toggle-fail.png").catch(() => {});
+      throw new Error(`${err.message}; diag=${JSON.stringify(diag)}`);
+    }
+
+    const miniTarget = await waitFor(async () => {
+      const res = await fetch(`http://127.0.0.1:${opts.cdpPort}/json/list`);
+      if (!res.ok) return null;
+      const list = await res.json();
+      return list.find(item => item.type === "page" && String(item.url || "").includes("utility=mini-pet")) || null;
+    }, "CDP target ?utility=mini-pet", 15000);
+
+    let miniCdp = null;
+    let standaloneRendered = null;
+    try {
+      miniCdp = new CDP(miniTarget.webSocketDebuggerUrl);
+      await miniCdp.ready;
+      await miniCdp.send("Runtime.enable");
+      await miniCdp.send("Page.enable");
+      standaloneRendered = await waitFor(() => miniCdp.eval(`(() => {
+        const c = document.querySelector('[data-testid="codex-mascot-container"][data-standalone="true"]');
+        const svg = c?.querySelector('[data-testid="builtin-pet-avatar"]');
+        return c && svg ? { standalone: true, species: svg.getAttribute('data-pet-species'), state: svg.getAttribute('data-pet-state') } : null;
+      })()`), "standalone mini-pet DOM rendered", 12000);
+      await sleep(300);
+      await miniCdp.shot("j6-mini-pet-standalone.png");
+      report.consoleErrors.push(...miniCdp.consoleErrors);
+      report.uncaughtExceptions.push(...miniCdp.uncaughtExceptions);
+    } finally {
+      miniCdp?.close();
+    }
+
+    // Close standalone window via toggle and confirm clean toggle state
+    await session.cdp.eval(`document.getElementById('pet-desktop-window-toggle')?.click()`);
+    await waitFor(() => session.cdp.eval(`document.getElementById('pet-desktop-window-toggle')?.checked === false`), "standalone mini-pet toggle off", 10000);
+
+    return {
+      darkPetsOverflow,
+      lightPetsOverflow,
+      persistedAfterColdRestart: persistedPets,
+      autoMiniSpeciesAfterRestart: autoMiniSpecies,
+      standaloneTargetUrl: miniTarget.url,
+      standaloneRendered,
+    };
   });
 } finally {
   if (session) {
