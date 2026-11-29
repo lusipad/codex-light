@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   ChevronDownIcon,
   ChevronRightIcon,
@@ -33,6 +33,7 @@ interface ParsedDiffLine {
 }
 
 interface ParsedTurnDiffFile {
+  key: string;
   file: TurnDiffFile;
   lines: ParsedDiffLine[];
   additions: number;
@@ -140,13 +141,18 @@ export const TurnDiffPanel: React.FC<TurnDiffPanelProps> = ({
   onOpenFile,
   onRefresh,
 }) => {
-  const [collapsedIndexes, setCollapsedIndexes] = useState<number[]>([]);
+  const [collapsedPaths, setCollapsedPaths] = useState<string[]>([]);
 
   const parsedFiles = useMemo<ParsedTurnDiffFile[]>(() => {
+    const seenPaths = new Map<string, number>();
     return (files || []).map((file) => {
+      const occurrence = seenPaths.get(file.path) ?? 0;
+      seenPaths.set(file.path, occurrence + 1);
+      const key = occurrence === 0 ? file.path : `${file.path}#${occurrence}`;
       const lines = parseUnifiedDiff(typeof file.diff === "string" ? file.diff : "");
       const counts = countDiffLines(lines);
       return {
+        key,
         file,
         lines,
         additions: typeof file.additions === "number" ? file.additions : counts.additions,
@@ -155,9 +161,18 @@ export const TurnDiffPanel: React.FC<TurnDiffPanelProps> = ({
     });
   }, [files]);
 
-  const toggleFile = (index: number) => {
-    setCollapsedIndexes((prev) =>
-      prev.includes(index) ? prev.filter((item) => item !== index) : [...prev, index]
+  useEffect(() => {
+    const validKeys = new Set(parsedFiles.map((entry) => entry.key));
+    setCollapsedPaths((prev) => {
+      if (prev.length === 0) return prev;
+      const next = prev.filter((key) => validKeys.has(key));
+      return next.length === prev.length ? prev : next;
+    });
+  }, [parsedFiles]);
+
+  const toggleFile = (fileKey: string) => {
+    setCollapsedPaths((prev) =>
+      prev.includes(fileKey) ? prev.filter((item) => item !== fileKey) : [...prev, fileKey]
     );
   };
 
@@ -194,8 +209,8 @@ export const TurnDiffPanel: React.FC<TurnDiffPanelProps> = ({
         <div className={`turn-diff-empty${loading ? " is-loading" : ""}`}>{emptyMessage}</div>
       ) : (
         <div className="turn-diff-files">
-          {parsedFiles.map((entry, index) => {
-            const collapsed = collapsedIndexes.includes(index);
+          {parsedFiles.map((entry) => {
+            const collapsed = collapsedPaths.includes(entry.key);
             const diffKind = normalizeKind(entry.file.kind);
             const kindLabel =
               diffKind === "other"
@@ -204,14 +219,14 @@ export const TurnDiffPanel: React.FC<TurnDiffPanelProps> = ({
             return (
               <div
                 className={`turn-diff-file${collapsed ? " is-collapsed" : ""}`}
-                key={`${index}:${entry.file.path}`}
+                key={entry.key}
               >
                 <div className="turn-diff-file-head">
                   <button
                     type="button"
                     className="turn-diff-file-toggle"
                     aria-expanded={!collapsed}
-                    onClick={() => toggleFile(index)}
+                    onClick={() => toggleFile(entry.key)}
                     title={collapsed ? "展开该文件 diff" : "折叠该文件 diff"}
                   >
                     {collapsed ? (

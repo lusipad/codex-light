@@ -8,6 +8,7 @@ import type { DesktopOpenPreferences } from "./GeneralOpenPreferences";
 import { PlusIcon, TerminalIcon, TrashIcon, XIcon } from "./Icons";
 import { createTerminalOutput, type TerminalOutputData, type TerminalOutputExit, type TerminalSnapshot } from "../terminalOutput";
 import type { EnvironmentActionRunRequest } from "../environmentActions";
+import { copyTextToClipboard } from "../clipboard";
 import "./TerminalDock.css";
 
 function terminalAppearance(element: HTMLElement) {
@@ -135,10 +136,43 @@ export const TerminalDock: React.FC<TerminalDockProps> = ({
     if (open) return;
     tabDragRef.current = null;
     setDropPreview(null);
+    setActionsOpen(false);
   }, [open]);
 
   const dockContainersRef = useRef(new Map<TerminalDockPosition, HTMLDivElement>());
   const actionsTriggersRef = useRef(new Map<TerminalDockPosition, HTMLButtonElement>());
+  const actionsPanelsRef = useRef(new Map<TerminalDockPosition, HTMLDivElement>());
+
+  useEffect(() => {
+    if (!open || !actionsOpen) return;
+    const position = actionsOpen;
+    if (!visibleGroups.some(group => group.position === position)) {
+      setActionsOpen(false);
+      return;
+    }
+    const handlePointerDown = (event: PointerEvent) => {
+      const target = event.target as Node | null;
+      if (!target) return;
+      const panel = actionsPanelsRef.current.get(position);
+      const trigger = actionsTriggersRef.current.get(position);
+      if (panel?.contains(target) || trigger?.contains(target)) return;
+      setActionsOpen(false);
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      setActionsOpen(false);
+      actionsTriggersRef.current.get(position)?.focus();
+    };
+    document.addEventListener("pointerdown", handlePointerDown, true);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", handlePointerDown, true);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [open, actionsOpen, tabs, hiddenDocks]);
   const subscriptionsReadyRef = useRef<Promise<boolean>>(Promise.resolve(false));
   const handledActionsRef = useRef(new Set<string>());
   const onActionResultRef = useRef(onActionResult);
@@ -328,6 +362,7 @@ export const TerminalDock: React.FC<TerminalDockProps> = ({
 
       let hydrated = false;
       let attached = false;
+      let pastingFromClipboard = false;
       let userKey: string | null = null;
       let userInputEvent: Event | null = null;
       const compositionInputs: { start: number; end?: number }[] = [];
@@ -364,24 +399,41 @@ export const TerminalDock: React.FC<TerminalDockProps> = ({
 
       term.attachCustomKeyEventHandler((arg: KeyboardEvent) => {
         if (arg.type === "keydown") {
-          if (
-            (arg.ctrlKey || arg.metaKey) &&
-            ((arg.shiftKey && arg.key.toLowerCase() === "c") ||
-              (arg.key.toLowerCase() === "c" && term.hasSelection()))
-          ) {
-            const sel = term.getSelection();
-            if (sel) {
-              navigator.clipboard.writeText(sel);
+          if (arg.isComposing || arg.keyCode === 229) return true;
+          const key = arg.key.toLowerCase();
+          if ((arg.ctrlKey || arg.metaKey) && !arg.altKey) {
+            if (arg.shiftKey && key === "c") {
+              arg.preventDefault();
+              const sel = term.getSelection();
+              if (sel) {
+                void copyTextToClipboard(sel).catch(() => {});
+              }
               return false;
             }
-          }
-          if ((arg.ctrlKey || arg.metaKey) && arg.key.toLowerCase() === "v") {
-            navigator.clipboard.readText().then((clip) => {
-              if (clip && attached && isCurrent()) {
-                invoke("terminal_write", { sessionId: activeTab.id, data: clip }).catch(() => {});
+            if (!arg.shiftKey && key === "c" && term.hasSelection()) {
+              const sel = term.getSelection();
+              if (sel) {
+                arg.preventDefault();
+                void copyTextToClipboard(sel).catch(() => {});
+                return false;
               }
-            });
-            return false;
+            }
+            if (key === "v") {
+              arg.preventDefault();
+              if (navigator.clipboard?.readText) {
+                void navigator.clipboard.readText().then((clip) => {
+                  if (clip && attached && isCurrent()) {
+                    pastingFromClipboard = true;
+                    try {
+                      term.paste(clip);
+                    } finally {
+                      pastingFromClipboard = false;
+                    }
+                  }
+                }).catch(() => {});
+              }
+              return false;
+            }
           }
         }
         return true;
@@ -423,7 +475,7 @@ export const TerminalDock: React.FC<TerminalDockProps> = ({
         // user input only during synchronous dispatch, never a later ANSI reply.
         const compositionIndex = data.length === 0 ? -1 : compositionInputs.findIndex(input =>
           term.textarea?.value.substring(input.start, input.end) === data);
-        const fromUser = userKey === data || (userInputEvent != null && userInputEvent.eventPhase !== 0) || compositionIndex >= 0;
+        const fromUser = pastingFromClipboard || userKey === data || (userInputEvent != null && userInputEvent.eventPhase !== 0) || compositionIndex >= 0;
         if (compositionIndex >= 0) compositionInputs.splice(compositionIndex, 1);
         userKey = null;
         userInputEvent = null;
@@ -436,6 +488,7 @@ export const TerminalDock: React.FC<TerminalDockProps> = ({
       entry = { term, fit, el, output, actionId: activeTab.action?.id,
         releaseInput: () => {
           keySubscription.dispose();
+          pastingFromClipboard = false;
           userKey = null;
           userInputEvent = null;
           compositionInputs.length = 0;
@@ -740,10 +793,41 @@ export const TerminalDock: React.FC<TerminalDockProps> = ({
     else setDockHeight(size);
   };
 
+  const handleResizerKeyDown = (event: React.KeyboardEvent<HTMLDivElement>, position: TerminalDockPosition) => {
+    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+    const sideDock = position !== "bottom";
+    const step = event.shiftKey ? 40 : 20;
+    let delta = 0;
+    if (sideDock) {
+      if (event.key === "ArrowLeft") delta = position === "left" ? -step : step;
+      else if (event.key === "ArrowRight") delta = position === "left" ? step : -step;
+    } else {
+      if (event.key === "ArrowUp") delta = step;
+      else if (event.key === "ArrowDown") delta = -step;
+    }
+    if (delta === 0) return;
+    event.preventDefault();
+    const workspace = event.currentTarget.parentElement?.parentElement;
+    if (sideDock) {
+      const width = workspace?.clientWidth ?? 0;
+      const limit = width > 0
+        ? (bothSides
+          ? Math.min(width * 0.36, Math.max(120, (width - 420) / 2))
+          : Math.min(width * 0.5, Math.max(140, width - 420)))
+        : 600;
+      setDockWidths(current => ({
+        ...current,
+        [position]: Math.min(limit, Math.max(180, current[position] + delta)),
+      }));
+    } else {
+      const limit = workspace?.clientHeight ? workspace.clientHeight * 0.8 : 640;
+      setDockHeight(current => Math.min(limit, Math.max(140, current + delta)));
+    }
+  };
+
   const clearActiveTerminal = (sessionId = activeTabId) => {
     const entry = xtermMapRef.current.get(sessionId);
     if (entry) {
-      entry.cancelAction?.();
       entry.term.clear();
     }
   };
@@ -754,6 +838,7 @@ export const TerminalDock: React.FC<TerminalDockProps> = ({
     const entry = xtermMapRef.current.get(id);
     if (entry) {
       entry.releaseInput?.();
+      entry.cancelAction?.();
       entry.output.dispose();
       entry.cancelHydration();
       entry.term.dispose();
@@ -771,8 +856,11 @@ export const TerminalDock: React.FC<TerminalDockProps> = ({
       setSelection([]);
     } else {
       setTabs(remaining);
-      if (activeTabId === id) {
-        const next = remaining.filter(tab => !hiddenDocks.includes(tab.dockPosition ?? "bottom")).at(-1) ?? remaining[remaining.length - 1];
+      const visibleRemaining = remaining.filter(tab => !hiddenDocks.includes(tab.dockPosition ?? "bottom"));
+      if (activeTabId === id || visibleRemaining.length === 0) {
+        const next = visibleRemaining.at(-1)
+          ?? remaining.find(tab => tab.id === activeTabId)
+          ?? remaining[remaining.length - 1];
         revealDock(next.dockPosition ?? "bottom");
         setActiveTabId(next.id);
       }
@@ -786,8 +874,20 @@ export const TerminalDock: React.FC<TerminalDockProps> = ({
     return <div key={dockPosition} className="terminal-dock terminal-dock-workspace" data-position={dockPosition} data-open={dockOpen}
         style={{ width: sideDock ? `min(var(--terminal-side-max), ${dockWidths[dockPosition]}px)` : undefined,
           height: sideDock ? undefined : `min(80cqh, ${dockHeight}px)`, display: dockOpen ? undefined : "none" }}>
-      <div className="terminal-dock-resizer" onPointerDown={event => handleStartResize(event, dockPosition)} onPointerMove={handleDockResize}
-        onLostPointerCapture={() => { dockResizeRef.current = null; }} title={sideDock ? "拖动调整终端宽度" : "拖动调整终端高度"} />
+      <div
+        className="terminal-dock-resizer"
+        role="separator"
+        aria-orientation={sideDock ? "vertical" : "horizontal"}
+        aria-label={sideDock ? "调整终端面板宽度" : "调整终端面板高度"}
+        aria-valuenow={Math.round(sideDock ? dockWidths[dockPosition] : dockHeight)}
+        aria-valuemin={sideDock ? 180 : 140}
+        tabIndex={0}
+        onPointerDown={event => handleStartResize(event, dockPosition)}
+        onPointerMove={handleDockResize}
+        onLostPointerCapture={() => { dockResizeRef.current = null; }}
+        onKeyDown={event => handleResizerKeyDown(event, dockPosition)}
+        title={sideDock ? "拖动调整终端宽度" : "拖动调整终端高度"}
+      />
       <div className="terminal-dock-header">
         <div className="terminal-tabs" role="tablist" aria-label={terminalDockLabels[dockPosition]}>
           {dockTabs.map((t) => (
@@ -861,6 +961,10 @@ export const TerminalDock: React.FC<TerminalDockProps> = ({
         </div>
       </div>
       {actionsVisible && <div className="terminal-session-actions" id={`terminal-session-actions-${dockPosition}`} role="group" aria-label="终端操作"
+        ref={node => {
+          if (node) actionsPanelsRef.current.set(dockPosition, node);
+          else actionsPanelsRef.current.delete(dockPosition);
+        }}
         onKeyDown={event => {
           if (event.key === "Escape" && !event.nativeEvent.isComposing && event.keyCode !== 229) {
             event.preventDefault(); event.stopPropagation();

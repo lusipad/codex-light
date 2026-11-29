@@ -38,10 +38,23 @@ export const ThreadGoalModal: React.FC<ThreadGoalModalProps> = ({
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
     if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
       e.preventDefault();
+      e.stopPropagation();
       handleSubmit();
     } else if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      onClose();
+    }
+  };
+
+  const handleDialogKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
+    if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
       onClose();
     }
   };
@@ -50,7 +63,11 @@ export const ThreadGoalModal: React.FC<ThreadGoalModalProps> = ({
     <div className="modal-backdrop" onClick={onClose}>
       <div
         className="modal-card thread-goal-modal-card"
+        role="dialog"
+        aria-modal="true"
+        aria-label={isExistingGoal ? "Edit goal" : "Set goal"}
         onClick={(e) => e.stopPropagation()}
+        onKeyDown={handleDialogKeyDown}
         style={{ maxWidth: 520, width: "90%" }}
       >
         <div className="modal-header">

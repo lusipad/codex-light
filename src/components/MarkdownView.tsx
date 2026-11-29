@@ -114,6 +114,95 @@ function hasUnsafeImageProtocol(value: string): boolean {
   return /^(?:javascript|vbscript|data:(?!image\/))/i.test(value.trim());
 }
 
+const KNOWN_FILE_EXTENSIONS = new Set([
+  "ts", "tsx", "mts", "cts", "js", "jsx", "mjs", "cjs",
+  "rs", "py", "pyi", "go", "java", "kt", "kts", "scala",
+  "cc", "cpp", "cxx", "hh", "hpp", "hxx", "cs",
+  "swift", "mm", "rb", "php", "lua", "zig", "nim", "ex", "exs", "erl", "hs", "ml", "mli", "clj", "cljs", "dart", "groovy", "pl", "pm",
+  "sh", "bash", "zsh", "fish", "ps1", "psm1", "psd1", "bat", "cmd",
+  "html", "htm", "xhtml", "css", "scss", "sass", "less", "styl",
+  "svg", "vue", "svelte", "astro", "mdx", "md", "markdown", "rst", "adoc", "tex",
+  "json", "jsonc", "json5", "jsonl", "ndjson",
+  "yaml", "yml", "toml", "ini", "cfg", "conf", "properties",
+  "xml", "plist", "xsd", "xsl", "csv", "tsv",
+  "sql", "graphql", "gql", "proto", "thrift", "avsc", "prisma",
+  "txt", "rtf", "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx",
+  "lock", "sum", "mod", "gradle", "cmake", "mk", "nix", "tf", "tfvars", "hcl",
+  "dockerfile", "gitignore", "gitattributes", "npmrc", "nvmrc", "editorconfig",
+  "wasm", "wat", "map", "snap", "patch", "diff", "pem", "crt",
+  "png", "jpg", "jpeg", "gif", "webp", "bmp", "ico", "avif", "tiff",
+  "mp3", "wav", "ogg", "mp4", "webm", "mov", "zip", "tar", "gz", "tgz", "7z",
+]);
+
+const PATH_ONLY_EXTENSIONS = new Set(["c", "h", "m", "r", "log", "env", "key", "out", "bin", "so", "dll", "exe", "dylib"]);
+
+const KNOWN_EXACT_FILENAMES = new Set([
+  "Makefile", "Dockerfile", "Jenkinsfile", "Procfile", "Vagrantfile",
+  "Gemfile", "Rakefile", "Brewfile", "Justfile", "Taskfile",
+  "LICENSE", "README", "CHANGELOG", "CONTRIBUTING", "CODEOWNERS",
+  ".env", ".env.local", ".env.development", ".env.production", ".env.test",
+  ".gitignore", ".gitattributes", ".gitmodules", ".npmrc", ".nvmrc",
+  ".eslintrc", ".prettierrc", ".editorconfig", ".babelrc", ".browserslistrc",
+]);
+
+function looksLikeFilePath(cleanedPath: string, hasLineSuffix: boolean): boolean {
+  if (!cleanedPath || cleanedPath !== cleanedPath.trim() || cleanedPath.length > 512) return false;
+  // Reject URLs, schemes, and protocol-relative links
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(cleanedPath)) return false;
+  if (/^(?:mailto|tel|javascript|vbscript|data):/i.test(cleanedPath)) return false;
+  if (cleanedPath.startsWith("//")) return false;
+  // Reject semver / dotted version strings (e.g. v1.0.2, 1.2.3-beta.1)
+  if (/^v?\d+(?:\.\d+)+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/i.test(cleanedPath)) return false;
+  // Reject shell expressions, code snippets, or invalid path syntax
+  if (/[\r\n"'<>|;`$(){}[\]*?!=]/.test(cleanedPath)) return false;
+  if (/\s[\\/]|[\\/]\s/.test(cleanedPath)) return false;
+
+  const isWindowsDrive = /^[a-zA-Z]:[\\/].+/.test(cleanedPath);
+  const isDotRelative = /^\.\.?[\\/].+/.test(cleanedPath);
+  const isUnixAbsolute = /^\/[^/\s].*/.test(cleanedPath);
+  const hasSlash = cleanedPath.includes("/") || cleanedPath.includes("\\");
+
+  if (isWindowsDrive) return true;
+  if (isDotRelative) return !/\s/.test(cleanedPath) || hasKnownFileEnding(cleanedPath, true);
+  if (isUnixAbsolute) return !/\s/.test(cleanedPath) || hasKnownFileEnding(cleanedPath, true);
+
+  if (hasSlash) {
+    // Reject pure numeric dates/fractions (2026/11/29, 1/2) and MIME types (application/json)
+    if (/^\d+(?:[\\/]\d+)+$/.test(cleanedPath)) return false;
+    if (/^(?:application|audio|font|image|message|model|multipart|text|video)\/[a-zA-Z0-9.+_-]+$/i.test(cleanedPath)) {
+      return false;
+    }
+    if (cleanedPath.endsWith("/") || cleanedPath.endsWith("\\")) return false;
+    if (cleanedPath.includes("\\")) return true;
+    // Relative slash path: require known file ending or explicit :line suffix (avoid protocol methods like turn/completed or allow/deny)
+    if (hasLineSuffix || hasKnownFileEnding(cleanedPath, true)) return true;
+    return false;
+  }
+
+  // Bare filename without slash: disallow whitespace
+  if (/\s/.test(cleanedPath)) return false;
+  if (KNOWN_EXACT_FILENAMES.has(cleanedPath)) return true;
+  return hasKnownFileEnding(cleanedPath, false);
+}
+
+function hasKnownFileEnding(pathValue: string, hasPathSeparator: boolean): boolean {
+  const segments = pathValue.split(/[\\/]/);
+  const base = segments[segments.length - 1] || "";
+  if (!base) return false;
+  if (KNOWN_EXACT_FILENAMES.has(base)) return true;
+  const dotIdx = base.lastIndexOf(".");
+  if (dotIdx <= 0 || dotIdx === base.length - 1) return false;
+  const stem = base.slice(0, dotIdx);
+  const ext = base.slice(dotIdx + 1).toLowerCase();
+  if (/^\d+$/.test(ext)) return false;
+  if (KNOWN_FILE_EXTENSIONS.has(ext)) return true;
+  if (hasPathSeparator && PATH_ONLY_EXTENSIONS.has(ext)) return true;
+  if (!hasPathSeparator && (ext === "c" || ext === "h") && stem.length >= 2 && /^[a-zA-Z0-9_-]+$/.test(stem)) {
+    return true;
+  }
+  return false;
+}
+
 function renderInlineSegments(
   text: string,
   onOpenFile?: (filePath: string) => void,
@@ -129,10 +218,7 @@ function renderInlineSegments(
     if (part.startsWith("`") && part.endsWith("`") && part.length >= 2) {
       const inner = part.slice(1, -1);
       const cleanedPath = inner.replace(/:\d+(?::\d+)?$/, "");
-      const looksLikePath =
-        cleanedPath.includes("/") ||
-        cleanedPath.includes("\\") ||
-        /\.[a-zA-Z0-9]{1,6}$/.test(cleanedPath);
+      const looksLikePath = looksLikeFilePath(cleanedPath, cleanedPath !== inner);
       if (looksLikePath && onOpenFile) {
         return (
           <button

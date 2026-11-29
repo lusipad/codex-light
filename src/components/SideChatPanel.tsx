@@ -1,7 +1,9 @@
 import React, { useEffect, useRef, useState } from "react";
 import { ArrowLeftIcon, CloseIcon, CopyIcon, SendIcon, SparklesIcon, SquarePlusIcon } from "./Icons";
 import { MarkdownView } from "./MarkdownView";
-import { callAppServer } from "../bridge";
+import { callAppServer, tauriListen } from "../bridge";
+import { copyTextToClipboard } from "../clipboard";
+import { extractTextFromItem } from "../threadText";
 import "./SideChatPanel.css";
 
 export interface SideChatMessage {
@@ -17,6 +19,36 @@ export interface SideChatPanelProps {
   onClose?: () => void;
   onFocusMainChat?: () => void;
   onInsertToMainChat?: (content: string) => void;
+}
+
+interface ActiveSideTurn {
+  threadId: string;
+  turnId: string | null;
+  assistantMsgId: string;
+  hasDelta: boolean;
+}
+
+function formatServerError(params: any): string {
+  if (!params) return "未知服务错误";
+  if (typeof params === "string") return params;
+  if (typeof params.message === "string" && params.message.trim()) return params.message.trim();
+  if (typeof params.summary === "string" && params.summary.trim()) return params.summary.trim();
+  if (params.error) return formatServerError(params.error);
+  try {
+    return JSON.stringify(params);
+  } catch {
+    return String(params);
+  }
+}
+
+function extractAgentTextFromItems(items: any[] | undefined): string {
+  if (!Array.isArray(items)) return "";
+  return items
+    .filter((it) => it && (it.type === "agentMessage" || it.type === "assistantMessage" || it.type === "assistant"))
+    .map((it) => extractTextFromItem(it))
+    .filter(Boolean)
+    .join("\n\n")
+    .trim();
 }
 
 export const SideChatPanel: React.FC<SideChatPanelProps> = ({
@@ -37,18 +69,225 @@ export const SideChatPanel: React.FC<SideChatPanelProps> = ({
   ]);
   const [input, setInput] = useState<string>(initialPrompt);
   const [isSending, setIsSending] = useState<boolean>(false);
+  const [errorBanner, setErrorBanner] = useState<string | null>(null);
+  const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const sideThreadIdRef = useRef<string | null>(null);
+  const activeTurnRef = useRef<ActiveSideTurn | null>(null);
+  const mountedRef = useRef<boolean>(true);
+  const focusTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      activeTurnRef.current = null;
+      if (focusTimerRef.current !== null) {
+        clearTimeout(focusTimerRef.current);
+        focusTimerRef.current = null;
+      }
+      if (copiedTimerRef.current !== null) {
+        clearTimeout(copiedTimerRef.current);
+        copiedTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  // Subscribe to real app-server streaming notifications for the active side-chat thread
+  useEffect(() => {
+    let disposed = false;
+    let unlistenFn: (() => void) | null = null;
+
+    const handleNotification = (payload: any) => {
+      if (disposed || !mountedRef.current) return;
+      const active = activeTurnRef.current;
+      if (!active) return;
+
+      const method = payload?.method;
+      const params = payload?.params ?? {};
+      const eventThreadId: string | null =
+        params?.threadId ?? params?.thread?.id ?? params?.conversationId ?? null;
+      const eventTurnId: string | null = params?.turnId ?? params?.turn?.id ?? null;
+
+      if (method === "item/agentMessage/delta" || method === "codex/event/agent_message_delta") {
+        if (eventThreadId && eventThreadId !== active.threadId) return;
+        if (!eventThreadId) return;
+        if (active.turnId && eventTurnId && eventTurnId !== active.turnId) return;
+        const delta = params?.delta || params?.text || "";
+        if (!delta) return;
+        const replacePlaceholder = !active.hasDelta;
+        active.hasDelta = true;
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === active.assistantMsgId
+              ? { ...m, content: replacePlaceholder ? delta : m.content + delta }
+              : m
+          )
+        );
+        return;
+      }
+
+      if (method === "item/completed") {
+        if (eventThreadId !== active.threadId) return;
+        if (active.turnId && eventTurnId && eventTurnId !== active.turnId) return;
+        const item = params?.item;
+        if (!item || (item.type !== "agentMessage" && item.type !== "assistantMessage" && item.type !== "assistant")) {
+          return;
+        }
+        const fullText = extractTextFromItem(item).trim();
+        if (!fullText) return;
+        active.hasDelta = true;
+        setMessages((prev) =>
+          prev.map((m) => (m.id === active.assistantMsgId ? { ...m, content: fullText } : m))
+        );
+        return;
+      }
+
+      if (method === "turn/completed") {
+        if (eventThreadId !== active.threadId) return;
+        if (active.turnId && eventTurnId && eventTurnId !== active.turnId) return;
+        const turn = params?.turn;
+        const turnStatus = turn?.status;
+        const turnError = turn?.error;
+        const completedText = extractAgentTextFromItems(turn?.items);
+        const targetMsgId = active.assistantMsgId;
+        const hadDelta = active.hasDelta;
+        const targetThreadId = active.threadId;
+
+        activeTurnRef.current = null;
+
+        if (turnStatus === "failed" || turnError) {
+          const errText = formatServerError(turnError || "本轮执行失败");
+          setErrorBanner(`侧边对话执行失败：${errText}`);
+          setMessages((prev) =>
+            prev.map((m) =>
+              m.id === targetMsgId
+                ? {
+                    ...m,
+                    role: hadDelta ? "assistant" : "system",
+                    content: hadDelta ? `${m.content}\n\n> 执行失败：${errText}` : `侧边对话执行失败：${errText}`,
+                  }
+                : m
+            )
+          );
+          setIsSending(false);
+          return;
+        }
+
+        if (completedText) {
+          setMessages((prev) =>
+            prev.map((m) => (m.id === targetMsgId ? { ...m, content: completedText } : m))
+          );
+          setIsSending(false);
+          return;
+        }
+
+        if (hadDelta) {
+          setIsSending(false);
+          return;
+        }
+
+        // No delta and no inline turn items: perform a single authoritative read of the completed turn.
+        void callAppServer<{ thread?: { turns?: any[] } }>("thread/read", {
+          threadId: targetThreadId,
+        })
+          .then((readRes) => {
+            if (disposed || !mountedRef.current) return;
+            const turns = readRes?.thread?.turns;
+            const lastTurn = Array.isArray(turns) && turns.length > 0 ? turns[turns.length - 1] : null;
+            const textResponse = extractAgentTextFromItems(lastTurn?.items);
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.id === targetMsgId
+                  ? {
+                      ...m,
+                      content: textResponse || "本轮已完成，未返回文本回复。",
+                    }
+                  : m
+              )
+            );
+          })
+          .catch((err) => {
+            if (disposed || !mountedRef.current) return;
+            const errMsg = err instanceof Error ? err.message : String(err);
+            setErrorBanner(`读取侧边对话结果失败：${errMsg}`);
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.id === targetMsgId
+                  ? { ...m, role: "system", content: `读取侧边对话结果失败：${errMsg}` }
+                  : m
+              )
+            );
+          })
+          .finally(() => {
+            if (!disposed && mountedRef.current) setIsSending(false);
+          });
+        return;
+      }
+
+      if (method === "error") {
+        if (eventThreadId && eventThreadId !== active.threadId) return;
+        const errText = formatServerError(params);
+        const targetMsgId = active.assistantMsgId;
+        const hadDelta = active.hasDelta;
+        activeTurnRef.current = null;
+        setErrorBanner(`侧边对话出错：${errText}`);
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === targetMsgId
+              ? {
+                  ...m,
+                  role: hadDelta ? "assistant" : "system",
+                  content: hadDelta ? `${m.content}\n\n> 错误：${errText}` : `侧边对话出错：${errText}`,
+                }
+              : m
+          )
+        );
+        setIsSending(false);
+      }
+    };
+
+    void tauriListen<any>("app-server:notification", handleNotification)
+      .then((unlisten) => {
+        if (disposed) {
+          unlisten();
+        } else {
+          unlistenFn = unlisten;
+        }
+      })
+      .catch((err) => {
+        if (!disposed && mountedRef.current) {
+          setErrorBanner(`无法订阅侧边对话事件：${err instanceof Error ? err.message : String(err)}`);
+        }
+      });
+
+    return () => {
+      disposed = true;
+      unlistenFn?.();
+      unlistenFn = null;
+    };
+  }, []);
 
   // When initialPrompt changes (e.g. from Ask in side chat), fill input and focus
   useEffect(() => {
     if (initialPrompt) {
       setInput(initialPrompt);
-      setTimeout(() => {
+      if (focusTimerRef.current !== null) clearTimeout(focusTimerRef.current);
+      focusTimerRef.current = setTimeout(() => {
+        focusTimerRef.current = null;
+        if (!mountedRef.current) return;
         inputRef.current?.focus();
         inputRef.current?.setSelectionRange(initialPrompt.length, initialPrompt.length);
       }, 50);
     }
+    return () => {
+      if (focusTimerRef.current !== null) {
+        clearTimeout(focusTimerRef.current);
+        focusTimerRef.current = null;
+      }
+    };
   }, [initialPrompt]);
 
   // Auto-scroll
@@ -62,92 +301,74 @@ export const SideChatPanel: React.FC<SideChatPanelProps> = ({
     const text = input.trim();
     if (!text || isSending) return;
 
+    const now = Date.now();
     const userMsg: SideChatMessage = {
-      id: `user-${Date.now()}`,
+      id: `user-${now}`,
       role: "user",
       content: text,
-      createdAt: Date.now(),
+      createdAt: now,
     };
-    setMessages((prev) => [...prev, userMsg]);
-    setInput("");
-    setIsSending(true);
-
-    const assistantMsgId = `assistant-${Date.now()}`;
+    const assistantMsgId = `assistant-${now}`;
     const placeholderAssistant: SideChatMessage = {
       id: assistantMsgId,
       role: "assistant",
       content: "正在思考与整理回答…",
-      createdAt: Date.now(),
+      createdAt: now,
     };
-    setMessages((prev) => [...prev, placeholderAssistant]);
+
+    setErrorBanner(null);
+    setMessages((prev) => [...prev, userMsg, placeholderAssistant]);
+    setInput("");
+    setIsSending(true);
 
     try {
-      // Start a quick side thread or query
-      const sideThreadRes = await callAppServer<{ thread?: { id: string } }>("thread/start", {
-        cwd: workspacePath || undefined,
-        approvalPolicy: "never",
-        sandbox: "workspace-write",
-      }).catch(() => null);
-
-      const threadId = sideThreadRes?.thread?.id;
-
-      if (threadId) {
-        // Send turn
-        const turnRes = await callAppServer<{ turn?: { id: string; status?: string } }>("turn/start", {
-          threadId,
-          input: [{ type: "text", text }],
-          summary: "auto",
-        }).catch(() => null);
-
-        // Fallback simulate or await result
-        if (turnRes?.turn) {
-          // Read thread back after slight delay
-          setTimeout(async () => {
-            const readRes = await callAppServer<{ thread?: { turns?: any[] } }>("thread/read", {
-              threadId,
-            }).catch(() => null);
-
-            const lastTurn = readRes?.thread?.turns?.[readRes.thread.turns.length - 1];
-            const agentItems = lastTurn?.items?.filter((it: any) => it.type === "agentMessage") || [];
-            const textResponse = agentItems.map((it: any) => it.text || "").join("\n\n").trim();
-
-            setMessages((prev) =>
-              prev.map((m) =>
-                m.id === assistantMsgId
-                  ? {
-                      ...m,
-                      content:
-                        textResponse ||
-                        "已完成侧边分析。此会话在轻量隔离上下文中运行，结果可随时复制或引入主会话。",
-                    }
-                  : m
-              )
-            );
-            setIsSending(false);
-          }, 1500);
-          return;
+      let threadId = sideThreadIdRef.current;
+      if (!threadId) {
+        const sideThreadRes = await callAppServer<{ thread?: { id: string } }>("thread/start", {
+          cwd: workspacePath || undefined,
+          approvalPolicy: "never",
+          sandbox: "workspace-write",
+        });
+        if (!mountedRef.current) return;
+        threadId = sideThreadRes?.thread?.id ?? null;
+        if (!threadId) {
+          throw new Error("服务端未返回有效的侧边对话会话 ID");
         }
+        sideThreadIdRef.current = threadId;
       }
 
-      // Local graceful fallback response
-      setTimeout(() => {
-        setMessages((prev) =>
-          prev.map((m) =>
-            m.id === assistantMsgId
-              ? {
-                  ...m,
-                  content: `针对您的问题：\n\n> ${text.slice(0, 80)}${text.length > 80 ? "…" : ""}\n\n建议可以在主聊天中进一步引导模型，或使用 Ctrl+Shift+; 提取代码块后进行下一步验证。`,
-                }
-              : m
-          )
-        );
-        setIsSending(false);
-      }, 600);
+      // Register active turn before turn/start resolves so early deltas/completions are captured.
+      activeTurnRef.current = {
+        threadId,
+        turnId: null,
+        assistantMsgId,
+        hasDelta: false,
+      };
+
+      const turnRes = await callAppServer<{ turn?: { id: string; status?: string } }>("turn/start", {
+        threadId,
+        input: [{ type: "text", text }],
+        summary: "auto",
+      });
+      if (!mountedRef.current) return;
+
+      if (!turnRes?.turn?.id) {
+        throw new Error("服务端未能启动侧边对话轮次");
+      }
+      if (activeTurnRef.current?.assistantMsgId === assistantMsgId) {
+        activeTurnRef.current.turnId = turnRes.turn.id;
+      }
     } catch (err: any) {
+      if (activeTurnRef.current?.assistantMsgId === assistantMsgId) {
+        activeTurnRef.current = null;
+      }
+      if (!mountedRef.current) return;
+      const errMsg = err?.message || String(err);
+      setErrorBanner(`侧边对话遇到问题：${errMsg}`);
       setMessages((prev) =>
         prev.map((m) =>
           m.id === assistantMsgId
-            ? { ...m, content: `侧边对话遇到问题: ${err?.message || String(err)}` }
+            ? { ...m, role: "system", content: `侧边对话遇到问题：${errMsg}` }
             : m
         )
       );
@@ -156,9 +377,10 @@ export const SideChatPanel: React.FC<SideChatPanelProps> = ({
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
-      handleSend();
+      void handleSend();
     }
     // Alt+L or Shift+Escape to focus main chat
     if ((e.altKey && e.key.toLowerCase() === "l") || (e.shiftKey && e.key === "Escape")) {
@@ -168,6 +390,10 @@ export const SideChatPanel: React.FC<SideChatPanelProps> = ({
   };
 
   const handleNewSideChat = () => {
+    sideThreadIdRef.current = null;
+    activeTurnRef.current = null;
+    setIsSending(false);
+    setErrorBanner(null);
     setMessages([
       {
         id: `intro-${Date.now()}`,
@@ -178,6 +404,21 @@ export const SideChatPanel: React.FC<SideChatPanelProps> = ({
     ]);
     setInput("");
     inputRef.current?.focus();
+  };
+
+  const handleCopyMessage = async (msg: SideChatMessage) => {
+    const ok = await copyTextToClipboard(msg.content);
+    if (!mountedRef.current) return;
+    if (!ok) {
+      setErrorBanner("无法复制到剪贴板，请重试。");
+      return;
+    }
+    setCopiedMsgId(msg.id);
+    if (copiedTimerRef.current !== null) clearTimeout(copiedTimerRef.current);
+    copiedTimerRef.current = setTimeout(() => {
+      copiedTimerRef.current = null;
+      if (mountedRef.current) setCopiedMsgId(null);
+    }, 1500);
   };
 
   return (
@@ -220,6 +461,12 @@ export const SideChatPanel: React.FC<SideChatPanelProps> = ({
         </div>
       </div>
 
+      {errorBanner && (
+        <div role="alert" className="side-chat-error-banner" style={{ padding: "6px 12px", fontSize: "12px", color: "#f87171", background: "rgba(239, 68, 68, 0.1)", borderBottom: "1px solid rgba(239, 68, 68, 0.2)" }}>
+          {errorBanner}
+        </div>
+      )}
+
       <div className="side-chat-messages" ref={scrollRef}>
         {messages.map((msg) => (
           <div key={msg.id} className={`side-chat-bubble ${msg.role}`}>
@@ -231,11 +478,11 @@ export const SideChatPanel: React.FC<SideChatPanelProps> = ({
                 <button
                   type="button"
                   className="side-bubble-action-btn"
-                  onClick={() => navigator.clipboard.writeText(msg.content)}
+                  onClick={() => void handleCopyMessage(msg)}
                   title="复制此回答"
                 >
                   <CopyIcon size={12} />
-                  <span>复制</span>
+                  <span>{copiedMsgId === msg.id ? "已复制" : "复制"}</span>
                 </button>
                 {onInsertToMainChat && (
                   <button
@@ -268,7 +515,7 @@ export const SideChatPanel: React.FC<SideChatPanelProps> = ({
           <button
             type="button"
             className="side-chat-send-btn"
-            onClick={handleSend}
+            onClick={() => void handleSend()}
             disabled={!input.trim() || isSending}
             title="发送提问"
           >

@@ -15,6 +15,7 @@ export interface ProjectSourcesPopoverProps {
   onOpenSourcesHub?: () => void;
   onOpenWorkspaces?: () => void;
   onClose: () => void;
+  triggerRef?: React.RefObject<HTMLElement | null>;
 }
 
 export const ProjectSourcesPopover: React.FC<ProjectSourcesPopoverProps> = ({
@@ -24,26 +25,69 @@ export const ProjectSourcesPopover: React.FC<ProjectSourcesPopoverProps> = ({
   onOpenSourcesHub,
   onOpenWorkspaces,
   onClose,
+  triggerRef,
 }) => {
   const popoverRef = useRef<HTMLDivElement>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+  const triggerElRef = useRef<HTMLElement | null>(null);
+  const restoreFocusRef = useRef(false);
+  const suppressRestoreFocusRef = useRef(false);
   const [showProjectActions, setShowProjectActions] = useState(false);
 
   useEffect(() => {
+    const resolvedTrigger =
+      triggerRef?.current ??
+      popoverRef.current?.parentElement?.querySelector<HTMLElement>(".project-sources-trigger") ??
+      (document.activeElement instanceof HTMLElement ? document.activeElement : null);
+    triggerElRef.current = resolvedTrigger;
+
     function handleClickOutside(event: MouseEvent) {
-      if (popoverRef.current && !popoverRef.current.contains(event.target as Node)) {
-        onClose();
+      const target = event.target as HTMLElement | null;
+      if (!target) return;
+      if (popoverRef.current?.contains(target)) return;
+      const triggerEl =
+        triggerRef?.current ??
+        triggerElRef.current ??
+        popoverRef.current?.parentElement?.querySelector<HTMLElement>(".project-sources-trigger") ??
+        null;
+      // Ignore mousedown on the trigger button so its own onClick cleanly toggles closed without double-toggling.
+      if ((triggerEl && triggerEl.contains(target)) || target.closest?.(".project-sources-trigger")) {
+        return;
       }
+      if (target.closest?.("input, textarea, select, button, a, [tabindex]:not([tabindex='-1'])")) {
+        suppressRestoreFocusRef.current = true;
+      }
+      onCloseRef.current();
     }
+
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.isComposing || e.keyCode === 229) return;
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        restoreFocusRef.current = true;
+        onCloseRef.current();
+      }
     };
+
     document.addEventListener("mousedown", handleClickOutside);
     document.addEventListener("keydown", handleKeyDown);
     return () => {
       document.removeEventListener("mousedown", handleClickOutside);
       document.removeEventListener("keydown", handleKeyDown);
+      if (!suppressRestoreFocusRef.current) {
+        const active = document.activeElement;
+        const focusWasInside = Boolean(active && popoverRef.current?.contains(active));
+        if (restoreFocusRef.current || focusWasInside) {
+          const triggerEl = triggerRef?.current ?? triggerElRef.current;
+          if (triggerEl && triggerEl.isConnected) {
+            triggerEl.focus();
+          }
+        }
+      }
     };
-  }, [onClose]);
+  }, [triggerRef]);
 
   return (
     <div className="project-sources-popover" ref={popoverRef} role="dialog" aria-label="项目与来源">

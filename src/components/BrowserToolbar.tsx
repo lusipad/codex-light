@@ -1,4 +1,5 @@
 import React, { useEffect, useId, useRef, useState } from "react";
+import { copyTextToClipboard } from "../clipboard";
 import {
   ArrowLeftIcon,
   ArrowRightIcon,
@@ -29,6 +30,7 @@ export interface BrowserToolbarProps {
 
 function normalizeNavigationInput(input: string): string {
   const query = input.trim();
+  if (/^about:blank$/i.test(query)) return "about:blank";
   if (/^https?:\/\//i.test(query)) return query;
   if (/^(localhost|127\.0\.0\.1|0\.0\.0\.0)(:\d+)?(\/.*)?$/i.test(query)) {
     return `http://${query}`;
@@ -63,6 +65,8 @@ export const BrowserToolbar: React.FC<BrowserToolbarProps> = ({
   onPopoverOpenChange,
 }) => {
   const instanceId = useId().replace(/:/g, "");
+  const toolbarRef = useRef<HTMLDivElement>(null);
+  const addressInputRef = useRef<HTMLInputElement>(null);
   const siteTriggerRef = useRef<HTMLButtonElement>(null);
   const moreTriggerRef = useRef<HTMLButtonElement>(null);
   const [addressInput, setAddressInput] = useState(currentUrl);
@@ -74,26 +78,57 @@ export const BrowserToolbar: React.FC<BrowserToolbarProps> = ({
     setAddressInput(currentUrl);
   }, [currentUrl]);
 
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.isComposing || event.keyCode === 229) return;
+      if (
+        (event.ctrlKey || event.metaKey) &&
+        !event.altKey &&
+        !event.shiftKey &&
+        event.key.toLowerCase() === "l"
+      ) {
+        const target = event.target as Node | null;
+        const toolbar = toolbarRef.current;
+        const drawer = toolbar?.closest(".diff-drawer");
+        if (target && (toolbar?.contains(target) || drawer?.contains(target))) {
+          event.preventDefault();
+          addressInputRef.current?.focus();
+          addressInputRef.current?.select();
+        }
+      }
+    };
+    document.addEventListener("keydown", handleKeyDown);
+    return () => document.removeEventListener("keydown", handleKeyDown);
+  }, []);
+
   const positionPopover = (
     event: React.MouseEvent<HTMLButtonElement>,
-    setter: (position: { top: number; left: number }) => void
+    setter: (position: { top: number; left: number }) => void,
+    popoverWidth: number
   ) => {
     const rect = event.currentTarget.getBoundingClientRect();
-    setter({ top: rect.bottom + 4, left: Math.max(8, rect.right - 320) });
+    setter({ top: rect.bottom + 4, left: Math.max(8, rect.right - popoverWidth) });
   };
 
   const focusMenuItem = (event: React.SyntheticEvent<HTMLElement>) => {
     const toggle = event.nativeEvent as ToggleEvent;
-    onPopoverOpenChange?.(toggle.newState === "open");
-    if (toggle.newState === "open") {
+    const target = event.currentTarget;
+    let hasOpenPopover = toggle.newState === "open";
+    try {
+      hasOpenPopover = Boolean(document.querySelector("[popover]:popover-open"));
+    } catch {
+      hasOpenPopover = toggle.newState === "open";
+    }
+    onPopoverOpenChange?.(hasOpenPopover);
+    if (toggle.newState === "open" && target) {
       requestAnimationFrame(() => {
-        event.currentTarget.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus();
+        target.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus();
       });
     }
   };
 
   return (
-    <div className="browser-nav-bar" data-testid="browser-toolbar" data-loading={String(loading)}>
+    <div ref={toolbarRef} className="browser-nav-bar" data-testid="browser-toolbar" data-loading={String(loading)}>
       <div className="browser-nav-buttons">
         <button type="button" className="browser-nav-btn" data-testid="browser-back-btn" onClick={onBack} disabled={!canGoBack} title={canGoBack ? "后退" : "没有可后退的地址"} aria-label="后退">
           <ArrowLeftIcon size={14} />
@@ -116,6 +151,7 @@ export const BrowserToolbar: React.FC<BrowserToolbarProps> = ({
       >
         <div className="browser-address-pill">
           <input
+            ref={addressInputRef}
             type="text"
             className="browser-address-input"
             data-testid="browser-address-input"
@@ -123,6 +159,14 @@ export const BrowserToolbar: React.FC<BrowserToolbarProps> = ({
             aria-label="搜索或输入网址"
             value={addressInput}
             onChange={(event) => setAddressInput(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+              if (event.key === "Escape") {
+                event.preventDefault();
+                setAddressInput(currentUrl);
+                event.currentTarget.blur();
+              }
+            }}
             spellCheck={false}
           />
           <div className="browser-address-trailing-actions">
@@ -132,7 +176,7 @@ export const BrowserToolbar: React.FC<BrowserToolbarProps> = ({
               className="browser-address-icon-btn"
               title="查看站点信息"
               aria-label="查看站点信息"
-              onClick={(event) => positionPopover(event, setSitePosition)}
+              onClick={(event) => positionPopover(event, setSitePosition, 320)}
               {...({ popovertarget: `${instanceId}-site` } as any)}
             >
               <ShieldIcon size={14} />
@@ -146,7 +190,7 @@ export const BrowserToolbar: React.FC<BrowserToolbarProps> = ({
               className="browser-address-icon-btn"
               title="更多选项"
               aria-label="更多选项"
-              onClick={(event) => positionPopover(event, setMorePosition)}
+              onClick={(event) => positionPopover(event, setMorePosition, 240)}
               {...({ popovertarget: `${instanceId}-more` } as any)}
             >
               <EllipsisIcon size={14} />
@@ -196,9 +240,9 @@ export const BrowserToolbar: React.FC<BrowserToolbarProps> = ({
           role="menuitem"
           disabled={!currentUrl}
           onClick={async () => {
-            await navigator.clipboard.writeText(currentUrl);
-            onNotify("已复制页面地址");
             (document.getElementById(`${instanceId}-more`) as any)?.hidePopover?.();
+            const ok = await copyTextToClipboard(currentUrl);
+            onNotify(ok ? "已复制页面地址" : "复制页面地址失败");
           }}
         >
           <CopyIcon size={14} />

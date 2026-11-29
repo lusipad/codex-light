@@ -103,7 +103,7 @@ import {
 } from "./threadAttachments";
 import { callAppServer, tauriInvoke, tauriListen, isTauriRuntime } from "./bridge";
 import { getSchedulerStatus, markActivityRunsRead } from "./automationsClient";
-import { baseNameFsPath } from "./fsClient";
+import { baseNameFsPath, joinFsPath } from "./fsClient";
 import { FileChangeCard } from "./components/FileChangeCard";
 import type { AccountReadResult } from "./config";
 import { createShortcutMatcher, shortcutEventAllowed, SHORTCUTS, effectiveBindings } from "./shortcuts";
@@ -1151,8 +1151,14 @@ const AppWorkspace: React.FC = () => {
     return await skillFilePreviewHandlerRef.current?.(path) ?? false;
   }, []);
   const openPreviewFile = useCallback((filePath: string, line?: number) => {
+    const trimmed = filePath.trim();
+    const isAbsolute = /^(?:[a-zA-Z]:[\\/]|\\\\|\/)/.test(trimmed);
+    const baseCwd =
+      (typeof activeThreadCwdRef !== "undefined" ? activeThreadCwdRef.current : "") ||
+      (typeof activeWorkspacePathRef !== "undefined" ? activeWorkspacePathRef.current : "");
+    const resolvedPath = !isAbsolute && baseCwd ? joinFsPath(baseCwd, trimmed.replace(/^\.[\\/]/, "")) : trimmed;
     setSelectedReviewFinding(null);
-    setSelectedPreviewFile(filePath);
+    setSelectedPreviewFile(resolvedPath);
     setPreviewLine(line);
     setPreviewRequestId(current => current + 1);
     setShowRightDrawer(true);
@@ -1451,6 +1457,17 @@ const AppWorkspace: React.FC = () => {
   const [showSourcesPopover, setShowSourcesPopover] = useState<boolean>(false);
   const [showTokenMeterPopover, setShowTokenMeterPopover] = useState<boolean>(false);
   const [initialWorkbenchTab, setInitialWorkbenchTab] = useState<"newTab" | "changes" | "files" | "summary" | "browser" | "sideChat">("changes");
+  const [initialWorkbenchTabKey, setInitialWorkbenchTabKey] = useState<number>(0);
+  const openWorkbenchTab = useCallback((tab: "newTab" | "changes" | "files" | "summary" | "browser" | "sideChat") => {
+    setInitialWorkbenchTab(tab);
+    setInitialWorkbenchTabKey((k) => k + 1);
+    setShowRightDrawer(true);
+  }, []);
+  const [findBarFocusToken, setFindBarFocusToken] = useState<number>(0);
+  const [revertConfirmTurnId, setRevertConfirmTurnId] = useState<string | null>(null);
+  const [revertSubmitting, setRevertSubmitting] = useState<boolean>(false);
+  const activeThreadCwdRef = useRef<string>("");
+  const activeWorkspacePathRef = useRef<string>("");
   const [workbenchShortcutRequest, setWorkbenchShortcutRequest] = useState<{ id: string; requestId: number; cwd: string; wasOpen: boolean } | null>(null);
   const workbenchShortcutSequence = useRef(0);
   const [sideChatPrompt, setSideChatPrompt] = useState<string>("");
@@ -3213,8 +3230,6 @@ const AppWorkspace: React.FC = () => {
           const turnId = params?.turn?.id || params?.turnId;
           if (isVisibleThread && (!turnId || turnId === activeTurnIdRef.current)) {
             setActiveTurnId(null);
-            setPlanSteps([]);
-            setPlanExplanation(null);
           }
           const duration = params?.turn?.durationMs || params?.turnDurationMs;
           const completedItems = Array.isArray(params?.turn?.items)
@@ -4779,20 +4794,31 @@ const AppWorkspace: React.FC = () => {
 
   const handleRevertToTurn = useCallback(
     async (beforeTurnId: string) => {
-      if (!activeThreadId) return;
+      const targetThreadId = activeThreadId;
+      if (!targetThreadId) return;
+      if (isStreaming) {
+        showAppToast("当前轮次正在运行，请先中断后再回滚", "info");
+        return;
+      }
+      setRevertSubmitting(true);
       try {
         await callAppServer("thread/revert", {
-          threadId: activeThreadId,
+          threadId: targetThreadId,
           beforeTurnId,
         });
-        await selectThread(activeThreadId);
-        refreshGitStatus();
-        showAppToast("✓ 已回滚到该轮次之前", "success");
+        if (activeThreadIdRef.current === targetThreadId) {
+          await selectThread(targetThreadId);
+          refreshGitStatus();
+          showAppToast("✓ 已回滚到该轮次之前", "success");
+        }
       } catch (e: any) {
         showAppToast(`回滚失败：${e?.message || e}`, "error");
+      } finally {
+        setRevertSubmitting(false);
+        setRevertConfirmTurnId(null);
       }
     },
-    [activeThreadId, selectThread, refreshGitStatus, showAppToast]
+    [activeThreadId, isStreaming, selectThread, refreshGitStatus, showAppToast]
   );
 
   const handleCompactThread = useCallback(async () => {
@@ -6456,6 +6482,23 @@ const AppWorkspace: React.FC = () => {
     () => threads.find((t) => t.id === activeThreadId) || null,
     [threads, activeThreadId]
   );
+  activeThreadCwdRef.current = activeThreadObj?.cwd || "";
+  activeWorkspacePathRef.current = activeWorkspace?.path || "";
+
+  useEffect(() => {
+    if (!showGitMenu && !showTokenMeterPopover) return;
+    const handleOutside = (event: MouseEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (showGitMenu && !target?.closest(".project-branch-pill, .git-actions-menu")) {
+        setShowGitMenu(false);
+      }
+      if (showTokenMeterPopover && !target?.closest(".token-meter-trigger, .token-usage-popover")) {
+        setShowTokenMeterPopover(false);
+      }
+    };
+    document.addEventListener("mousedown", handleOutside);
+    return () => document.removeEventListener("mousedown", handleOutside);
+  }, [showGitMenu, showTokenMeterPopover]);
 
   const workbenchWorkspaceRoots = useMemo(() => {
     const cwd = activeWorkspace?.path;
@@ -6634,7 +6677,10 @@ const AppWorkspace: React.FC = () => {
       setQuickSearchMode("files");
       setShowQuickSearch(true);
     },
-    "find-in-chat": () => setShowFindBar((v) => !v),
+    "find-in-chat": () => {
+      setShowFindBar(true);
+      setFindBarFocusToken((token) => token + 1);
+    },
     "rename-thread": () => {
       if (activeThreadObj) {
         setThreadTitleInput(
@@ -6650,15 +6696,9 @@ const AppWorkspace: React.FC = () => {
       if (activeThreadObj) void handleArchiveThread(activeThreadObj);
     },
     "fork-thread": () => void handleForkThread(),
-    "open-review-tab": () => {
-      setInitialWorkbenchTab("changes");
-      setShowRightDrawer(true);
-    },
+    "open-review-tab": () => openWorkbenchTab("changes"),
     "open-review": () => setActiveRoute("review"),
-    "open-side-chat": () => {
-      setInitialWorkbenchTab("sideChat");
-      setShowRightDrawer(true);
-    },
+    "open-side-chat": () => openWorkbenchTab("sideChat"),
     "copy-working-dir": () => { if (!activeWorkspace?.path) return false; void handleThreadMenuAction("copy_cwd"); },
     "copy-last-code-block": async () => {
       const blocks: string[] = [];
@@ -7067,8 +7107,7 @@ const AppWorkspace: React.FC = () => {
         showAppToast("已切换后续消息模式：引导（Steer）", "info");
       }
     } else if (action === "open_side_chat") {
-      setInitialWorkbenchTab("sideChat");
-      setShowRightDrawer(true);
+      openWorkbenchTab("sideChat");
     } else if (action === "approve_recent_denial") {
       if (activePendingRequests.length > 0) {
         const lastReq = activePendingRequests[activePendingRequests.length - 1];
@@ -7542,9 +7581,7 @@ const AppWorkspace: React.FC = () => {
             setPinnedSummaryVisible((v) => !v);
           }
         } else if (id === "new_side_chat") {
-          startNewThread();
-          setInitialWorkbenchTab("newTab");
-          setShowRightDrawer(true);
+          openWorkbenchTab("sideChat");
         } else if (id === "fork_current" || id === "fork_thread") {
           await handleForkThread();
         } else if (id === "fork_same_worktree") {
@@ -7562,14 +7599,14 @@ const AppWorkspace: React.FC = () => {
               return text ? `${text}\n` : "";
             })
             .join("\n");
-          await navigator.clipboard.writeText(md);
-          showAppToast("✓ 已复制会话 Markdown 到剪贴板", "success");
+          const copied = await copyTextToClipboard(md);
+          showAppToast(copied ? "✓ 已复制会话 Markdown 到剪贴板" : "复制会话 Markdown 失败", copied ? "success" : "error");
         } else if (id === "copy_last_code") {
           shortcutHandlersRef.current["copy-last-code-block"]?.();
         } else if (id === "copy_cwd") {
           if (activeWorkspace?.path) {
-            await navigator.clipboard.writeText(activeWorkspace.path);
-            showAppToast("✓ 已复制工作目录路径", "success");
+            const copied = await copyTextToClipboard(activeWorkspace.path);
+            showAppToast(copied ? "✓ 已复制工作目录路径" : "复制工作目录路径失败", copied ? "success" : "error");
           }
         } else if (id === "copy_deeplink") {
           if (!activeThreadId) return;
@@ -8141,7 +8178,16 @@ const AppWorkspace: React.FC = () => {
                 )}
                 {gitStatus?.branch && <div
                   className="project-branch-pill clickable"
+                  role="button"
+                  tabIndex={0}
+                  aria-expanded={showGitMenu}
                   onClick={() => setShowGitMenu((v) => !v)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      setShowGitMenu((v) => !v);
+                    }
+                  }}
                   title="点击展开 Git 快捷操作菜单"
                   style={{ position: "relative" }}
                 >
@@ -8268,6 +8314,7 @@ const AppWorkspace: React.FC = () => {
 
                 {showTokenMeterPopover && (
                   <div
+                    className="token-usage-popover"
                     style={{
                       position: "absolute",
                       top: "calc(100% + 8px)",
@@ -8316,10 +8363,7 @@ const AppWorkspace: React.FC = () => {
                       "codex-project"
                     }
                     workspacePath={activeWorkspace?.path || ""}
-                    onOpenChanges={() => {
-                      setInitialWorkbenchTab("changes");
-                      setShowRightDrawer(true);
-                    }}
+                    onOpenChanges={() => openWorkbenchTab("changes")}
                     onOpenSourcesHub={() => setActiveRoute("skills")}
                     onOpenWorkspaces={() => {
                       if (activeRouteRef.current === "home") {
@@ -8344,10 +8388,7 @@ const AppWorkspace: React.FC = () => {
                     ? "active"
                     : ""
                 }`}
-                onClick={() => {
-                  setInitialWorkbenchTab("newTab");
-                  setShowRightDrawer(true);
-                }}
+                onClick={() => openWorkbenchTab("newTab")}
                 title="新建标签页"
               >
                 <SquarePlusIcon size={16} />
@@ -8953,12 +8994,11 @@ const AppWorkspace: React.FC = () => {
                 open={showFindBar}
                 onClose={() => setShowFindBar(false)}
                 turns={turns}
+                threadId={activeThreadId ?? undefined}
+                focusToken={findBarFocusToken}
                 scope={findBarScope}
                 onScopeChange={setFindBarScope}
-                onOpenDiff={() => {
-                  setInitialWorkbenchTab("changes");
-                  setShowRightDrawer(true);
-                }}
+                onOpenDiff={() => openWorkbenchTab("changes")}
               />
               <TextSelectionToolbar
                 containerRef={timelineScrollRef}
@@ -9189,18 +9229,20 @@ const AppWorkspace: React.FC = () => {
                           }}
                         />
                       );
-                  const renderThought = (item: TurnItem) => {
+                  const renderThought = (item: TurnItem, itemIdx: number) => {
+                    const thoughtKey = `${turn.id}:${item.id || itemIdx}`;
+                    const itemExpanded = expandedThoughts[thoughtKey] ?? isExpanded;
                     const meaningfulThoughts = extractReasoningText(item).trim() ? [item] : [];
                     const shouldShowThoughts = meaningfulThoughts.length > 0 || isCurrentlyThinking;
                     return (shouldShowThoughts && (
                         <div className="thought-activity-container">
                           <button
                             type="button"
-                            className={`thought-workflow-btn ${isExpanded ? "expanded" : ""}`}
+                            className={`thought-workflow-btn ${itemExpanded ? "expanded" : ""}`}
                             onClick={() =>
                               setExpandedThoughts((prev) => ({
                                 ...prev,
-                                [turn.id]: !isExpanded,
+                                [thoughtKey]: !itemExpanded,
                               }))
                             }
                           >
@@ -9218,11 +9260,11 @@ const AppWorkspace: React.FC = () => {
                                       : "已思考一段时间";
                                   })()}
                             </span>
-                            <span className={`thought-workflow-arrow ${isExpanded ? "rotated" : ""}`}>
+                            <span className={`thought-workflow-arrow ${itemExpanded ? "rotated" : ""}`}>
                               <ChevronDownIcon size={14} />
                             </span>
                           </button>
-                          {isExpanded && (
+                          {itemExpanded && (
                             <div className="thought-workflow-body">
                               <MarkdownView
                                 content={
@@ -9360,7 +9402,7 @@ const AppWorkspace: React.FC = () => {
                         let content: React.ReactNode;
                         switch (item.type) {
                           case "userMessage": case "user": case "patchAutoReviewDenial": return null;
-                          case "reasoning": case "thought": content = renderThought(item); break;
+                          case "reasoning": case "thought": content = renderThought(item, index); break;
                           case "commandExecution": case "command": case "execCommand": case "toolCall": content = renderCommand(item, index); break;
                           case "fileChange": case "diff": case "file_change": content = renderFileChange(item, index); break;
                           case "plan": content = renderPlan(item, index); break;
@@ -9413,8 +9455,9 @@ const AppWorkspace: React.FC = () => {
                             <button
                               type="button"
                               className="turn-action-mini-btn"
+                              disabled={isStreaming || revertSubmitting}
                               title="回滚到本轮之前（丢弃本轮及其之后的改动）"
-                              onClick={() => handleRevertToTurn(turn.id)}
+                              onClick={() => setRevertConfirmTurnId(turn.id)}
                             >
                               ⏪ 回滚到此
                             </button>
@@ -9545,9 +9588,9 @@ const AppWorkspace: React.FC = () => {
 
       </main>
         {/* Interactive PTY Terminal Dock */}
-        {!isCloudChatRoute && terminalWasOpened.current && (
+        {terminalWasOpened.current && (
           <TerminalDock
-            open={showTerminal}
+            open={showTerminal && !isCloudChatRoute}
             cwd={terminalTargetCwd ?? activeWorkspace?.path ?? ""}
             onClose={() => setShowTerminal(false)}
             panelRequest={terminalPanelRequest}
@@ -9598,12 +9641,10 @@ const AppWorkspace: React.FC = () => {
         modelReviewComments={reviewFindings.comments}
         selectedReviewFinding={reviewFindings.comments.find(comment => comment.id === selectedReviewFinding?.id) ?? null}
         initialTab={initialWorkbenchTab}
+        initialTabRequestKey={initialWorkbenchTabKey}
         initialSidePrompt={sideChatPrompt}
         onOpenTerminal={() => requestTerminalPanel("open-terminal")}
-        onOpenSideChat={() => {
-          setInitialWorkbenchTab("sideChat");
-          setShowRightDrawer(true);
-        }}
+        onOpenSideChat={() => openWorkbenchTab("sideChat")}
         onFocusMainChat={() => {
           composerTextareaRef.current?.focus();
         }}
@@ -9822,6 +9863,57 @@ const AppWorkspace: React.FC = () => {
                 onClick={() => void handleConfirmWindowClose()}
               >
                 关闭窗口
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {revertConfirmTurnId && !isQuickChatWindow && (
+        <div
+          className="settings-confirm-backdrop"
+          role="presentation"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget && !revertSubmitting) {
+              setRevertConfirmTurnId(null);
+            }
+          }}
+          onKeyDown={(event) => {
+            if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+            if (event.key === "Escape" && !revertSubmitting) {
+              event.preventDefault();
+              event.stopPropagation();
+              setRevertConfirmTurnId(null);
+            }
+          }}
+        >
+          <div
+            id="revert-turn-confirm-dialog"
+            className="settings-confirm-dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="revert-turn-confirm-title"
+          >
+            <h4 id="revert-turn-confirm-title">确认回滚到此轮次之前？</h4>
+            <p style={{ margin: "6px 0 12px", fontSize: 13, lineHeight: 1.5, color: "var(--text-secondary)" }}>
+              回滚将丢弃该轮次及之后的对话历史与变更记录，且不可撤销。
+            </p>
+            <div className="settings-confirm-actions">
+              <button
+                type="button"
+                className="settings-confirm-cancel"
+                autoFocus
+                disabled={revertSubmitting}
+                onClick={() => setRevertConfirmTurnId(null)}
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                className="settings-confirm-submit"
+                disabled={revertSubmitting}
+                onClick={() => void handleRevertToTurn(revertConfirmTurnId)}
+              >
+                {revertSubmitting ? "回滚中…" : "确认回滚"}
               </button>
             </div>
           </div>

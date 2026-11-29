@@ -25,6 +25,20 @@ export const TextSelectionToolbar: React.FC<TextSelectionToolbarProps> = ({
   selectedTextRef.current = selectedText;
   const mountedRef = useRef(true);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const toolbarRef = useRef<HTMLDivElement>(null);
+  const openRef = useRef(false);
+  openRef.current = Boolean(position && selectedText);
+
+  const clampHorizontalX = (rawX: number, toolbarWidth = 300): number => {
+    const margin = 12;
+    const vw = typeof window !== "undefined" ? window.innerWidth : 0;
+    if (vw <= 0) return rawX;
+    const half = toolbarWidth / 2;
+    const minX = half + margin;
+    const maxX = vw - half - margin;
+    if (minX > maxX) return vw / 2;
+    return Math.min(Math.max(rawX, minX), maxX);
+  };
 
   useEffect(() => {
     mountedRef.current = true;
@@ -35,18 +49,31 @@ export const TextSelectionToolbar: React.FC<TextSelectionToolbarProps> = ({
   }, []);
 
   useEffect(() => {
+    if (!position || !toolbarRef.current) return;
+    const measuredWidth = toolbarRef.current.offsetWidth;
+    if (!measuredWidth) return;
+    const clampedX = clampHorizontalX(position.x, measuredWidth);
+    if (Math.abs(clampedX - position.x) > 0.5) {
+      setPosition((prev) => (prev ? { ...prev, x: clampedX } : prev));
+    }
+  }, [position]);
+
+  useEffect(() => {
+    const hideToolbar = () => {
+      setPosition(null);
+      setSelectedText("");
+    };
+
     const handleMouseUp = () => {
       const selection = window.getSelection();
       if (!selection || selection.isCollapsed) {
-        setPosition(null);
-        setSelectedText("");
+        hideToolbar();
         return;
       }
 
       const text = selection.toString().trim();
       if (!text || text.length < 2) {
-        setPosition(null);
-        setSelectedText("");
+        hideToolbar();
         return;
       }
       // Ensure the selection is within our container
@@ -55,14 +82,14 @@ export const TextSelectionToolbar: React.FC<TextSelectionToolbarProps> = ({
         const range = selection.getRangeAt(0);
         const commonAncestor = range.commonAncestorContainer;
         if (!container.contains(commonAncestor)) {
-          setPosition(null);
-          setSelectedText("");
+          hideToolbar();
           return;
         }
 
         const rect = range.getBoundingClientRect();
-        // Position toolbar centered above selection
-        const x = rect.left + rect.width / 2;
+        // Position toolbar centered above selection, clamped within horizontal viewport bounds
+        const rawX = rect.left + rect.width / 2;
+        const x = clampHorizontalX(rawX, toolbarRef.current?.offsetWidth || 300);
         const y = Math.max(10, rect.top - 42);
         setPosition({ x, y });
         setSelectedText(text);
@@ -72,19 +99,32 @@ export const TextSelectionToolbar: React.FC<TextSelectionToolbarProps> = ({
 
     const handleMouseDown = (e: MouseEvent) => {
       // If clicking inside our toolbar, don't clear immediately
-      const target = e.target as HTMLElement;
-      if (target.closest(".text-selection-toolbar")) {
+      const target = e.target as HTMLElement | null;
+      if (target?.closest?.(".text-selection-toolbar")) {
         return;
       }
-      setPosition(null);
-      setSelectedText("");
+      hideToolbar();
     };
 
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing || e.keyCode === 229) return;
+      if (e.key === "Escape" && openRef.current) {
+        hideToolbar();
+      }
+    };
+
+    const container = containerRef.current;
     document.addEventListener("mouseup", handleMouseUp);
     document.addEventListener("mousedown", handleMouseDown);
+    document.addEventListener("keydown", handleKeyDown);
+    window.addEventListener("resize", hideToolbar);
+    container?.addEventListener("scroll", hideToolbar, { passive: true, capture: true });
     return () => {
       document.removeEventListener("mouseup", handleMouseUp);
       document.removeEventListener("mousedown", handleMouseDown);
+      document.removeEventListener("keydown", handleKeyDown);
+      window.removeEventListener("resize", hideToolbar);
+      container?.removeEventListener("scroll", hideToolbar, true);
     };
   }, [containerRef]);
 
@@ -92,6 +132,7 @@ export const TextSelectionToolbar: React.FC<TextSelectionToolbarProps> = ({
 
   return (
     <div
+      ref={toolbarRef}
       className="text-selection-toolbar"
       style={{ left: `${position.x}px`, top: `${position.y}px` }}
       onMouseDown={(e) => e.stopPropagation()}

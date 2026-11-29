@@ -125,6 +125,12 @@ pub struct BrowserTabSnapshot {
     pub tauri_internals_present: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum HistoryDirection {
+    Back,
+    Forward,
+}
+
 #[derive(Debug, Clone)]
 struct TabRecord {
     url: String,
@@ -132,6 +138,7 @@ struct TabRecord {
     loading: bool,
     history: Vec<String>,
     history_index: usize,
+    pending_nav: Option<HistoryDirection>,
     visible: bool,
     bounds: BrowserBounds,
 }
@@ -142,12 +149,21 @@ impl TabRecord {
         Self {
             history: vec![url.clone()],
             history_index: 0,
+            pending_nav: None,
             url,
             title,
             loading: true,
             visible,
             bounds,
         }
+    }
+
+    fn begin_history_navigation(&mut self, direction: HistoryDirection) {
+        let valid = match direction {
+            HistoryDirection::Back => self.history_index > 0,
+            HistoryDirection::Forward => self.history_index + 1 < self.history.len(),
+        };
+        self.pending_nav = if valid { Some(direction) } else { None };
     }
 
     fn record_navigation(&mut self, next_url: &str) {
@@ -158,24 +174,22 @@ impl TabRecord {
         if self.history.get(self.history_index).map(String::as_str) == Some(next_url) {
             return;
         }
-        if self.history_index > 0
-            && self
-                .history
-                .get(self.history_index - 1)
-                .map(String::as_str)
-                == Some(next_url)
-        {
-            self.history_index -= 1;
-            return;
-        }
-        if self
-            .history
-            .get(self.history_index + 1)
-            .map(String::as_str)
-            == Some(next_url)
-        {
-            self.history_index += 1;
-            return;
+        match self.pending_nav.take() {
+            Some(HistoryDirection::Back) if self.history_index > 0 => {
+                self.history_index -= 1;
+                if self.history[self.history_index] != next_url {
+                    self.history[self.history_index] = next_url.to_owned();
+                }
+                return;
+            }
+            Some(HistoryDirection::Forward) if self.history_index + 1 < self.history.len() => {
+                self.history_index += 1;
+                if self.history[self.history_index] != next_url {
+                    self.history[self.history_index] = next_url.to_owned();
+                }
+                return;
+            }
+            _ => {}
         }
         self.history.truncate(self.history_index + 1);
         self.history.push(next_url.to_owned());
@@ -444,6 +458,9 @@ pub async fn browser_tab_open(
                 .or_insert_with(|| TabRecord::new(canonical_url.clone(), bounds, should_show));
             rec.bounds = bounds;
             rec.visible = should_show;
+            if rec.url != canonical_url {
+                rec.pending_nav = None;
+            }
             rec.url.clone()
         };
         existing
@@ -607,6 +624,7 @@ pub fn browser_tab_navigate(
             .get_mut(&tab_id)
             .ok_or("指定的内置浏览器标签状态不存在")?;
         rec.loading = true;
+        rec.pending_nav = None;
         rec.record_navigation(parsed_url.as_str());
         rec.to_state(&tab_id, None)
     };
@@ -634,6 +652,7 @@ pub fn browser_tab_reload(
             .get_mut(&tab_id)
             .ok_or("指定的内置浏览器标签状态不存在")?;
         rec.loading = true;
+        rec.pending_nav = None;
         rec.to_state(&tab_id, None)
     };
     webview.reload().map_err(|e| format!("刷新页面失败：{e}"))?;
@@ -649,17 +668,30 @@ pub fn browser_tab_history(
     direction: String,
 ) -> Result<BrowserTabState, String> {
     validate_tab_id(&tab_id)?;
-    let script = match direction.as_str() {
-        "back" => "window.history.back()",
-        "forward" => "window.history.forward()",
+    let (nav_dir, script) = match direction.as_str() {
+        "back" => (HistoryDirection::Back, "window.history.back()"),
+        "forward" => (HistoryDirection::Forward, "window.history.forward()"),
         _ => return Err("历史导航方向必须为 back 或 forward。".into()),
     };
     let webview = app
         .get_webview(&tab_id)
         .ok_or("指定的内置浏览器标签不存在")?;
-    webview
-        .eval(script)
-        .map_err(|e| format!("执行历史导航失败：{e}"))?;
+    {
+        let mut guard = state.inner.lock().map_err(|_| "内置浏览器状态不可用")?;
+        let rec = guard
+            .tabs
+            .get_mut(&tab_id)
+            .ok_or("指定的内置浏览器标签状态不存在")?;
+        rec.begin_history_navigation(nav_dir);
+    }
+    if let Err(e) = webview.eval(script) {
+        if let Ok(mut guard) = state.inner.lock() {
+            if let Some(rec) = guard.tabs.get_mut(&tab_id) {
+                rec.pending_nav = None;
+            }
+        }
+        return Err(format!("执行历史导航失败：{e}"));
+    }
     let snapshot = {
         let guard = state.inner.lock().map_err(|_| "内置浏览器状态不可用")?;
         guard
@@ -1045,6 +1077,7 @@ mod tests {
         assert!(rec.to_state("browser-1", None).can_go_back);
         assert!(!rec.to_state("browser-1", None).can_go_forward);
 
+        rec.begin_history_navigation(HistoryDirection::Back);
         rec.record_navigation("https://b.example/");
         assert_eq!(rec.history_index, 1);
         assert!(rec.to_state("browser-1", None).can_go_back);
@@ -1053,6 +1086,54 @@ mod tests {
         rec.record_navigation("https://d.example/");
         assert_eq!(rec.history, vec!["https://a.example/", "https://b.example/", "https://d.example/"]);
         assert!(!rec.to_state("browser-1", None).can_go_forward);
+    }
+
+    #[test]
+    fn tab_history_handles_revisited_url_a_b_a_without_misclassifying_direction() {
+        let bounds = BrowserBounds { x: 0.0, y: 0.0, width: 600.0, height: 400.0 };
+        let mut rec = TabRecord::new("https://a.example/".into(), bounds, true);
+        rec.record_navigation("https://b.example/");
+        // Navigating forward via link/URL from B back to A must push A, not treat it as Back.
+        rec.record_navigation("https://a.example/");
+        assert_eq!(
+            rec.history,
+            vec!["https://a.example/", "https://b.example/", "https://a.example/"]
+        );
+        assert_eq!(rec.history_index, 2);
+        let state = rec.to_state("browser-1", None);
+        assert!(state.can_go_back);
+        assert!(!state.can_go_forward);
+
+        // Explicit Back from index 2 (A) -> index 1 (B)
+        rec.begin_history_navigation(HistoryDirection::Back);
+        // Late Finished event on current URL A must not consume pending_nav
+        rec.record_navigation("https://a.example/");
+        assert_eq!(rec.pending_nav, Some(HistoryDirection::Back));
+        rec.record_navigation("https://b.example/");
+        assert_eq!(rec.history_index, 1);
+        assert_eq!(rec.pending_nav, None);
+        let state = rec.to_state("browser-1", None);
+        assert!(state.can_go_back);
+        assert!(state.can_go_forward);
+
+        // Explicit Forward from index 1 (B) -> index 2 (A), must NOT misclassify as Back to index 0
+        rec.begin_history_navigation(HistoryDirection::Forward);
+        rec.record_navigation("https://a.example/");
+        assert_eq!(rec.history_index, 2);
+        let state = rec.to_state("browser-1", None);
+        assert!(state.can_go_back);
+        assert!(!state.can_go_forward);
+
+        // Explicit Back twice: index 2 (A) -> index 1 (B) -> index 0 (A)
+        rec.begin_history_navigation(HistoryDirection::Back);
+        rec.record_navigation("https://b.example/");
+        assert_eq!(rec.history_index, 1);
+        rec.begin_history_navigation(HistoryDirection::Back);
+        rec.record_navigation("https://a.example/");
+        assert_eq!(rec.history_index, 0);
+        let state = rec.to_state("browser-1", None);
+        assert!(!state.can_go_back);
+        assert!(state.can_go_forward);
     }
 
     #[test]

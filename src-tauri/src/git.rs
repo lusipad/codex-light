@@ -1132,19 +1132,182 @@ mod index_action_tests {
         git_unstage_file(&fixture.cwd, Some("tracked.txt".into()), None).unwrap();
         assert!(fixture.index_empty());
     }
+
+    #[test]
+    fn discard_handles_staged_modification_staged_new_file_untracked_dir_and_path_bounds() {
+        let fixture = Fixture::new(true);
+
+        // 1. Staged modification (plus subsequent worktree edit) restores both index and worktree to HEAD
+        fixture.write("tracked.txt", b"staged modification\n");
+        git_stage_file(&fixture.cwd, Some("tracked.txt".into())).unwrap();
+        fixture.write("tracked.txt", b"worktree modification\n");
+        assert!(!fixture.index_empty());
+        git_discard_file(&fixture.cwd, "tracked.txt").unwrap();
+        assert!(fixture.index_empty());
+        assert_eq!(fixture.read("tracked.txt"), b"original\n");
+
+        // 2. Staged-only modification (index differs from HEAD, worktree matches index) also resets against HEAD
+        fixture.write("tracked.txt", b"purely staged\n");
+        git_stage_file(&fixture.cwd, Some("tracked.txt".into())).unwrap();
+        git_discard_file(&fixture.cwd, "tracked.txt").unwrap();
+        assert!(fixture.index_empty());
+        assert_eq!(fixture.read("tracked.txt"), b"original\n");
+
+        // 3. Staged newly added file (not in HEAD) is removed from index and working tree
+        fixture.write("staged-new.txt", b"brand new staged\n");
+        git_stage_file(&fixture.cwd, Some("staged-new.txt".into())).unwrap();
+        assert!(fixture.git(&["diff", "--cached", "--name-only"]).contains("staged-new.txt"));
+        git_discard_file(&fixture.cwd, "staged-new.txt").unwrap();
+        assert!(fixture.index_empty());
+        assert!(!fixture.root.join("staged-new.txt").exists());
+
+        // 4. Staged new file in an unborn repository (no HEAD commit yet)
+        let unborn = Fixture::new(false);
+        unborn.write("unborn-new.txt", b"unborn staged\n");
+        git_stage_file(&unborn.cwd, Some("unborn-new.txt".into())).unwrap();
+        git_discard_file(&unborn.cwd, "unborn-new.txt").unwrap();
+        assert!(unborn.git(&["ls-files"]).trim().is_empty());
+        assert!(!unborn.root.join("unborn-new.txt").exists());
+
+        // 5. Verified in-repo untracked directories (with and without trailing slash) are removed safely
+        fs::create_dir_all(fixture.root.join("untracked-dir/nested")).unwrap();
+        fixture.write("untracked-dir/nested/deep.txt", b"temp\n");
+        git_discard_file(&fixture.cwd, "untracked-dir").unwrap();
+        assert!(!fixture.root.join("untracked-dir").exists());
+
+        fs::create_dir_all(fixture.root.join("untracked-dir-slash/sub")).unwrap();
+        fixture.write("untracked-dir-slash/sub/file.txt", b"temp2\n");
+        git_discard_file(&fixture.cwd, "untracked-dir-slash/").unwrap();
+        assert!(!fixture.root.join("untracked-dir-slash").exists());
+
+        // 6. Traversal, absolute paths, and .git metadata are rejected
+        for unsafe_path in ["../outside.txt", "sub/../../outside.txt", ".git/HEAD", ".git", ""] {
+            assert!(
+                git_discard_file(&fixture.cwd, unsafe_path).is_err(),
+                "expected rejection for unsafe path: {unsafe_path}"
+            );
+        }
+        let abs = fixture.root.join("tracked.txt").to_string_lossy().to_string();
+        assert!(git_discard_file(&fixture.cwd, &abs).is_err());
+        assert!(fixture.root.join(".git/HEAD").exists());
+        assert!(git_status_for_path(&fixture.cwd).entries.is_empty());
+    }
+}
+
+fn is_symlink_or_reparse(meta: &fs::Metadata) -> bool {
+    if meta.file_type().is_symlink() {
+        return true;
+    }
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+        if (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0 {
+            return true;
+        }
+    }
+    false
+}
+
+fn validate_discard_relative_components(file_path: &str) -> Result<Vec<&std::ffi::OsStr>, String> {
+    if file_path.is_empty() || file_path.contains('\0') {
+        return Err("Invalid file path to discard".to_string());
+    }
+    let mut normals = Vec::new();
+    for component in Path::new(file_path).components() {
+        match component {
+            std::path::Component::Normal(seg) => normals.push(seg),
+            std::path::Component::Prefix(_)
+            | std::path::Component::RootDir
+            | std::path::Component::ParentDir
+            | std::path::Component::CurDir => {
+                return Err(format!("Refusing to discard path outside repository: {file_path}"));
+            }
+        }
+    }
+    if normals.is_empty() {
+        return Err("Invalid file path to discard".to_string());
+    }
+    if normals[0].to_string_lossy().eq_ignore_ascii_case(".git") {
+        return Err("Refusing to discard .git metadata".to_string());
+    }
+    Ok(normals)
+}
+
+fn remove_verified_discard_worktree_path(git_root: &str, file_path: &str) -> Result<(), String> {
+    let components = validate_discard_relative_components(file_path)?;
+    let canon_root = normalize_fs_path(git_root);
+    let mut cur = PathBuf::from(&canon_root);
+    let (parents, last) = components.split_at(components.len() - 1);
+    for seg in parents {
+        cur.push(seg);
+        match fs::symlink_metadata(&cur) {
+            Ok(meta) => {
+                if is_symlink_or_reparse(&meta) {
+                    return Err(format!("Refusing to traverse symlink while discarding: {file_path}"));
+                }
+                let canon_parent = normalize_fs_path(&cur.to_string_lossy());
+                if !path_is_within(&canon_parent, &canon_root) {
+                    return Err(format!("Refusing to discard path outside repository: {file_path}"));
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(e) => return Err(e.to_string()),
+        }
+    }
+    cur.push(last[0]);
+    let meta = match fs::symlink_metadata(&cur) {
+        Ok(meta) => meta,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e.to_string()),
+    };
+    if is_symlink_or_reparse(&meta) {
+        if meta.is_dir() {
+            fs::remove_dir(&cur).map_err(|e| e.to_string())?;
+        } else {
+            fs::remove_file(&cur).map_err(|e| e.to_string())?;
+        }
+        return Ok(());
+    }
+    let canon_target = normalize_fs_path(&cur.to_string_lossy());
+    if !path_is_within(&canon_target, &canon_root) || canon_target.eq_ignore_ascii_case(&canon_root) {
+        return Err(format!("Refusing to discard path outside repository: {file_path}"));
+    }
+    if meta.is_file() {
+        fs::remove_file(&cur).map_err(|e| e.to_string())?;
+    } else if meta.is_dir() {
+        fs::remove_dir_all(&cur).map_err(|e| e.to_string())?;
+    }
+    Ok(())
 }
 
 pub fn git_discard_file(target_path: &str, file_path: &str) -> Result<(), String> {
     let git_root = find_git_root(target_path).ok_or("Not a git repository")?;
-    let is_untracked = run_git(&git_root, &["--literal-pathspecs", "ls-files", "--error-unmatch", "--", file_path]).is_err();
-    if is_untracked {
-        let full = Path::new(&git_root).join(file_path);
-        if full.is_file() {
-            fs::remove_file(full).map_err(|e| e.to_string())?;
-        }
+    validate_discard_relative_components(file_path)?;
+    let in_head = run_git(
+        &git_root,
+        &["--literal-pathspecs", "ls-tree", "-r", "-z", "--name-only", "HEAD", "--", file_path],
+    )
+    .ok()
+    .is_some_and(|out| !out.is_empty());
+    if in_head {
+        run_git(&git_root, &["--literal-pathspecs", "checkout", "HEAD", "--", file_path])?;
         return Ok(());
     }
-    run_git(&git_root, &["--literal-pathspecs", "checkout", "--", file_path])?;
+    let in_index = run_git(
+        &git_root,
+        &["--literal-pathspecs", "ls-files", "--error-unmatch", "--", file_path],
+    )
+    .is_ok();
+    if in_index {
+        run_git(
+            &git_root,
+            &["--literal-pathspecs", "rm", "-f", "--cached", "--", file_path],
+        )?;
+        remove_verified_discard_worktree_path(&git_root, file_path)?;
+        return Ok(());
+    }
+    remove_verified_discard_worktree_path(&git_root, file_path)?;
     Ok(())
 }
 

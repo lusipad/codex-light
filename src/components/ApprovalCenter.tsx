@@ -18,6 +18,7 @@ import {
 } from "../protocol";
 import { PendingServerRequest } from "../types";
 import { pendingRequestKey, type RequestResponseState } from "../approvalRequests";
+import { isTauriRuntime, tauriInvoke } from "../bridge";
 import { ShieldIcon, HandApprovalIcon, CheckIcon, CloseIcon, DiffIcon } from "./Icons";
 
 interface ApprovalCenterProps {
@@ -35,7 +36,7 @@ interface ApprovalCenterProps {
  *  - fileChange:{ decision: "accept" | "acceptForSession" | "decline" | "cancel" }
  *  - permissions:{ permissions: {fileSystem, network}|{}, scope: "turn"|"session", strictAutoReview }
  *  - userInput: { answers: { [questionId]: { answers: string[] } } }
- *  - optionPicker:{ action: "select"|"dismiss", selectedOptions: string[], freeformAnswer: string|null }
+ *  - optionPicker:{ action: "submit"|"skip"|"dismiss", selectedOptions: string[], freeformAnswer: string|null }
  */
 export const ApprovalCenter: React.FC<ApprovalCenterProps> = ({
   requests,
@@ -53,16 +54,23 @@ export const ApprovalCenter: React.FC<ApprovalCenterProps> = ({
       if (id !== "approval-approve" && id !== "approval-decline") return;
       const active = document.activeElement;
       if (!active || !centerRef.current?.contains(active) ||
-          active.closest("input, textarea, [contenteditable]:not([contenteditable='false']), [role='dialog'], [role='menu']")) return;
+          active.closest("input, textarea, select, [contenteditable]:not([contenteditable='false']), [role='dialog'], [role='menu']")) return;
       const card = active.closest<HTMLElement>("[data-keyboard-approval]");
-      const key = card?.dataset.keyboardApproval;
+      if (!card) return;
+      if (id === "approval-approve" && active !== card) {
+        const interactive = active.closest<HTMLElement>("button, a, label, [role='button']");
+        if (interactive && !interactive.classList?.contains("btn-approve")) return;
+      }
+      const key = card.dataset.keyboardApproval;
       const request = requests.find(req => pendingRequestKey(req) === key);
       if (!request || !key || request.responseDeliveryUnknown || responseStates[key]?.sending) return;
       const kind = classifyServerRequest(request.method, request.params);
-      if (kind !== "command" && kind !== "fileChange" && kind !== "permissions") return;
+      const isOptionPickerDecline =
+        id === "approval-decline" && request.method === "item/tool/requestOptionPicker";
+      if (kind !== "command" && kind !== "fileChange" && kind !== "permissions" && !isOptionPickerDecline) return;
       if (submittedRef.current.has(key) &&
           (!responseStates[key]?.error || submittedRef.current.get(key) === responseStates[key])) return;
-      const button = card?.querySelector<HTMLButtonElement>(id === "approval-approve" ? ".btn-approve" : ".btn-decline");
+      const button = card.querySelector<HTMLButtonElement>(id === "approval-approve" ? ".btn-approve" : ".btn-decline");
       if (!button || button.disabled || button.closest("fieldset:disabled")) return;
       submittedRef.current.set(key, responseStates[key]);
       event.preventDefault();
@@ -205,6 +213,16 @@ const CommandApprovalCard: React.FC<{
           },
         });
       }
+      if (typeof decision === "object" && "applyNetworkPolicyAmendment" in decision) {
+        return onRespond(request.id, {
+          decision: {
+            network_policy_amendment: {
+              network_policy_amendment:
+                decision.applyNetworkPolicyAmendment.network_policy_amendment,
+            },
+          },
+        });
+      }
     }
     return onRespond(request.id, commandApprovalResponse(decision));
   };
@@ -235,23 +253,27 @@ const CommandApprovalCard: React.FC<{
           >
             本会话允许
           </button>
-          {networkAmendments.length > 0 && (
-            <>
+          {networkAmendments.map((netAmendment, idx) => {
+            const isDeny = netAmendment.action === "deny";
+            const actionLabel = isDeny ? "始终拒绝" : "始终允许";
+            return (
               <button
+                key={`${netAmendment.action}:${netAmendment.host}:${idx}`}
                 type="button"
                 className="btn-session"
                 onClick={() =>
                   answer({
                     applyNetworkPolicyAmendment: {
-                      network_policy_amendment: networkAmendments[0],
+                      network_policy_amendment: netAmendment,
                     },
                   })
                 }
+                title={`${actionLabel}主机 ${netAmendment.host}`}
               >
-                记住该主机策略
+                {actionLabel} {netAmendment.host}
               </button>
-            </>
-          )}
+            );
+          })}
           <button type="button" className="btn-decline" onClick={() => answer("decline")}>
             拒绝
           </button>
@@ -617,16 +639,229 @@ const UserInputCard: React.FC<{
   );
 };
 
+function parseSafeElicitationUrl(raw: unknown): { href: string; httpsOnly: boolean } | null {
+  if (typeof raw !== "string" || !raw.trim() || /[\u0000-\u001F\u007F]/.test(raw)) return null;
+  try {
+    const parsed = new URL(raw.trim());
+    if (parsed.username || parsed.password) return null;
+    if (parsed.protocol === "https:") return { href: parsed.href, httpsOnly: true };
+    if (
+      parsed.protocol === "http:" &&
+      (parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1")
+    ) {
+      return { href: parsed.href, httpsOnly: false };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+interface ElicitationEnumOption {
+  value: string;
+  label: string;
+}
+
+function getElicitationSingleOptions(schema: any): ElicitationEnumOption[] | null {
+  if (!schema || typeof schema !== "object") return null;
+  if (Array.isArray(schema.oneOf) && schema.oneOf.length > 0) {
+    return schema.oneOf
+      .filter((entry: any) => entry && typeof entry.const === "string")
+      .map((entry: any) => ({
+        value: entry.const,
+        label: typeof entry.title === "string" && entry.title ? entry.title : entry.const,
+      }));
+  }
+  if (Array.isArray(schema.enum) && schema.enum.length > 0) {
+    const names = Array.isArray(schema.enumNames) ? schema.enumNames : [];
+    return schema.enum.map((val: any, idx: number) => ({
+      value: String(val),
+      label: typeof names[idx] === "string" && names[idx] ? names[idx] : String(val),
+    }));
+  }
+  return null;
+}
+
+function getElicitationMultiOptions(schema: any): ElicitationEnumOption[] | null {
+  if (!schema || typeof schema !== "object" || schema.type !== "array" || !schema.items) return null;
+  if (Array.isArray(schema.items.anyOf) && schema.items.anyOf.length > 0) {
+    return schema.items.anyOf
+      .filter((entry: any) => entry && typeof entry.const === "string")
+      .map((entry: any) => ({
+        value: entry.const,
+        label: typeof entry.title === "string" && entry.title ? entry.title : entry.const,
+      }));
+  }
+  if (Array.isArray(schema.items.enum) && schema.items.enum.length > 0) {
+    return schema.items.enum.map((val: any) => ({
+      value: String(val),
+      label: String(val),
+    }));
+  }
+  return null;
+}
+
+function buildInitialElicitationValues(properties: Array<[string, any]>): Record<string, any> {
+  const initial: Record<string, any> = {};
+  for (const [key, schema] of properties) {
+    if (!schema || typeof schema !== "object") {
+      initial[key] = "";
+      continue;
+    }
+    if (schema.type === "boolean") {
+      initial[key] = typeof schema.default === "boolean" ? schema.default : false;
+    } else if (schema.type === "array") {
+      initial[key] = Array.isArray(schema.default) ? schema.default.map(String) : [];
+    } else if (schema.default !== undefined && schema.default !== null) {
+      initial[key] = String(schema.default);
+    } else {
+      initial[key] = "";
+    }
+  }
+  return initial;
+}
+
 const ElicitationCard: React.FC<{
   request: PendingServerRequest;
   onRespond: (id: any, result: any) => void;
 }> = ({ request, onRespond }) => {
   const params = request.params ?? {};
+  const isUrlMode = params.mode === "url" && typeof params.url === "string";
+  const safeUrl = useMemo(() => (isUrlMode ? parseSafeElicitationUrl(params.url) : null), [isUrlMode, params.url]);
+  const properties = useMemo<Array<[string, any]>>(() => {
+    const props = params.requestedSchema?.properties;
+    if (!props || typeof props !== "object" || Array.isArray(props)) return [];
+    return Object.entries(props);
+  }, [params.requestedSchema]);
+  const requiredFields = useMemo(
+    () => new Set<string>(Array.isArray(params.requestedSchema?.required) ? params.requestedSchema.required : []),
+    [params.requestedSchema]
+  );
+
+  const requestIdentity = `${typeof request.id}:${String(request.id)}:${request.generation}`;
+  const [values, setValues] = useState<Record<string, any>>(() => buildInitialElicitationValues(properties));
+  const [formError, setFormError] = useState<string | null>(null);
+  const [urlError, setUrlError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setValues(buildInitialElicitationValues(properties));
+    setFormError(null);
+    setUrlError(null);
+  }, [requestIdentity]);
+
   const message =
     params.message ||
     params.requestedSchema?.description ||
     params.prompt ||
     "MCP 服务器请求输入";
+
+  const handleOpenExternalUrl = async () => {
+    if (!safeUrl) {
+      setUrlError("拒绝打开不安全的链接地址（仅允许无凭据的 HTTPS 或本地 localhost HTTP 地址）。");
+      return;
+    }
+    setUrlError(null);
+    try {
+      if (isTauriRuntime() && safeUrl.httpsOnly) {
+        await tauriInvoke("review_link_open", { url: safeUrl.href });
+      } else {
+        const opened = window.open(safeUrl.href, "_blank", "noopener,noreferrer");
+        if (!opened) setUrlError("无法打开外部链接，请手动复制地址并在浏览器中打开。");
+      }
+    } catch (cause) {
+      setUrlError(`打开链接失败：${cause instanceof Error ? cause.message : String(cause)}`);
+    }
+  };
+
+  const handleAccept = () => {
+    if (isUrlMode) {
+      onRespond(request.id, { action: "accept" });
+      return;
+    }
+    const collected: Record<string, unknown> = {};
+    for (const [key, schema] of properties) {
+      const label = schema?.title || key;
+      const isRequired = requiredFields.has(key);
+      const raw = values[key];
+
+      if (schema?.type === "boolean") {
+        collected[key] = Boolean(raw);
+        continue;
+      }
+
+      if (schema?.type === "array") {
+        const list = Array.isArray(raw) ? raw.map(String) : [];
+        if (isRequired && list.length === 0) {
+          setFormError(`请至少选择一项：${label}`);
+          return;
+        }
+        if (typeof schema.minItems === "number" && list.length < schema.minItems) {
+          setFormError(`${label} 至少需要选择 ${schema.minItems} 项`);
+          return;
+        }
+        if (typeof schema.maxItems === "number" && list.length > schema.maxItems) {
+          setFormError(`${label} 最多只能选择 ${schema.maxItems} 项`);
+          return;
+        }
+        if (list.length > 0 || isRequired) {
+          collected[key] = list;
+        }
+        continue;
+      }
+
+      if (schema?.type === "number" || schema?.type === "integer") {
+        const text = String(raw ?? "").trim();
+        if (!text) {
+          if (isRequired) {
+            setFormError(`请填写必填项：${label}`);
+            return;
+          }
+          continue;
+        }
+        const parsedNum = Number(text);
+        if (!Number.isFinite(parsedNum)) {
+          setFormError(`${label} 需要填写有效数字`);
+          return;
+        }
+        if (schema.type === "integer" && !Number.isInteger(parsedNum)) {
+          setFormError(`${label} 需要填写整数`);
+          return;
+        }
+        if (typeof schema.minimum === "number" && parsedNum < schema.minimum) {
+          setFormError(`${label} 不能小于 ${schema.minimum}`);
+          return;
+        }
+        if (typeof schema.maximum === "number" && parsedNum > schema.maximum) {
+          setFormError(`${label} 不能大于 ${schema.maximum}`);
+          return;
+        }
+        collected[key] = parsedNum;
+        continue;
+      }
+
+      const strVal = String(raw ?? "");
+      if (!strVal.trim()) {
+        if (isRequired) {
+          setFormError(`请填写必填项：${label}`);
+          return;
+        }
+        continue;
+      }
+      if (typeof schema?.minLength === "number" && strVal.length < schema.minLength) {
+        setFormError(`${label} 长度不能少于 ${schema.minLength} 个字符`);
+        return;
+      }
+      if (typeof schema?.maxLength === "number" && strVal.length > schema.maxLength) {
+        setFormError(`${label} 长度不能超过 ${schema.maxLength} 个字符`);
+        return;
+      }
+      collected[key] = strVal;
+    }
+
+    setFormError(null);
+    onRespond(request.id, elicitationResponse("accept", collected));
+  };
+
   return (
     <CardShell
       tone="info"
@@ -638,9 +873,9 @@ const ElicitationCard: React.FC<{
           <button
             type="button"
             className="btn-approve"
-            onClick={() => onRespond(request.id, elicitationResponse("accept", {}))}
+            onClick={handleAccept}
           >
-            <CheckIcon size={14} /> 接受
+            <CheckIcon size={14} /> {isUrlMode ? "已完成并继续" : "接受"}
           </button>
           <button
             type="button"
@@ -659,8 +894,321 @@ const ElicitationCard: React.FC<{
         </>
       }
     >
-      <pre className="approval-raw-json">{JSON.stringify(params, null, 2)}</pre>
+      {isUrlMode ? (
+        <div className="question-stack">
+          <div className="approval-meta-line">
+            <span className="approval-meta-label">目标地址</span>
+            <span className="mono ellipsis" title={params.url}>
+              {params.url}
+            </span>
+          </div>
+          {safeUrl ? (
+            <div>
+              <button
+                type="button"
+                className="btn-session"
+                onClick={() => void handleOpenExternalUrl()}
+              >
+                在浏览器中安全打开
+              </button>
+            </div>
+          ) : (
+            <div role="alert" className="approval-reason">
+              该链接协议不受支持或包含凭据，已阻止自动打开。
+            </div>
+          )}
+          {urlError && <div role="alert">{urlError}</div>}
+        </div>
+      ) : properties.length > 0 ? (
+        <div className="question-stack">
+          {properties.map(([key, schema]) => {
+            const label = schema?.title || key;
+            const isRequired = requiredFields.has(key);
+            const singleOptions = getElicitationSingleOptions(schema);
+            const multiOptions = getElicitationMultiOptions(schema);
+            const currentVal = values[key];
+
+            return (
+              <div key={key} className="question-block">
+                <div className="question-header">
+                  {label}
+                  {isRequired ? " *" : ""}
+                </div>
+                {schema?.description && <div className="question-opt-desc">{schema.description}</div>}
+                {schema?.type === "boolean" ? (
+                  <label className="approval-checkbox-row">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(currentVal)}
+                      onChange={(e) => {
+                        setFormError(null);
+                        setValues((prev) => ({ ...prev, [key]: e.target.checked }));
+                      }}
+                    />
+                    <span>{label}</span>
+                  </label>
+                ) : multiOptions ? (
+                  <div className="question-options-list">
+                    {multiOptions.map((opt) => {
+                      const selectedList: string[] = Array.isArray(currentVal) ? currentVal : [];
+                      const isSelected = selectedList.includes(opt.value);
+                      return (
+                        <button
+                          key={opt.value}
+                          type="button"
+                          role="checkbox"
+                          aria-checked={isSelected}
+                          className={`question-opt-btn ${isSelected ? "selected" : ""}`}
+                          onClick={() => {
+                            setFormError(null);
+                            setValues((prev) => {
+                              const prevList: string[] = Array.isArray(prev[key]) ? prev[key] : [];
+                              const nextList = prevList.includes(opt.value)
+                                ? prevList.filter((item) => item !== opt.value)
+                                : [...prevList, opt.value];
+                              return { ...prev, [key]: nextList };
+                            });
+                          }}
+                        >
+                          <span className="question-opt-label">{opt.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                ) : singleOptions ? (
+                  <select
+                    className="question-freeform-input"
+                    aria-label={label}
+                    value={String(currentVal ?? "")}
+                    onChange={(e) => {
+                      setFormError(null);
+                      setValues((prev) => ({ ...prev, [key]: e.target.value }));
+                    }}
+                  >
+                    <option value="">请选择…</option>
+                    {singleOptions.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                ) : schema?.type === "number" || schema?.type === "integer" ? (
+                  <input
+                    className="question-freeform-input"
+                    type="number"
+                    aria-label={label}
+                    step={schema.type === "integer" ? "1" : "any"}
+                    min={schema.minimum ?? undefined}
+                    max={schema.maximum ?? undefined}
+                    placeholder={schema.description || `输入${label}…`}
+                    value={String(currentVal ?? "")}
+                    onChange={(e) => {
+                      setFormError(null);
+                      setValues((prev) => ({ ...prev, [key]: e.target.value }));
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        handleAccept();
+                      }
+                    }}
+                  />
+                ) : (
+                  <input
+                    className="question-freeform-input"
+                    type={
+                      schema?.format === "email"
+                        ? "email"
+                        : schema?.format === "uri"
+                          ? "url"
+                          : schema?.format === "date"
+                            ? "date"
+                            : schema?.format === "date-time"
+                              ? "datetime-local"
+                              : "text"
+                    }
+                    aria-label={label}
+                    minLength={schema?.minLength ?? undefined}
+                    maxLength={schema?.maxLength ?? undefined}
+                    placeholder={schema?.description || `输入${label}…`}
+                    value={String(currentVal ?? "")}
+                    onChange={(e) => {
+                      setFormError(null);
+                      setValues((prev) => ({ ...prev, [key]: e.target.value }));
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        handleAccept();
+                      }
+                    }}
+                  />
+                )}
+              </div>
+            );
+          })}
+          {formError && <div role="alert">{formError}</div>}
+        </div>
+      ) : (
+        <pre className="approval-raw-json">{JSON.stringify(params, null, 2)}</pre>
+      )}
     </CardShell>
+  );
+};
+
+const OptionPickerCard: React.FC<{
+  request: PendingServerRequest;
+  onRespond: (id: any, result: any) => void;
+}> = ({ request, onRespond }) => {
+  const params = request.params ?? {};
+  const options: any[] = Array.isArray(params.options) ? params.options : [];
+  const allowMultiple = Boolean(params.allowMultiple);
+  const showFreeform = params.showFreeform !== false;
+  const question = params.question || params.prompt || params.message || "";
+
+  const requestIdentity = `${typeof request.id}:${String(request.id)}:${request.generation}`;
+  const [selectedOptions, setSelectedOptions] = useState<string[]>([]);
+  const [freeform, setFreeform] = useState("");
+
+  useEffect(() => {
+    setSelectedOptions([]);
+    setFreeform("");
+  }, [requestIdentity]);
+
+  const trimmedFreeform = freeform.trim();
+  const canSubmit = selectedOptions.length > 0 || trimmedFreeform.length > 0;
+
+  const toggleOption = (value: string) => {
+    setSelectedOptions((prev) =>
+      prev.includes(value)
+        ? prev.filter((item) => item !== value)
+        : allowMultiple
+          ? [...prev, value]
+          : [value]
+    );
+  };
+
+  const submit = () => {
+    if (!canSubmit) return;
+    onRespond(request.id, {
+      action: "submit",
+      selectedOptions,
+      freeformAnswer: trimmedFreeform.length > 0 ? trimmedFreeform : null,
+    });
+  };
+
+  const skip = () => {
+    onRespond(request.id, {
+      action: "skip",
+      selectedOptions,
+      freeformAnswer: trimmedFreeform.length > 0 ? trimmedFreeform : null,
+    });
+  };
+
+  const dismiss = () => {
+    onRespond(request.id, {
+      action: "dismiss",
+      selectedOptions: [],
+      freeformAnswer: null,
+    });
+  };
+
+  return (
+    <div
+      onKeyDown={(e) => {
+        if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
+        if (e.key === "Escape") {
+          e.preventDefault();
+          e.stopPropagation();
+          dismiss();
+        }
+      }}
+    >
+      <CardShell
+        tone="info"
+        icon={<ShieldIcon size={18} />}
+        title="Codex 需要选择"
+        subtitle={question || (allowMultiple ? "可多选或输入自定义答复" : "请选择一项或输入自定义答复")}
+        footer={
+          <>
+            <button
+              type="button"
+              className="btn-approve"
+              disabled={!canSubmit}
+              onClick={submit}
+            >
+              <CheckIcon size={14} /> {params.submitLabel || "提交"}
+            </button>
+            <button
+              type="button"
+              className="btn-session"
+              onClick={skip}
+            >
+              {params.skipLabel || "跳过"}
+            </button>
+            <button
+              type="button"
+              className="btn-decline"
+              onClick={dismiss}
+            >
+              取消
+            </button>
+          </>
+        }
+      >
+        <div className="question-stack">
+          {options.length > 0 && (
+            <div className="question-options-list" role={allowMultiple ? "group" : "radiogroup"}>
+              {options.map((opt: any, idx: number) => {
+                const label =
+                  typeof opt === "string"
+                    ? opt
+                    : opt?.label ?? opt?.title ?? opt?.id ?? `选项 ${idx + 1}`;
+                const value = String(label);
+                const isSelected = selectedOptions.includes(value);
+                return (
+                  <button
+                    key={`${value}:${idx}`}
+                    type="button"
+                    role={allowMultiple ? "checkbox" : "radio"}
+                    aria-checked={isSelected}
+                    className={`question-opt-btn ${isSelected ? "selected" : ""}`}
+                    onClick={() => toggleOption(value)}
+                    title={typeof opt === "object" && opt?.description ? opt.description : ""}
+                  >
+                    <span className="question-opt-label">{label}</span>
+                    {typeof opt === "object" && opt?.description && (
+                      <span className="question-opt-desc">{opt.description}</span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+          {showFreeform && (
+            <input
+              className="question-freeform-input"
+              type="text"
+              placeholder={options.length > 0 ? "或输入其他内容…" : "输入答复…"}
+              value={freeform}
+              onChange={(e) => setFreeform(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  submit();
+                }
+              }}
+            />
+          )}
+        </div>
+      </CardShell>
+    </div>
   );
 };
 
@@ -669,68 +1217,32 @@ const GenericRequestCard: React.FC<{
   onRespond: (id: any, result: any) => void;
   onRespondError: (id: any, message: string) => void;
 }> = ({ request, onRespond, onRespondError }) => {
-  const isOptionPicker = request.method === "item/tool/requestOptionPicker";
-  const options: any[] = Array.isArray(request.params?.options) ? request.params.options : [];
+  if (request.method === "item/tool/requestOptionPicker") {
+    return <OptionPickerCard request={request} onRespond={onRespond} />;
+  }
   return (
     <CardShell
       tone="info"
       icon={<ShieldIcon size={18} />}
-      title={isOptionPicker ? "Codex 需要选择" : "需要响应请求"}
+      title="需要响应请求"
       subtitle={request.method}
       footer={
-        isOptionPicker ? (
-          <>
-            {options.slice(0, 4).map((opt: any, idx: number) => {
-              const label = opt?.label ?? opt?.title ?? opt?.id ?? `选项 ${idx + 1}`;
-              return (
-                <button
-                  key={idx}
-                  type="button"
-                  className="btn-approve"
-                  onClick={() =>
-                    onRespond(request.id, {
-                      action: "select",
-                      selectedOptions: [String(opt?.id ?? label)],
-                      freeformAnswer: null,
-                    })
-                  }
-                >
-                  {label}
-                </button>
-              );
-            })}
-            <button
-              type="button"
-              className="btn-decline"
-              onClick={() =>
-                onRespond(request.id, {
-                  action: "dismiss",
-                  selectedOptions: [],
-                  freeformAnswer: null,
-                })
-              }
-            >
-              取消
-            </button>
-          </>
-        ) : (
-          <>
-            <button
-              type="button"
-              className="btn-approve"
-              onClick={() => onRespond(request.id, {})}
-            >
-              确认
-            </button>
-            <button
-              type="button"
-              className="btn-decline"
-              onClick={() => onRespondError(request.id, "User declined request")}
-            >
-              拒绝
-            </button>
-          </>
-        )
+        <>
+          <button
+            type="button"
+            className="btn-approve"
+            onClick={() => onRespond(request.id, {})}
+          >
+            确认
+          </button>
+          <button
+            type="button"
+            className="btn-decline"
+            onClick={() => onRespondError(request.id, "User declined request")}
+          >
+            拒绝
+          </button>
+        </>
       }
     >
       <pre className="approval-raw-json">

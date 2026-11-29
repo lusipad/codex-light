@@ -196,6 +196,7 @@ export interface DiffDrawerProps {
   modelReviewComments?: ModelReviewComment[];
   selectedReviewFinding?: ModelReviewComment | null;
   initialTab?: "newTab" | "changes" | "files" | "summary" | "browser" | "sideChat";
+  initialTabRequestKey?: number;
   initialSidePrompt?: string;
   reviewTarget?: { cwd: string; baseBranch: string | null; mergeBase: string | null } | null;
   onOpenTerminal?: () => void;
@@ -491,14 +492,21 @@ function validateEntryName(rawName: string): string | null {
   return null;
 }
 
+function isWindowsLikePath(pathValue: string): boolean {
+  return /^(?:[a-z]:|\\\\|\/\/)/i.test(pathValue) || pathValue.includes("\\");
+}
+
 /** True when `childPath` is `parentPath` itself or inside it. */
 function isPathWithin(childPath: string, parentPath: string): boolean {
-  if (childPath === parentPath) return true;
-  const normalizedParent = parentPath.replace(/[\\/]+$/, "");
-  return (
-    childPath.startsWith(`${normalizedParent}\\`) ||
-    childPath.startsWith(`${normalizedParent}/`)
-  );
+  const trimmedChild = childPath.replace(/[\\/]+$/, "");
+  const trimmedParent = parentPath.replace(/[\\/]+$/, "");
+  if (!trimmedParent) return false;
+  const normChild = trimmedChild.replace(/\\/g, "/");
+  const normParent = trimmedParent.replace(/\\/g, "/");
+  const caseInsensitive = isWindowsLikePath(childPath) || isWindowsLikePath(parentPath);
+  const cmpChild = caseInsensitive ? normChild.toLowerCase() : normChild;
+  const cmpParent = caseInsensitive ? normParent.toLowerCase() : normParent;
+  return cmpChild === cmpParent || cmpChild.startsWith(`${cmpParent}/`);
 }
 
 function replacePathPrefix(
@@ -506,9 +514,10 @@ function replacePathPrefix(
   oldPrefix: string,
   newPrefix: string
 ): string {
-  return isPathWithin(pathValue, oldPrefix)
-    ? `${newPrefix}${pathValue.slice(oldPrefix.length)}`
-    : pathValue;
+  if (!isPathWithin(pathValue, oldPrefix)) return pathValue;
+  const trimmedOld = oldPrefix.replace(/[\\/]+$/, "");
+  const trimmedNew = newPrefix.replace(/[\\/]+$/, "");
+  return `${trimmedNew}${pathValue.slice(trimmedOld.length)}`;
 }
 
 /**
@@ -566,6 +575,7 @@ export const DiffDrawer: React.FC<DiffDrawerProps> = ({
   modelReviewComments = [],
   selectedReviewFinding,
   initialTab = "changes",
+  initialTabRequestKey,
   reviewTarget,
   initialSidePrompt,
   onOpenTerminal,
@@ -592,6 +602,13 @@ export const DiffDrawer: React.FC<DiffDrawerProps> = ({
   const openingNativeTabsRef = useRef<Set<string>>(new Set());
   const [browserToolbarPopoverOpen, setBrowserToolbarPopoverOpen] = useState(false);
   const [browserDomOccluded, setBrowserDomOccluded] = useState(false);
+  const browserMountedRef = useRef(true);
+  const openTabsRef = useRef(openTabs);
+  openTabsRef.current = openTabs;
+  const openRef = useRef(open);
+  openRef.current = open;
+  const activeTabIdRef = useRef(activeTabId);
+  activeTabIdRef.current = activeTabId;
 
   useEffect(() => {
     if (initialTab) {
@@ -613,7 +630,7 @@ export const DiffDrawer: React.FC<DiffDrawerProps> = ({
         return prev;
       });
     }
-  }, [initialTab]);
+  }, [initialTab, initialTabRequestKey]);
 
   const activeTabObj = openTabs.find((t) => t.id === activeTabId) || openTabs[0];
   const activeKind = activeTabObj?.kind || "changes";
@@ -648,7 +665,8 @@ export const DiffDrawer: React.FC<DiffDrawerProps> = ({
   };
 
   const handleCloseTab = (id: string) => {
-    const closingTab = openTabs.find((t) => t.id === id);
+    const closingTab = openTabsRef.current.find((t) => t.id === id);
+    openTabsRef.current = openTabsRef.current.filter((t) => t.id !== id);
     if (nativeBrowserSupported && closingTab?.kind === "browser") {
       openedNativeTabsRef.current.delete(id);
       openingNativeTabsRef.current.delete(id);
@@ -734,6 +752,9 @@ export const DiffDrawer: React.FC<DiffDrawerProps> = ({
           showToast(`导航失败：${String(err)}`);
         });
       }
+      openTabsRef.current = openTabsRef.current.map((tab) =>
+        tab.id === activeTabObj.id ? { ...tab, url, title: hostname } : tab
+      );
       setOpenTabs((prev) => prev.map((tab) => {
         if (tab.id !== activeTabObj.id) return tab;
         const history = tab.history || (tab.url ? [tab.url] : []);
@@ -785,6 +806,18 @@ export const DiffDrawer: React.FC<DiffDrawerProps> = ({
 
   const hasBrowserTabs = openTabs.some((tab) => tab.kind === "browser");
   const browserOccluded = browserToolbarPopoverOpen || browserDomOccluded;
+  const browserOccludedRef = useRef(browserOccluded);
+  browserOccludedRef.current = browserOccluded;
+  const hasOpenBrowserPopover = () => {
+    try {
+      return Boolean(document.querySelector("[popover]:popover-open"));
+    } catch {
+      return false;
+    }
+  };
+  const syncBrowserPopoverOcclusion = useCallback(() => {
+    setBrowserToolbarPopoverOpen(hasOpenBrowserPopover());
+  }, []);
   const nativeBrowserVisible = Boolean(
     nativeBrowserSupported && open && activeKind === "browser" && activeTabObj?.url && !browserOccluded
   );
@@ -844,12 +877,15 @@ export const DiffDrawer: React.FC<DiffDrawerProps> = ({
   useEffect(() => {
     if (!nativeBrowserSupported || !hasBrowserTabs) {
       setBrowserDomOccluded(false);
+      setBrowserToolbarPopoverOpen(false);
       return;
     }
     const checkOccluded = () => {
+      const popoverOpen = hasOpenBrowserPopover();
       const occluder = document.querySelector(
-        'dialog[open], [role="dialog"]:not(.diff-drawer), [aria-modal="true"], [popover]:popover-open, aside.settings-left-nav, .quick-search-overlay, .modal-backdrop'
+        'dialog[open], [role="dialog"]:not(.diff-drawer), [aria-modal="true"], [popover]:popover-open, [role="menu"]:not([popover]), .git-actions-menu, .token-usage-popover, aside.settings-left-nav, .quick-search-overlay, .modal-backdrop'
       );
+      setBrowserToolbarPopoverOpen(popoverOpen);
       setBrowserDomOccluded(Boolean(occluder));
     };
     checkOccluded();
@@ -871,7 +907,7 @@ export const DiffDrawer: React.FC<DiffDrawerProps> = ({
   useEffect(() => {
     if (!nativeBrowserSupported) return;
     if (!open || activeKind !== "browser" || !activeTabObj?.url) {
-      if (openedNativeTabsRef.current.size > 0) {
+      if (openedNativeTabsRef.current.size > 0 || openingNativeTabsRef.current.size > 0) {
         void tauriInvoke("browser_tab_set_visible", { tabId: null, visible: false }).catch(() => {});
       }
       return;
@@ -879,6 +915,7 @@ export const DiffDrawer: React.FC<DiffDrawerProps> = ({
 
     const tabId = activeTabObj.id;
     const tabUrl = activeTabObj.url;
+    let disposed = false;
 
     const readBounds = () => {
       const rect = browserHostRef.current?.getBoundingClientRect();
@@ -896,34 +933,116 @@ export const DiffDrawer: React.FC<DiffDrawerProps> = ({
       if (rafId) cancelAnimationFrame(rafId);
       rafId = requestAnimationFrame(() => {
         rafId = 0;
-        if (!openedNativeTabsRef.current.has(tabId)) return;
+        if (
+          disposed ||
+          !browserMountedRef.current ||
+          !openRef.current ||
+          activeTabIdRef.current !== tabId ||
+          browserOccludedRef.current ||
+          !openedNativeTabsRef.current.has(tabId)
+        ) {
+          return;
+        }
         const bounds = readBounds();
         void tauriInvoke("browser_tab_set_bounds", { tabId, bounds }).catch(() => {});
       });
     };
 
+    const reconcileVisibility = async (targetTabId: string) => {
+      const activeNow = openTabsRef.current.find((t) => t.id === activeTabIdRef.current);
+      const shouldShowThis = Boolean(
+        browserMountedRef.current &&
+        openRef.current &&
+        activeTabIdRef.current === targetTabId &&
+        !browserOccludedRef.current &&
+        openedNativeTabsRef.current.has(targetTabId)
+      );
+      if (shouldShowThis) {
+        await tauriInvoke("browser_tab_set_visible", { tabId: targetTabId, visible: true });
+        if (
+          browserMountedRef.current &&
+          openRef.current &&
+          activeTabIdRef.current === targetTabId &&
+          !browserOccludedRef.current &&
+          openedNativeTabsRef.current.has(targetTabId)
+        ) {
+          await tauriInvoke("browser_tab_set_visible", { tabId: null, visible: true });
+          syncBounds();
+        }
+      } else if (
+        !browserMountedRef.current ||
+        !openRef.current ||
+        browserOccludedRef.current ||
+        activeNow?.kind !== "browser"
+      ) {
+        await tauriInvoke("browser_tab_set_visible", { tabId: null, visible: false });
+        if (openedNativeTabsRef.current.has(targetTabId)) {
+          await tauriInvoke("browser_tab_set_visible", { tabId: targetTabId, visible: false });
+        }
+      } else {
+        await tauriInvoke("browser_tab_set_visible", { tabId: targetTabId, visible: false });
+        if (activeNow && openedNativeTabsRef.current.has(activeNow.id)) {
+          await tauriInvoke("browser_tab_set_visible", { tabId: activeNow.id, visible: true });
+          if (
+            browserMountedRef.current &&
+            openRef.current &&
+            activeTabIdRef.current === activeNow.id &&
+            !browserOccludedRef.current
+          ) {
+            await tauriInvoke("browser_tab_set_visible", { tabId: null, visible: true });
+          }
+        }
+      }
+    };
+
     if (!openedNativeTabsRef.current.has(tabId) && !openingNativeTabsRef.current.has(tabId)) {
       openingNativeTabsRef.current.add(tabId);
       const initialBounds = readBounds();
-      void tauriInvoke("browser_tab_open", { tabId, url: tabUrl, bounds: initialBounds })
-        .then(() => {
+      void (async () => {
+        try {
+          await tauriInvoke("browser_tab_open", { tabId, url: tabUrl, bounds: initialBounds });
           openingNativeTabsRef.current.delete(tabId);
+          const latestTab = openTabsRef.current.find((t) => t.id === tabId);
+          if (!latestTab || latestTab.kind !== "browser") {
+            openedNativeTabsRef.current.delete(tabId);
+            await tauriInvoke("browser_tab_close", { tabId }).catch(() => {});
+            return;
+          }
           openedNativeTabsRef.current.add(tabId);
-          void tauriInvoke("browser_tab_set_visible", { tabId: null, visible: !browserOccluded }).catch(() => {});
-          syncBounds();
-        })
-        .catch((err) => {
+          if (latestTab.url && latestTab.url !== tabUrl) {
+            try {
+              await tauriInvoke("browser_tab_navigate", { tabId, url: latestTab.url });
+            } catch (navErr) {
+              if (browserMountedRef.current) {
+                setOpenTabs((prev) =>
+                  prev.map((tab) =>
+                    tab.id === tabId ? { ...tab, browserError: String(navErr), loading: false } : tab
+                  )
+                );
+                showToast(`导航失败：${String(navErr)}`);
+              }
+            }
+            const afterNavTab = openTabsRef.current.find((t) => t.id === tabId);
+            if (!afterNavTab || afterNavTab.kind !== "browser") {
+              openedNativeTabsRef.current.delete(tabId);
+              await tauriInvoke("browser_tab_close", { tabId }).catch(() => {});
+              return;
+            }
+          }
+          await reconcileVisibility(tabId).catch(() => {});
+        } catch (err) {
           openingNativeTabsRef.current.delete(tabId);
-          setOpenTabs((prev) =>
-            prev.map((tab) =>
-              tab.id === tabId ? { ...tab, loading: false, browserError: String(err) } : tab
-            )
-          );
-        });
+          if (browserMountedRef.current) {
+            setOpenTabs((prev) =>
+              prev.map((tab) =>
+                tab.id === tabId ? { ...tab, loading: false, browserError: String(err) } : tab
+              )
+            );
+          }
+        }
+      })();
     } else if (openedNativeTabsRef.current.has(tabId)) {
-      void tauriInvoke("browser_tab_set_visible", { tabId, visible: !browserOccluded }).catch(() => {});
-      void tauriInvoke("browser_tab_set_visible", { tabId: null, visible: !browserOccluded }).catch(() => {});
-      syncBounds();
+      void reconcileVisibility(tabId).catch(() => {});
     }
 
     const hostEl = browserHostRef.current;
@@ -934,6 +1053,7 @@ export const DiffDrawer: React.FC<DiffDrawerProps> = ({
     window.addEventListener("resize", syncBounds);
 
     return () => {
+      disposed = true;
       if (rafId) cancelAnimationFrame(rafId);
       resizeObserver?.disconnect();
       window.removeEventListener("resize", syncBounds);
@@ -942,8 +1062,10 @@ export const DiffDrawer: React.FC<DiffDrawerProps> = ({
 
   // Ensure native child WebViews are hidden if DiffDrawer unmounts
   useEffect(() => {
+    browserMountedRef.current = true;
     return () => {
-      if (nativeBrowserSupported && openedNativeTabsRef.current.size > 0) {
+      browserMountedRef.current = false;
+      if (nativeBrowserSupported && (openedNativeTabsRef.current.size > 0 || openingNativeTabsRef.current.size > 0)) {
         void tauriInvoke("browser_tab_set_visible", { tabId: null, visible: false }).catch(() => {});
       }
     };
@@ -1009,6 +1131,10 @@ export const DiffDrawer: React.FC<DiffDrawerProps> = ({
   // Inline line review comment state
   const [commentLineIdx, setCommentLineIdx] = useState<number | null>(null);
   const [commentText, setCommentText] = useState("");
+  useEffect(() => {
+    setCommentLineIdx(null);
+    setCommentText("");
+  }, [selectedFile, diffMode, cwd]);
 
   // Commit / Push / PR state
   const [commitMessage, setCommitMessage] = useState("");
@@ -1038,6 +1164,27 @@ export const DiffDrawer: React.FC<DiffDrawerProps> = ({
   const [creatingPr, setCreatingPr] = useState(false);
   const gitWriteBusy = committing || pushing || indexWriting || creatingPr || generationKind !== null;
   const [gitToast, setGitToast] = useState<string | null>(null);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current !== null) {
+        clearTimeout(toastTimerRef.current);
+        toastTimerRef.current = null;
+      }
+    };
+  }, []);
+  useEffect(() => {
+    if (!showPrModal || typeof document === "undefined") return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.isComposing || event.keyCode === 229) return;
+      if (event.key === "Escape") {
+        event.preventDefault();
+        setShowPrModal(false);
+      }
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [showPrModal]);
   useEffect(() => {
     generationRef.current?.controller.abort(); generationRef.current = null; setGenerationKind(null);
   }, [cwd, connectionIdentity, open]);
@@ -1053,7 +1200,7 @@ export const DiffDrawer: React.FC<DiffDrawerProps> = ({
   const [fileSearchHits, setFileSearchHits] = useState<WorkspaceFileHit[]>([]);
   const [fileSearchLoading, setFileSearchLoading] = useState(false);
   const [fileSearchError, setFileSearchError] = useState<string | null>(null);
-  const [filePreview, setFilePreview] = useState<FilePreviewResult | null>(null);
+  const [filePreview, setFilePreview] = useState<(FilePreviewResult & { ownerCwd?: string }) | null>(null);
   const [activeReviewFinding, setActiveReviewFinding] = useState<ModelReviewComment | null>(null);
   const fileEditorRef = useRef<HTMLTextAreaElement | null>(null);
   const filePreviewPaneRef = useRef<HTMLDivElement | null>(null);
@@ -1062,6 +1209,50 @@ export const DiffDrawer: React.FC<DiffDrawerProps> = ({
   } | null>(null);
   const [editedContent, setEditedContent] = useState<string>("");
   const [inFileSearch, setInFileSearch] = useState("");
+  const [inFileSearchIdx, setInFileSearchIdx] = useState(-1);
+  const inFileSearchMatches = useMemo(() => {
+    const query = inFileSearch.trim() ? inFileSearch.toLowerCase() : "";
+    if (!query || !filePreview || filePreview.isBinary || filePreview.isImage) return [] as number[];
+    const haystack = editedContent.toLowerCase();
+    const offsets: number[] = [];
+    let pos = 0;
+    while (pos <= haystack.length - query.length) {
+      const idx = haystack.indexOf(query, pos);
+      if (idx === -1) break;
+      offsets.push(idx);
+      pos = idx + Math.max(1, query.length);
+    }
+    return offsets;
+  }, [inFileSearch, editedContent, filePreview]);
+  useEffect(() => {
+    setInFileSearchIdx(-1);
+  }, [inFileSearch, filePreview?.path]);
+  const jumpToInFileMatch = useCallback((direction: 1 | -1, focusEditor: boolean) => {
+    if (!inFileSearchMatches.length) return;
+    const editor = fileEditorRef.current;
+    if (!editor) return;
+    const total = inFileSearchMatches.length;
+    const validCurrent = inFileSearchIdx >= 0 && inFileSearchIdx < total ? inFileSearchIdx : -1;
+    const nextIdx =
+      validCurrent < 0
+        ? direction > 0
+          ? 0
+          : total - 1
+        : (validCurrent + direction + total) % total;
+    const start = inFileSearchMatches[nextIdx];
+    const end = start + inFileSearch.length;
+    setInFileSearchIdx(nextIdx);
+    if (focusEditor) {
+      editor.focus({ preventScroll: true });
+    }
+    editor.setSelectionRange(start, end);
+    const lineIndex = editedContent.slice(0, start).split("\n").length - 1;
+    const lineHeight = parseFloat(window.getComputedStyle(editor).lineHeight);
+    if (Number.isFinite(lineHeight) && lineHeight > 0) {
+      const viewportOffset = editor.clientHeight > 0 ? editor.clientHeight / 3 : lineHeight * 2;
+      editor.scrollTop = Math.max(0, lineIndex * lineHeight - viewportOffset);
+    }
+  }, [inFileSearchMatches, inFileSearchIdx, inFileSearch, editedContent]);
   const [isDirty, setIsDirty] = useState(false);
   const [savingFile, setSavingFile] = useState(false);
   const previewRequestRef = useRef(0);
@@ -1191,7 +1382,28 @@ export const DiffDrawer: React.FC<DiffDrawerProps> = ({
   const appServerConnectedRef = useRef<boolean | null>(null);
   const [watchEpoch, setWatchEpoch] = useState(0);
 
+  const prevCwdRef = useRef(cwd);
   useEffect(() => {
+    const prevCwd = prevCwdRef.current;
+    prevCwdRef.current = cwd;
+    if (prevCwd !== cwd) {
+      commitDraftRef.current = "";
+      setCommitMessage("");
+      prDraftRef.current = { title: "", body: "" };
+      setPrTitle("");
+      setPrBody("");
+      setShowPrModal(false);
+      setSelectedTreePath(null);
+      if (!isDirtyRef.current && filePreviewRef.current) {
+        ++previewRequestRef.current;
+        filePreviewRef.current = null;
+        editedContentRef.current = "";
+        setFilePreview(null);
+        setEditedContent("");
+        setIsDirty(false);
+        setInFileSearch("");
+      }
+    }
     if (cwd) {
       setCurrentDir(cwd);
       setDirEntries([]);
@@ -1429,10 +1641,16 @@ export const DiffDrawer: React.FC<DiffDrawerProps> = ({
     return () => { disposed = true; };
   }, [open, activeTab, currentDir, connectionIdentity, fileFilterQuery]);
 
-  const showToast = (msg: string) => {
+  const showToast = useCallback((msg: string) => {
+    if (toastTimerRef.current !== null) {
+      clearTimeout(toastTimerRef.current);
+    }
     setGitToast(msg);
-    setTimeout(() => setGitToast(null), 3200);
-  };
+    toastTimerRef.current = setTimeout(() => {
+      toastTimerRef.current = null;
+      setGitToast(null);
+    }, 3200);
+  }, []);
 
   const handleStage = async (filePath?: string) => {
     if (gitWritePendingRef.current || generationRef.current) return;
@@ -1468,14 +1686,24 @@ export const DiffDrawer: React.FC<DiffDrawerProps> = ({
   };
 
   const handleDiscard = async (filePath: string) => {
+    if (gitWritePendingRef.current || generationRef.current) return;
+    const context = gitContextRef.current;
     if (!confirm(`确定放弃 ${filePath} 的未提交更改吗？此操作无法撤销。`)) return;
+    if (gitWritePendingRef.current || generationRef.current || context !== gitContextRef.current) return;
+    gitWritePendingRef.current = true;
+    setIndexWriting(true);
     try {
-      await invoke("git_discard", { cwd, filePath });
-      if (selectedFile === filePath) setSelectedFile(null);
-      onRefreshGit();
-      showToast(`已还原 ${filePath}`);
+      await invoke("git_discard", { cwd: context.cwd, filePath });
+      if (context === gitContextRef.current) {
+        if (selectedFile === filePath) setSelectedFile(null);
+        onRefreshGit();
+        showToast(`已还原 ${filePath}`);
+      }
     } catch (e) {
-      showToast(`放弃更改失败: ${String(e)}`);
+      if (context === gitContextRef.current) showToast(`放弃更改失败: ${String(e)}`);
+    } finally {
+      gitWritePendingRef.current = false;
+      setIndexWriting(false);
     }
   };
 
@@ -1483,19 +1711,35 @@ export const DiffDrawer: React.FC<DiffDrawerProps> = ({
     ? displayedEntries.filter(entry => entry.unstaged || entry.untracked)
     : displayedEntries;
   const handleDiscardAll = async () => {
-    if (whitespaceFiltered) return;
-    const count = discardableEntries.length;
+    if (whitespaceFiltered || gitWritePendingRef.current || generationRef.current) return;
+    const targets = discardableEntries.map((entry) => entry.path);
+    const count = targets.length;
     if (count === 0) return;
+    const context = gitContextRef.current;
     if (!confirm(`确定放弃全部 ${count} 个文件的未提交更改吗？此操作无法撤销。`)) return;
+    if (gitWritePendingRef.current || generationRef.current || context !== gitContextRef.current) return;
+    gitWritePendingRef.current = true;
+    setIndexWriting(true);
+    let discardedCount = 0;
     try {
-      for (const entry of discardableEntries) {
-        await invoke("git_discard", { cwd, filePath: entry.path });
+      for (const filePath of targets) {
+        if (context !== gitContextRef.current) return;
+        await invoke("git_discard", { cwd: context.cwd, filePath });
+        discardedCount++;
       }
-      setSelectedFile(null);
-      onRefreshGit();
-      showToast(`已还原全部 ${count} 个文件`);
+      if (context === gitContextRef.current) {
+        setSelectedFile(null);
+        onRefreshGit();
+        showToast(`已还原全部 ${count} 个文件`);
+      }
     } catch (e) {
-      showToast(`放弃更改失败: ${String(e)}`);
+      if (context === gitContextRef.current) {
+        if (discardedCount > 0) onRefreshGit();
+        showToast(`放弃更改失败: ${String(e)}`);
+      }
+    } finally {
+      gitWritePendingRef.current = false;
+      setIndexWriting(false);
     }
   };
 
@@ -1505,26 +1749,18 @@ export const DiffDrawer: React.FC<DiffDrawerProps> = ({
       return;
     }
     const script = `git apply <<'EOF'\n${diffContent}\nEOF`;
-    try {
-      await navigator.clipboard.writeText(script);
-      showToast("✓ 已复制 git apply 补丁命令");
-    } catch {
-      showToast("复制失败");
-    }
-  }, [diffContent]);
+    const ok = await copyTextToClipboard(script);
+    showToast(ok ? "✓ 已复制 git apply 补丁命令" : "复制失败");
+  }, [diffContent, showToast]);
 
   const handleCopyRawPatch = useCallback(async () => {
     if (!diffContent.trim()) {
       showToast("当前暂无改动差异可复制");
       return;
     }
-    try {
-      await navigator.clipboard.writeText(diffContent);
-      showToast("✓ 已复制 Diff 补丁内容");
-    } catch {
-      showToast("复制失败");
-    }
-  }, [diffContent]);
+    const ok = await copyTextToClipboard(diffContent);
+    showToast(ok ? "✓ 已复制 Diff 补丁内容" : "复制失败");
+  }, [diffContent, showToast]);
 
   const cancelGeneration = () => { generationRef.current?.controller.abort(); };
   const requestGeneration = async (mode: GitGenerationMode, draftMessage = "") => {
@@ -1691,9 +1927,10 @@ export const DiffDrawer: React.FC<DiffDrawerProps> = ({
       && context === gitContextRef.current && editorOpenRef.current;
     const applyPreview = (preview: FilePreviewResult) => {
       if (!isCurrent()) return false;
-      filePreviewRef.current = preview;
+      const scopedPreview = { ...preview, ownerCwd: context.cwd };
+      filePreviewRef.current = scopedPreview;
       isDirtyRef.current = false;
-      setFilePreview(preview);
+      setFilePreview(scopedPreview);
       editedContentRef.current = preview.content ?? "";
       setEditedContent(preview.content ?? "");
       setIsDirty(false);
@@ -1784,7 +2021,8 @@ export const DiffDrawer: React.FC<DiffDrawerProps> = ({
         const savedPreview = { ...filePreviewRef.current, content };
         filePreviewRef.current = savedPreview;
         setFilePreview(savedPreview);
-        if (result === "saved") onFileAccess?.(context.cwd, targetPath);
+        const ownerCwd = (preview as FilePreviewResult & { ownerCwd?: string }).ownerCwd ?? context.cwd;
+        if (result === "saved") onFileAccess?.(ownerCwd, targetPath);
         if (revision === editRevisionRef.current) {
           isDirtyRef.current = false;
           setIsDirty(false);
@@ -2031,7 +2269,10 @@ export const DiffDrawer: React.FC<DiffDrawerProps> = ({
         setFilePreview((prev) => {
           if (!prev) return prev;
           const nextPath = replacePathPrefix(prev.path, oldPath, targetPath);
-          return nextPath === prev.path ? prev : { ...prev, path: nextPath };
+          if (nextPath === prev.path) return prev;
+          const updated = { ...prev, path: nextPath };
+          filePreviewRef.current = updated;
+          return updated;
         });
         showToast(`✓ 已重命名: ${draft.targetName ?? oldPath} → ${name}`);
       }
@@ -2124,10 +2365,17 @@ export const DiffDrawer: React.FC<DiffDrawerProps> = ({
       for (const item of turn.items || []) {
         if (item.type === "fileChange" && Array.isArray(item.changes)) {
           for (const ch of item.changes) {
+            if (!ch) continue;
             const p = ch.path || "unknown";
             const prev = modifiedFiles.get(p);
+            const kind =
+              typeof ch.kind === "string"
+                ? ch.kind
+                : ch.kind && typeof ch.kind === "object" && "type" in ch.kind
+                  ? String((ch.kind as any).type)
+                  : "update";
             modifiedFiles.set(p, {
-              kind: ch.kind || "modify",
+              kind,
               count: (prev?.count || 0) + 1,
             });
           }
@@ -2372,7 +2620,7 @@ export const DiffDrawer: React.FC<DiffDrawerProps> = ({
             onNavigate={handleNavigateUrl}
             onClose={() => handleCloseTab(activeTabId)}
             onNotify={showToast}
-            onPopoverOpenChange={setBrowserToolbarPopoverOpen}
+            onPopoverOpenChange={syncBrowserPopoverOcclusion}
           />
           {nativeBrowserSupported ? (
             <div
@@ -2669,7 +2917,7 @@ export const DiffDrawer: React.FC<DiffDrawerProps> = ({
                         type="button"
                         className="mini-link-btn danger"
                         onClick={handleDiscardAll}
-                        disabled={whitespaceFiltered || (diffMode === "branch" && discardableEntries.length === 0)}
+                        disabled={gitWriteBusy || whitespaceFiltered || (diffMode === "branch" && discardableEntries.length === 0)}
                         title={whitespaceFiltered ? "显示空白字符后可放弃全部更改" : "放弃工作区中全部未提交的修改"}
                       >
                         全放弃
@@ -2742,6 +2990,7 @@ export const DiffDrawer: React.FC<DiffDrawerProps> = ({
                               type="button"
                               className="mini-action-btn danger"
                               onClick={() => handleDiscard(entry.path)}
+                              disabled={gitWriteBusy}
                               title="放弃更改"
                             >
                               <TrashIcon size={12} />
@@ -2792,12 +3041,24 @@ export const DiffDrawer: React.FC<DiffDrawerProps> = ({
                     </div>
                   ) : (
                     <div className={`diff-pre ${wordWrap ? "diff-word-wrap" : ""}`}>
-                      {parsedLines.map((line, i) => (
+                      {parsedLines.map((line, i) => {
+                        const isCommentable = line.type !== "meta" && line.type !== "hunk";
+                        const submitInlineComment = () => {
+                          if (!commentText.trim()) return;
+                          const targetLabel = line.file || "当前变更";
+                          const prompt = `请查看 \`${targetLabel}\` 中的这行变更：\n\`\`\`diff\n${line.raw}\n\`\`\`\n评审意见：${commentText.trim()}`;
+                          onSendReviewComment?.(prompt);
+                          setCommentText("");
+                          setCommentLineIdx(null);
+                        };
+                        return (
                         <React.Fragment key={i}>
                           <div
-                            className={`diff-line diff-line-${line.type} clickable`}
-                            onClick={() =>
-                              setCommentLineIdx(commentLineIdx === i ? null : i)
+                            className={`diff-line diff-line-${line.type}${isCommentable ? " clickable" : ""}`}
+                            onClick={
+                              isCommentable
+                                ? () => setCommentLineIdx(commentLineIdx === i ? null : i)
+                                : undefined
                             }
                           >
                             <span className="diff-ln">{line.oldLine ?? ""}</span>
@@ -2805,33 +3066,38 @@ export const DiffDrawer: React.FC<DiffDrawerProps> = ({
                             <span className="diff-tx">{line.raw || " "}</span>
                           </div>
                           {renderLineFindings(line)}
-                          {commentLineIdx === i && (
+                          {isCommentable && commentLineIdx === i && (
                             <div className="diff-inline-comment-box">
                               <input
                                 className="commit-input"
                                 placeholder={`针对此行向 Codex 提出修改意见...`}
                                 value={commentText}
                                 onChange={(e) => setCommentText(e.target.value)}
+                                onKeyDown={(e) => {
+                                  if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                                  if (e.key === "Enter") {
+                                    e.preventDefault();
+                                    submitInlineComment();
+                                  } else if (e.key === "Escape") {
+                                    e.preventDefault();
+                                    setCommentText("");
+                                    setCommentLineIdx(null);
+                                  }
+                                }}
                                 autoFocus
                               />
                               <button
                                 type="button"
                                 className="primary-btn compact"
-                                onClick={() => {
-                                  if (!commentText.trim()) return;
-                                  const targetLabel = line.file || "当前变更";
-                                  const prompt = `请查看 \`${targetLabel}\` 中的这行变更：\n\`\`\`diff\n${line.raw}\n\`\`\`\n评审意见：${commentText.trim()}`;
-                                  onSendReviewComment?.(prompt);
-                                  setCommentText("");
-                                  setCommentLineIdx(null);
-                                }}
+                                onClick={submitInlineComment}
                               >
                                 发送给 Codex
                               </button>
                             </div>
                           )}
                         </React.Fragment>
-                      ))}
+                        );
+                      })}
                     </div>
                   )}
                 </div>
@@ -2843,7 +3109,17 @@ export const DiffDrawer: React.FC<DiffDrawerProps> = ({
           {((!lastTurnOnly && diffMode !== "commits") || shortcutGitCwd === cwd) && (
             <div className="diff-commit-dock">
               {showPrModal && (
-                <div className="diff-pr-panel">
+                <div
+                  className="diff-pr-panel"
+                  onKeyDown={(e) => {
+                    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                    if (e.key === "Escape") {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setShowPrModal(false);
+                    }
+                  }}
+                >
                   <div className="diff-pr-panel-header">
                     <strong>创建 GitHub Pull Request</strong>
                     <button
@@ -3070,6 +3346,7 @@ export const DiffDrawer: React.FC<DiffDrawerProps> = ({
                   )
                 }
                 onKeyDown={(event) => {
+                  if (event.nativeEvent.isComposing || event.keyCode === 229) return;
                   if (event.key === "Escape") {
                     event.preventDefault();
                     cancelExplorerDraft();
@@ -3118,7 +3395,13 @@ export const DiffDrawer: React.FC<DiffDrawerProps> = ({
                   role="button" tabIndex={0} aria-label={hit.relPath}
                   onClick={() => setSelectedTreePath(hit.absPath)}
                   onDoubleClick={() => void openFilePreview(hit.absPath)}
-                  onKeyDown={event => { if (event.key === "Enter") void openFilePreview(hit.absPath); }}
+                  onKeyDown={event => {
+                    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+                    if (event.key === "Enter") {
+                      event.preventDefault();
+                      void openFilePreview(hit.absPath);
+                    }
+                  }}
                 >
                   <span className="file-icon-tag"><FileCodeIcon size={13} /></span>
                   <span className="diff-file-path">{hit.relPath}</span>
@@ -3167,16 +3450,47 @@ export const DiffDrawer: React.FC<DiffDrawerProps> = ({
                     placeholder="查找内容..."
                     value={inFileSearch}
                     onChange={(e) => setInFileSearch(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        jumpToInFileMatch(e.shiftKey ? -1 : 1, false);
+                      } else if (e.key === "Escape") {
+                        e.preventDefault();
+                        setInFileSearch("");
+                        fileEditorRef.current?.focus();
+                      }
+                    }}
                   />
                   {inFileSearch.trim() && (
-                    <span style={{ fontSize: "calc(11px * var(--font-ui-scale, 1))", color: "var(--text-tertiary)", whiteSpace: "nowrap" }}>
-                      {
-                        editedContent
-                          .toLowerCase()
-                          .split(inFileSearch.toLowerCase()).length - 1
-                      }{" "}
-                      处匹配
-                    </span>
+                    <>
+                      <span style={{ fontSize: "calc(11px * var(--font-ui-scale, 1))", color: "var(--text-tertiary)", whiteSpace: "nowrap" }}>
+                        {inFileSearchMatches.length > 0 && inFileSearchIdx >= 0
+                          ? `${inFileSearchIdx + 1}/${inFileSearchMatches.length}`
+                          : inFileSearchMatches.length}{" "}
+                        处匹配
+                      </span>
+                      <button
+                        type="button"
+                        className="fe-icon-btn"
+                        title="上一处匹配 (Shift+Enter)"
+                        aria-label="上一处匹配"
+                        disabled={inFileSearchMatches.length === 0}
+                        onClick={() => jumpToInFileMatch(-1, true)}
+                      >
+                        ↑
+                      </button>
+                      <button
+                        type="button"
+                        className="fe-icon-btn"
+                        title="下一处匹配 (Enter)"
+                        aria-label="下一处匹配"
+                        disabled={inFileSearchMatches.length === 0}
+                        onClick={() => jumpToInFileMatch(1, true)}
+                      >
+                        ↓
+                      </button>
+                    </>
                   )}
                 </div>
                 {!filePreview.isBinary && !filePreview.isImage && (
@@ -3308,16 +3622,27 @@ export const DiffDrawer: React.FC<DiffDrawerProps> = ({
               <div className="empty-hint-small">暂无命令执行记录</div>
             ) : (
               <div className="workbench-summary-list">
-                {threadSummaryData.commands.map((cmd, idx) => (
-                  <div key={idx} className="diff-file-row">
-                    <span className="git-status-tag status-s">
-                      {cmd.exitCode === 0 || cmd.status === "completed" ? "OK" : "RUN"}
-                    </span>
-                    <span className="diff-file-path" title={cmd.cmd}>
-                      {cmd.cmd}
-                    </span>
-                  </div>
-                ))}
+                {threadSummaryData.commands.map((cmd, idx) => {
+                  const isErr =
+                    cmd.status === "failed" ||
+                    cmd.status === "declined" ||
+                    (typeof cmd.exitCode === "number" && cmd.exitCode !== 0);
+                  const isOk =
+                    !isErr &&
+                    (cmd.exitCode === 0 || cmd.status === "completed");
+                  const statusClass = isErr ? "status-d" : isOk ? "status-s" : "status-m";
+                  const statusLabel = isErr ? "ERR" : isOk ? "OK" : "RUN";
+                  return (
+                    <div key={idx} className="diff-file-row">
+                      <span className={`git-status-tag ${statusClass}`}>
+                        {statusLabel}
+                      </span>
+                      <span className="diff-file-path" title={cmd.cmd}>
+                        {cmd.cmd}
+                      </span>
+                    </div>
+                  );
+                })}
               </div>
             )}
           </div>
