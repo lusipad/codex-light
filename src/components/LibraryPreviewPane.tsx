@@ -32,16 +32,22 @@ export const LibraryPreviewPane: React.FC<{ request: LibraryPreviewRequest; onCl
   const [download, setDownload] = useState<{ request: LibraryPreviewRequest; error?: string } | null>(null);
   const downloadOperation = useRef<AbortController | null>(null);
   const [storedWidth, setStoredWidth] = useState<number | null>(() => {
-    const stored = localStorage.getItem("app-shell:right-panel-width:v3");
-    if (stored === null) return null;
-    const value = Number(stored);
-    return Number.isFinite(value) ? value : null;
+    try {
+      const stored = localStorage.getItem("app-shell:right-panel-width:v3");
+      if (stored === null) return null;
+      const value = Number(stored);
+      return Number.isFinite(value) ? value : null;
+    } catch {
+      return null;
+    }
   });
   const [width, setWidth] = useState<number | null>(null);
   const [bounds, setBounds] = useState({ width: 0, height: 0 });
   const pane = useRef<HTMLElement>(null);
   const dragCleanup = useRef<(() => void) | null>(null);
   const renderedState = useRef<PreviewState | null>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
   useLayoutEffect(() => {
     const workspace = pane.current?.parentElement;
     if (!workspace || typeof ResizeObserver === "undefined") return;
@@ -92,11 +98,11 @@ export const LibraryPreviewPane: React.FC<{ request: LibraryPreviewRequest; onCl
     const keydown = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.isComposing || event.keyCode === 229) return;
       clearTimeout(timeout);
-      timeout = setTimeout(() => { if (!event.defaultPrevented && !request.controller.signal.aborted) onClose(); }, 0);
+      timeout = setTimeout(() => { if (!event.defaultPrevented && !request.controller.signal.aborted) onCloseRef.current(); }, 0);
     };
     window.addEventListener("keydown", keydown, true);
     return () => { window.removeEventListener("keydown", keydown, true); clearTimeout(timeout); };
-  }, [request, onClose]);
+  }, [request]);
   useEffect(() => () => dragCleanup.current?.(), [request]);
   useLayoutEffect(() => () => {
     downloadOperation.current?.abort();
@@ -113,7 +119,8 @@ export const LibraryPreviewPane: React.FC<{ request: LibraryPreviewRequest; onCl
   const persistWidth = (value: number) => {
     if (bounds.width <= 0) return;
     const ratio = value / bounds.width;
-    localStorage.setItem("app-shell:right-panel-width:v3", String(ratio)); setStoredWidth(ratio); setWidth(null);
+    try { localStorage.setItem("app-shell:right-panel-width:v3", String(ratio)); } catch { /* ignore storage restrictions */ }
+    setStoredWidth(ratio); setWidth(null);
   };
   const startResize = (event: React.PointerEvent<HTMLDivElement>) => {
     if (event.button !== 0) return;
@@ -164,7 +171,7 @@ export const LibraryPreviewPane: React.FC<{ request: LibraryPreviewRequest; onCl
         anchor.click();
       } finally {
         anchor.remove();
-        setTimeout(() => URL.revokeObjectURL(url), 0);
+        setTimeout(() => URL.revokeObjectURL(url), 60_000);
       }
       setDownload(null);
     } catch (cause) {

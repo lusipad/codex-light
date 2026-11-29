@@ -383,6 +383,7 @@ export const SkillsMcpView: React.FC<SkillsMcpViewProps> = ({
   const mcpNavigationGuard = useRef<((action: () => void) => boolean) | null>(null);
   const removalDialog = useRef<HTMLDialogElement>(null);
   const removalTrigger = useRef<HTMLButtonElement | null>(null);
+  const removalComposingRef = useRef(false);
 
   // Toast
   const [toast, setToast] = useState<{
@@ -1032,6 +1033,7 @@ export const SkillsMcpView: React.FC<SkillsMcpViewProps> = ({
       setDetailKey(route.pluginId ?? "management-subpage"); setSubTab("plugins");
       directoryDetailRetry.current = restore;
       if (route.hostId && route.hostId !== "local") { setDetailError(toViewError(new Error("当前管理入口尚不支持此主机。"))); return; }
+      if (route.kind === "permissions" && route.hostId === null) return;
       if (route.kind === "app" && route.appId && route.hostId === null) return;
       if (route.kind === "plugin" && route.section === "detail" && route.appId && route.hostId === null) return;
       if (route.kind === "plugin" && (route.section === "permissions" || route.section === "sync") && route.hostId === null) return;
@@ -1376,13 +1378,19 @@ export const SkillsMcpView: React.FC<SkillsMcpViewProps> = ({
   const handleRemoveMarketplace = (marketplace: PluginMarketplaceEntry) => { void removal.open(marketplace); };
 
   const handleUpgradeMarketplaces = async (marketplaceName?: string) => {
+    const context = pluginContextRef.current;
+    if (!isPluginContextCurrent(context)) return;
     const eligible = configuredMarkets.filter(item => item.canUpgrade && (!marketplaceName || item.marketplace.name === marketplaceName));
     if (!eligible.length || marketplaceBusy !== null) return;
     setMarketplaceBusy(marketplaceName ?? "upgrade");
     setUpgradeReport(null);
     try {
       const results: MarketplaceUpgradeResponse[] = [];
-      for (const item of eligible) results.push(await upgradeMarketplace(item.marketplace.name));
+      for (const item of eligible) {
+        if (!isPluginContextCurrent(context)) return;
+        results.push(await upgradeMarketplace(item.marketplace.name));
+      }
+      if (!isPluginContextCurrent(context)) return;
       const res = { selectedMarketplaces: results.flatMap(result => result.selectedMarketplaces), upgradedRoots: results.flatMap(result => result.upgradedRoots), errors: results.flatMap(result => result.errors) };
       setUpgradeReport(res);
       if (res.errors.length > 0) {
@@ -1396,9 +1404,9 @@ export const SkillsMcpView: React.FC<SkillsMcpViewProps> = ({
       resetBrowseCache();
       await Promise.all([loadInstalledPlugins({ silent: true }), loadManagement()]);
     } catch (err) {
-      notify(`市场升级失败：${errorSummary(err)}`, "error");
+      if (isPluginContextCurrent(context)) notify(`市场升级失败：${errorSummary(err)}`, "error");
     } finally {
-      setMarketplaceBusy(null);
+      if (isPluginContextCurrent(context)) setMarketplaceBusy(null);
     }
   };
 
@@ -1621,10 +1629,34 @@ export const SkillsMcpView: React.FC<SkillsMcpViewProps> = ({
       ].join(" ")
     );
 
+  const appMatchesSearch = (app: AppInfo): boolean =>
+    matchesSearch(
+      [
+        app.name,
+        app.description || "",
+        app.id,
+        app.branding?.developer || "",
+        ...(app.pluginDisplayNames ?? []),
+      ].join(" ")
+    );
+
+  const installedAppMatchesSearch = (app: InstalledApp): boolean =>
+    matchesSearch([app.runtimeName || "", app.id].join(" "));
+
+  const marketplaceMatchesSearch = (marketplace: PluginMarketplaceEntry): boolean =>
+    matchesSearch(
+      [
+        marketplaceDisplayName(marketplace),
+        marketplace.name,
+        marketplace.path || "",
+      ].join(" ")
+    );
+
   const installedMarketplaces = installedData?.marketplaces ?? [];
   const mergedInstalledData = mergePluginInventories(installedData, servicePlugins);
   const mergedMarketplaces = mergedInstalledData.marketplaces;
   const manageableMarkets = configuredMarkets.map(item => item.marketplace);
+  const filteredMarketplaces = manageableMarkets.filter(marketplaceMatchesSearch);
   const marketplaceLoadErrors = installedData?.marketplaceLoadErrors ?? [];
   const installedCount = mergedMarketplaces.reduce(
     (sum, marketplace) => sum + (marketplace.plugins?.length ?? 0),
@@ -2154,7 +2186,14 @@ export const SkillsMcpView: React.FC<SkillsMcpViewProps> = ({
     }} /></div>;
   if (manageOnly && directoryHostUnsupported) return <div className="pm-state-body" role="alert">当前管理入口尚不支持此主机。</div>;
   if (manageOnly && window.location && parsePluginManagementLocation(window.location.href)?.kind === "permissions") {
-    return <PluginPermissionsSettings identity={connectionIdentity} onUnavailable={() => closeManagedDetail(true)} />;
+    return (
+      <div ref={pageRef} className="panel-page pm-extensions-page pm-management-page">
+        <button type="button" className="pm-catalog-back" onClick={() => closeManagedDetail()}>
+          <ChevronLeft size={16} />插件设置
+        </button>
+        <PluginPermissionsSettings identity={connectionIdentity} onUnavailable={() => closeManagedDetail(true)} />
+      </div>
+    );
   }
   const managementAppRoute = manageOnly && window.location ? parsePluginManagementLocation(window.location.href) : null;
   const managementAppContext = pluginContextRef.current;
@@ -2406,6 +2445,27 @@ export const SkillsMcpView: React.FC<SkillsMcpViewProps> = ({
               浏览目录
             </button>
           )}
+          {manageOnly && showNonMcpTabs && !directoryHostUnsupported && !servicePlugins?.unsupported && (
+            <button
+              type="button"
+              className="secondary-btn"
+              onClick={() => {
+                const action = () => {
+                  ++detailRequestRef.current;
+                  detailContextRef.current = null;
+                  setDetailKey("management-permissions");
+                  setDetail(null);
+                  setDetailError(null);
+                  setDetailLoading(false);
+                  updateDirectoryUrl("/settings/plugins-settings/permissions");
+                };
+                if (subTab === "mcp" && mcpNavigationGuard.current && !mcpNavigationGuard.current(action)) return;
+                action();
+              }}
+            >
+              权限
+            </button>
+          )}
           {manageOnly && <PluginManagementActions
             onAddMarketplace={showNonMcpTabs ? () => setShowAddMarketplace(true) : undefined}
             onAddMcp={() => selectTab("mcp", () => setMcpCreateRequest(value => value + 1))} />}
@@ -2419,7 +2479,16 @@ export const SkillsMcpView: React.FC<SkillsMcpViewProps> = ({
         onAdd={handleAddMarketplace} contextKey={installScope} />
 
       <dialog ref={removalDialog} className="pm-removal-dialog" aria-labelledby="pm-remove-market-title"
-        onCancel={event => { event.preventDefault(); closeRemoval(); }}>
+        onCancel={event => { event.preventDefault(); if (!removalComposingRef.current) closeRemoval(); }}
+        onCompositionStart={() => { removalComposingRef.current = true; }}
+        onCompositionEnd={() => { removalComposingRef.current = false; }}
+        onKeyDown={event => {
+          event.stopPropagation();
+          if ((removalComposingRef.current || event.nativeEvent?.isComposing || event.keyCode === 229)
+            && (event.key === "Escape" || event.key === "Enter")) {
+            event.preventDefault();
+          }
+        }}>
         <h3 id="pm-remove-market-title">移除市场{removal.target ? `「${marketplaceDisplayName(removal.target)}」` : ""}</h3>
         {!removal.plan && removal.busy && <p role="status">正在完整读取该市场的已安装插件…</p>}
         {removal.plan && <>
@@ -2765,7 +2834,14 @@ export const SkillsMcpView: React.FC<SkillsMcpViewProps> = ({
                     title="在系统文件管理器中打开技能目录"
                     onClick={() => {
                       const p = selectedSkill?.path || readOnlyRemoteSkill?.path;
-                      if (p) tauriInvoke("reveal_path_in_explorer", { path: p });
+                      if (p) {
+                        const context = pluginContextRef.current;
+                        void tauriInvoke("reveal_path_in_explorer", { path: p }).catch((err) => {
+                          if (isPluginContextCurrent(context)) {
+                            notify(`无法打开技能目录：${errorSummary(err)}`, "error");
+                          }
+                        });
+                      }
                     }}
                   >
                     <FolderOpen size={13} /> 打开目录
@@ -2802,6 +2878,28 @@ export const SkillsMcpView: React.FC<SkillsMcpViewProps> = ({
                     onClick={() => handleDeleteSkill(selectedSkill)}
                   >
                     <Trash2 size={13} />
+                  </button>
+                )}
+                {!manageOnly && (
+                  <button
+                    type="button"
+                    className="secondary-btn-sm"
+                    disabled={skillWriteBusy}
+                    onClick={() => {
+                      ++skillSelectionRequestRef.current;
+                      ++skillEditorRevisionRef.current;
+                      skillSelectionRef.current = null;
+                      setCreatingSkill(false);
+                      setSelectedSkill(null);
+                      setSelectedSkillKey(null);
+                      setReadOnlyRemoteSkill(null);
+                      setNewSkillId("");
+                      setSkillContent("");
+                      setSkillContentError(null);
+                      setSkillContentLoading(false);
+                    }}
+                  >
+                    关闭
                   </button>
                 )}
               </div>
@@ -2932,12 +3030,22 @@ export const SkillsMcpView: React.FC<SkillsMcpViewProps> = ({
           {!appsLoading && !appsLoaded && renderLoadingRow("准备加载应用目录…")}
           {!appsLoading && appsLoaded && appsError && renderAppsError()}
 
-          {!appsLoading && appsData && (
-            appsData.length === 0 ? (
-              <div className="empty-hint">应用目录为空（app/list 返回 0 项）。</div>
-            ) : (
+          {!appsLoading && appsData && (() => {
+            const accessibleApps = manageOnly ? appsData.filter(app => app.isAccessible === true) : appsData;
+            const filteredApps = accessibleApps.filter(appMatchesSearch);
+            if (accessibleApps.length === 0) {
+              return (
+                <div className="empty-hint">
+                  {appsData.length === 0 ? "应用目录为空（app/list 返回 0 项）。" : "暂无可访问的应用连接器。"}
+                </div>
+              );
+            }
+            if (filteredApps.length === 0) {
+              return <div className="empty-hint">没有匹配「{searchQuery}」的应用连接器。</div>;
+            }
+            return (
               <div className="pm-apps-grid">
-                {(manageOnly ? appsData.filter(app => app.isAccessible === true) : appsData).map((app) => (
+                {filteredApps.map((app) => (
                   <div className="pm-app-card" key={app.id}>
                     <div className="pm-app-icon">
                       <AppWindow size={16} />
@@ -2980,40 +3088,50 @@ export const SkillsMcpView: React.FC<SkillsMcpViewProps> = ({
                   </div>
                 ))}
               </div>
-            )
-          )}
+            );
+          })()}
 
-          {!appsLoading && appsInstalled && appsInstalled.length > 0 && (
-            <div className="pm-stack">
-              <p className="pm-hint">
-                <Info size={12} /> 以下为本地已安装连接器快照（app/installed，无需网络）：
-                {appsInstalled.length} 项
-              </p>
-              <div className="pm-apps-grid">
-                {(manageOnly ? appsInstalled.filter(app => app.callable) : appsInstalled).map((app) => (
-                  <div className="pm-app-card" key={app.id}>
-                    <div className="pm-app-icon">
-                      <AppWindow size={16} />
-                    </div>
-                    <div className="pm-app-main">
-                      <div className="item-card-title-row">
-                        <strong>{app.runtimeName || app.id}</strong>
-                        {app.enabled ? (
-                          <span className="tag-badge accent">已启用</span>
-                        ) : (
-                          <span className="tag-badge pm-badge-off">已禁用</span>
-                        )}
-                        {app.callable && <span className="tag-badge">可调用</span>}
-                      </div>
-                      <div className="item-card-meta">
-                        <span className="pm-mono">{app.id}</span>
-                      </div>
-                    </div>
+          {!appsLoading && appsInstalled && appsInstalled.length > 0 && (() => {
+            const baseInstalledApps = manageOnly ? appsInstalled.filter(app => app.callable) : appsInstalled;
+            const filteredInstalledApps = baseInstalledApps.filter(installedAppMatchesSearch);
+            return (
+              <div className="pm-stack">
+                <p className="pm-hint">
+                  <Info size={12} /> 以下为本地已安装连接器快照（app/installed，无需网络）：
+                  {baseInstalledApps.length} 项
+                </p>
+                {filteredInstalledApps.length === 0 ? (
+                  <div className="empty-hint">
+                    {search ? `没有匹配「${searchQuery}」的已安装连接器。` : "暂无可调用的已安装连接器。"}
                   </div>
-                ))}
+                ) : (
+                  <div className="pm-apps-grid">
+                    {filteredInstalledApps.map((app) => (
+                      <div className="pm-app-card" key={app.id}>
+                        <div className="pm-app-icon">
+                          <AppWindow size={16} />
+                        </div>
+                        <div className="pm-app-main">
+                          <div className="item-card-title-row">
+                            <strong>{app.runtimeName || app.id}</strong>
+                            {app.enabled ? (
+                              <span className="tag-badge accent">已启用</span>
+                            ) : (
+                              <span className="tag-badge pm-badge-off">已禁用</span>
+                            )}
+                            {app.callable && <span className="tag-badge">可调用</span>}
+                          </div>
+                          <div className="item-card-meta">
+                            <span className="pm-mono">{app.id}</span>
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
-            </div>
-          )}
+            );
+          })()}
         </div>
       )}
 
@@ -3116,9 +3234,13 @@ export const SkillsMcpView: React.FC<SkillsMcpViewProps> = ({
                 尚未配置任何插件市场。可使用「添加市场」通过 marketplace/add 添加 Git
                 仓库或本地市场目录。
               </div>
+            ) : filteredMarketplaces.length === 0 ? (
+              <div className="empty-hint">
+                没有匹配「{searchQuery}」的插件市场。
+              </div>
             ) : (
               <div className="pm-stack">
-                {manageableMarkets.map((marketplace) => {
+                {filteredMarketplaces.map((marketplace) => {
                   const counts = countMarketplacePlugins(marketplace);
                   const busy =
                     marketplaceBusy === marketplace.name ||

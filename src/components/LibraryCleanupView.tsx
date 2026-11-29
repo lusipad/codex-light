@@ -91,7 +91,18 @@ export function placeLibraryMasonry(ids: string[], heights: number[], columns: n
   return { positions, height: Math.max(0, ...totals) - (ids.length ? gap : 0), assignments };
 }
 
-function LibraryMasonry({ items, access }: { items: LibraryItem[]; access: LibraryAccess }) {
+function canPreviewLibraryFile(item: LibraryItem): boolean {
+  return item.node.kind === "file" && /^libfile[_-][A-Za-z0-9_-]+$/u.test(item.node.id);
+}
+
+function navigateLibraryCleanupPath(path: string) {
+  if (typeof window !== "undefined" && typeof window.history?.pushState === "function") {
+    window.history.pushState(window.history.state, "", path);
+    if (typeof PopStateEvent === "function") window.dispatchEvent(new PopStateEvent("popstate"));
+  }
+}
+
+function LibraryMasonry({ items, access, onOpenFile }: { items: LibraryItem[]; access: LibraryAccess; onOpenFile: (id: string) => void }) {
   const container = useRef<HTMLDivElement>(null);
   const previous = useRef({ columns: 0, ids: [] as string[], assignments: new Map<string, number>() });
   const ids = JSON.stringify(items.map(item => item.node.id));
@@ -122,13 +133,17 @@ function LibraryMasonry({ items, access }: { items: LibraryItem[]; access: Libra
   }, [ids]);
   return <div className="library-cleanup-masonry-container"><div ref={container} className="library-cleanup-masonry">
     {items.map(item => <div key={item.node.id} data-masonry-item={item.node.id} className="library-cleanup-card" aria-label={item.node.name}>
-      <LibraryArtwork item={item} access={access} />
+      {canPreviewLibraryFile(item) ? <button type="button" aria-label={`预览 ${item.node.name}`}
+        style={{ display: "block", width: "100%", padding: 0, border: 0, background: "none", textAlign: "left" }}
+        onClick={() => onOpenFile(item.node.id)}>
+        <LibraryArtwork item={item} access={access} />
+      </button> : <LibraryArtwork item={item} access={access} />}
     </div>)}
   </div></div>;
 }
 
-export function LibraryCleanupView({ scope, tab, onTabChange }: {
-  scope: string; tab: LibraryTab; onTabChange: (tab: LibraryTab) => void;
+export function LibraryCleanupView({ scope, tab, onTabChange, onReturnToLibrary }: {
+  scope: string; tab: LibraryTab; onTabChange: (tab: LibraryTab) => void; onReturnToLibrary?: () => void;
 }) {
   const key = JSON.stringify([scope, tab]);
   const currentKey = useRef(key); currentKey.current = key;
@@ -217,8 +232,23 @@ export function LibraryCleanupView({ scope, tab, onTabChange }: {
     <button type="button" onClick={() => toggleSort(column)}>{label}{sort?.key === column
       && (sort.direction === "asc" ? <ArrowUp aria-hidden="true" /> : <ArrowDown aria-hidden="true" />)}</button>
   </div>;
+  const openFilePreview = (id: string) => navigateLibraryCleanupPath(`/library/file/${encodeURIComponent(id)}`);
+  const returnToLibrary = () => {
+    if (onReturnToLibrary) onReturnToLibrary();
+    else navigateLibraryCleanupPath("/library");
+  };
   return <section className="library-cleanup" aria-label="资料库" aria-busy={!state || state.loading}>
-    <header className="library-cleanup-header"><h1>资料库</h1>
+    <header className="library-cleanup-header">
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, marginBottom: 8 }}>
+        <h1 style={{ margin: 0 }}>资料库</h1>
+        <button type="button" onClick={returnToLibrary}
+          style={{ height: 28, padding: "0 12px", borderRadius: 10, border: "1px solid var(--border-subtle)", background: "var(--bg-card)", fontSize: "calc(13px * var(--font-ui-scale, 1))" }}>
+          返回资料库
+        </button>
+      </div>
+      <p role="note" style={{ margin: "0 0 12px", fontSize: "calc(12.5px * var(--font-ui-scale, 1))", color: "var(--text-secondary)" }}>
+        当前仅支持按空间占用只读浏览，暂未接入云端文件删除或清理写入。
+      </p>
       <div className="library-cleanup-navigation"><nav aria-label="资料库分区">
         {(["all", "images"] as const).map(value => <button type="button" key={value} aria-current={tab === value ? "page" : undefined}
           onClick={() => { if (value !== tab) onTabChange(value); }}>{value === "all" ? "全部" : "图像"}</button>)}
@@ -239,12 +269,17 @@ export function LibraryCleanupView({ scope, tab, onTabChange }: {
             {sortHeader("name", "名称")}<div role="columnheader" className="library-cleanup-date">修改日期</div>{sortHeader("size", "大小")}<span className="library-cleanup-actions" />
           </div></div>
           {items.map(item => <div className="library-cleanup-row-container" key={item.node.id}><div role="row" className="library-cleanup-row">
-            <div role="gridcell" className="library-cleanup-name"><LibraryArtwork item={item} access={state.access!} row /><span title={item.node.name}>{item.node.name}</span></div>
+            <div role="gridcell" className="library-cleanup-name"><LibraryArtwork item={item} access={state.access!} row />
+              {canPreviewLibraryFile(item) ? <button type="button" title={item.node.name} onClick={() => openFilePreview(item.node.id)}
+                style={{ marginInlineStart: 10, overflow: "hidden", whiteSpace: "nowrap", textOverflow: "ellipsis", fontSize: "calc(13.5px * var(--font-ui-scale, 1))", background: "none", border: 0, padding: 0, textAlign: "left" }}>
+                {item.node.name}
+              </button> : <span title={item.node.name}>{item.node.name}</span>}
+            </div>
             <div role="gridcell" className="library-cleanup-date">{formatModified(item.node.updated_at ?? item.node.file_upload_time)}</div>
             <div role="gridcell" className="library-cleanup-size">{item.node.kind === "file" && typeof item.node.file_size_bytes === "number" && Number.isFinite(item.node.file_size_bytes) && item.node.file_size_bytes >= 0 ? formatStorageBytes(item.node.file_size_bytes) : "—"}</div>
             <span className="library-cleanup-actions" />
           </div></div>)}
-        </div> : <LibraryMasonry items={items} access={state.access} />}
+        </div> : <LibraryMasonry items={items} access={state.access} onOpenFile={openFilePreview} />}
         {state.pageError && <div role="alert" className="library-cleanup-page-error">文件加载失败。<p>{state.pageError}</p><button type="button" onClick={() => next.current()}>重试</button></div>}
         {state.fetching && <div role="status" className="library-cleanup-page-loading">正在加载资料库</div>}
         {state.cursor && !state.pageError && <div ref={sentinel} className="library-cleanup-sentinel" aria-hidden="true" />}

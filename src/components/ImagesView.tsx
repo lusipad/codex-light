@@ -73,11 +73,11 @@ const ImagesPreview: React.FC<PreviewProps> = ({ images, selectedId, pages, acce
   useEffect(() => () => { currentReady.current = null; }, []);
   const nextImage = images[index + 1];
   const canAdvance = !!nextImage || (hasNextPage && !paging);
-  const advance = () => {
+  const advance = useCallback(() => {
     if (nextImage) onSelect(nextImage.id);
     else if (canAdvance) onLoadNextPage();
-  };
-  useEffect(() => { close.current?.focus(); }, [selectedId]);
+  }, [nextImage, onSelect, canAdvance, onLoadNextPage]);
+  useEffect(() => { setFailedId(null); close.current?.focus(); }, [selectedId]);
   useEffect(() => {
     const keydown = (event: KeyboardEvent) => {
       if (event.isComposing || event.keyCode === 229) return;
@@ -93,7 +93,7 @@ const ImagesPreview: React.FC<PreviewProps> = ({ images, selectedId, pages, acce
     };
     document.addEventListener("keydown", keydown, true);
     return () => document.removeEventListener("keydown", keydown, true);
-  });
+  }, [onClose, index, images, onSelect, canAdvance, advance]);
   if (!image) return null;
   const download = async () => {
     if (!ready || currentReady.current !== ready || savingDialog.current || scope.aborted) return;
@@ -148,6 +148,7 @@ export const ImagesView: React.FC = () => {
   const [draft, setDraft] = useState("");
   const [notice, setNotice] = useState("");
   const [preview, setPreview] = useState<{ id: string } | null>(null);
+  const previewRef = useRef(preview); previewRef.current = preview;
   const previewId = preview?.id ?? null;
   const [assetRevision, setAssetRevision] = useState({ catalog: 0, history: 0 });
   const [hidden, setHidden] = useState<Set<string>>(new Set());
@@ -224,16 +225,20 @@ export const ImagesView: React.FC = () => {
     return () => { controller.abort(); assetSource.current.abort(); catalogAssetSource.current.abort(); unlisten?.(); };
   }, [revision, revokeAssets]);
   useEffect(() => {
-    const interval = window.setInterval(refresh, 300000);
+    const autoRefresh = () => {
+      if (previewRef.current != null || savingDialog.current) return;
+      refresh();
+    };
+    const interval = window.setInterval(autoRefresh, 300000);
     let returningFromSave = false;
     const blur = () => { if (savingDialog.current) returningFromSave = true; };
     const focus = () => {
-      const skip = returningFromSave || savingDialog.current;
+      const skip = returningFromSave || savingDialog.current || previewRef.current != null;
       returningFromSave = false;
       if (!skip) refresh();
     };
-    window.addEventListener("blur", blur); window.addEventListener("focus", focus); window.addEventListener("online", refresh);
-    return () => { window.clearInterval(interval); window.removeEventListener("blur", blur); window.removeEventListener("focus", focus); window.removeEventListener("online", refresh); };
+    window.addEventListener("blur", blur); window.addEventListener("focus", focus); window.addEventListener("online", autoRefresh);
+    return () => { window.clearInterval(interval); window.removeEventListener("blur", blur); window.removeEventListener("focus", focus); window.removeEventListener("online", autoRefresh); };
   }, [refresh]);
   const scope = source.current, assetScope = assetSource.current.signal, catalogAssetScope = catalogAssetSource.current.signal;
   const groups = catalog?.catalog ? mergeImagesCatalog(catalog.catalog, catalog.styles) : [];

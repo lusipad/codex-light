@@ -138,7 +138,17 @@ export const CloudEnvironmentsView: React.FC<{
       if (event.isComposing || event.keyCode === 229) return;
       if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); close(true); }
       else if (event.key === "Tab") close(false);
-      else if (["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) { event.preventDefault(); menuRef.current?.querySelector<HTMLButtonElement>("[role=menuitem]:not(:disabled)")?.focus(); }
+      else if (["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) {
+        event.preventDefault();
+        const items = Array.from(menuRef.current?.querySelectorAll<HTMLButtonElement>("[role='menuitem']:not(:disabled)") ?? []);
+        if (!items.length) return;
+        const current = items.indexOf(document.activeElement as HTMLButtonElement);
+        const next = event.key === "Home" ? 0
+          : event.key === "End" ? items.length - 1
+          : event.key === "ArrowDown" ? (current >= 0 ? (current + 1) % items.length : 0)
+          : current >= 0 ? (current - 1 + items.length) % items.length : items.length - 1;
+        items[next]?.focus();
+      }
     };
     const reposition = () => close(false);
     document.addEventListener("pointerdown", pointer); document.addEventListener("keydown", key);

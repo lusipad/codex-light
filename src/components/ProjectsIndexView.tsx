@@ -464,6 +464,7 @@ export const ProjectsIndexView: React.FC<ProjectsIndexViewProps> = ({
   };
 
   const handleMoveProject = async (project: Project, direction: "up" | "down") => {
+    if (actionBusyId !== null) return;
     const index = projects.findIndex((item) => item.id === project.id);
     if (index < 0) return;
     let beforeProjectId: string | null;
@@ -479,6 +480,7 @@ export const ProjectsIndexView: React.FC<ProjectsIndexViewProps> = ({
       await moveProject(project.id, beforeProjectId);
       await loadProjects();
       onProjectsChanged?.();
+      notify(`已调整「${project.name}」的侧边栏排序`, "success");
     } catch (e: any) {
       notify(`移动项目失败：${e?.message || e}`, "error");
     } finally {
@@ -627,13 +629,7 @@ export const ProjectsIndexView: React.FC<ProjectsIndexViewProps> = ({
                                 title="重命名聊天"
                                 onClick={(e) => {
                                   e.stopPropagation();
-                                  const next = prompt(
-                                    "请输入新聊天标题:",
-                                    t.name || t.preview || ""
-                                  );
-                                  if (next && next.trim()) {
-                                    onRenameThread(t.id, next.trim());
-                                  }
+                                  setRenamingThread(t);
                                 }}
                               >
                                 ✏️
@@ -756,8 +752,8 @@ export const ProjectsIndexView: React.FC<ProjectsIndexViewProps> = ({
                 ...(onSetProjectPinned ? [{ id: "pin", label: pinned ? "取消置顶" : "置顶", disabled: isBusy }] : []),
                 ...(onRevealPath && roots.length > 0 ? [{ id: "reveal", label: "打开目录", disabled: isBusy }] : []),
                 { id: "edit", label: "编辑项目", disabled: isBusy },
-                { id: "up", label: "上移项目", disabled: isBusy || index <= 0 },
-                { id: "down", label: "下移项目", disabled: isBusy || index < 0 || index >= projects.length - 1 },
+                { id: "up", label: "在侧边栏中上移", disabled: isBusy || index <= 0 },
+                { id: "down", label: "在侧边栏中下移", disabled: isBusy || index < 0 || index >= projects.length - 1 },
                 ...(onArchiveProjectThreads ? [{ id: "archive-threads", label: "归档聊天", disabled: isBusy || projectThreads.length === 0 }] : []),
                 { id: "remove", label: "移除项目", danger: true, disabled: isBusy },
               ]} onSelect={action => {
@@ -925,6 +921,7 @@ export const ProjectsIndexView: React.FC<ProjectsIndexViewProps> = ({
                         e.preventDefault();
                         handleAddManualRoot();
                       }
+                      if (e.key === "Escape") resetCreateForm();
                     }}
                   />
                   <button

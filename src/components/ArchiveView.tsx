@@ -310,10 +310,22 @@ function ArchiveDeleteDialog({ all, project, onDecision, fallbackRef }: {
   return <dialog ref={dialogRef} className="rename-thread-dialog archive-delete-dialog"
     aria-labelledby="archive-delete-title" aria-describedby="archive-delete-description"
     onCancel={event => { event.preventDefault(); if (!composingRef.current) decide(false); }}
+    onMouseDown={event => {
+      if (event.target !== event.currentTarget || composingRef.current) return;
+      const rect = event.currentTarget.getBoundingClientRect();
+      if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) decide(false);
+    }}
     onCompositionStart={() => { composingRef.current = true; }}
     onCompositionEnd={() => { composingRef.current = false; }}
     onKeyDown={event => {
       event.stopPropagation();
+      if (event.key === "Tab") {
+        const controls = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>("button:not(:disabled)"));
+        const first = controls[0], last = controls.at(-1), active = event.currentTarget.ownerDocument.activeElement;
+        if (!first) event.preventDefault();
+        else if (event.shiftKey && (active === first || active === event.currentTarget)) { event.preventDefault(); last?.focus(); }
+        else if (!event.shiftKey && (active === last || active === event.currentTarget)) { event.preventDefault(); first.focus(); }
+      }
       if ((composingRef.current || event.nativeEvent.isComposing || event.keyCode === 229)
         && (event.key === "Enter" || event.key === "Escape")) event.preventDefault();
     }}>
@@ -424,6 +436,8 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
   const [restoredThread, setRestoredThread] = useState<ArchivedThread | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<ArchivedThread | ArchiveProjectDeleteTarget | "all" | null>(null);
   const viewRef = useRef<HTMLDivElement>(null);
+  const settingsSearchRef = useRef<HTMLInputElement>(null);
+  const globalSearchRef = useRef<HTMLInputElement>(null);
   const requestSeqRef = useRef(0);
   const mountedRef = useRef(true);
   const mutationPendingRef = useRef(false);
@@ -510,7 +524,7 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
     const key = `${source}:${thread.id}`, reader = cloudReader(source), identity = renderedReader?.identity;
     if (!identity || !renderedReader?.canUnarchive?.(thread.id, identity) || !sameArchiveIdentity(reader?.identity, identity) || reader?.status !== "ready" || typeof reader.canUnarchive !== "function" || !reader.canUnarchive(thread.id, identity)
       || cloudOperationsRef.current.has(key) || ["pending", "unknown", "accepted"].includes(cloudRecoveries[key]?.status)) return;
-    const restoreFocus = source === "chatgpt-conversation" ? prepareArchiveRestoreFocus(viewRef.current, trigger) : undefined;
+    const restoreFocus = prepareArchiveRestoreFocus(viewRef.current, trigger);
     const operation = { controller: new AbortController(), identity, sent: false, token: {}, result: "pending" as CloudRecovery["status"] };
     cloudOperationsRef.current.set(key, operation);
     const base = { source, id: thread.id, identity, title: archiveTitle(thread), token: operation.token, kind: "unarchive" as const };
@@ -660,22 +674,24 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
 
   const mutate = useCallback(
     async (thread: ArchivedThread | null, action: "restore" | "delete", projectIds?: string[]) => {
-      if (mutationPendingRef.current) return;
+      if (mutationPendingRef.current) return false;
       mutationPendingRef.current = true;
       ++requestSeqRef.current;
       setLoading(false);
       setBusyId(thread?.id ?? "all");
+      let restored = false;
       try {
         if (action === "restore" && thread) {
           await onUnarchive(thread);
-          if (!mountedRef.current) return;
+          if (!mountedRef.current) return false;
+          restored = true;
           setThreads(current => current.filter(item => item.id !== thread.id));
           setRestoredThread(thread);
           onShowToast?.("聊天已取消归档", "success");
           await load(true);
         } else {
           const result = projectIds ? await onDeleteProject!(projectIds) : thread ? await onDelete(thread) : await onDeleteAll();
-          if (!mountedRef.current) return;
+          if (!mountedRef.current) return false;
           const deleted = new Set(result.deletedThreadIds);
           setThreads(current => current.filter(item => !deleted.has(item.id)));
           if (restoredThread && deleted.has(restoredThread.id)) setRestoredThread(null);
@@ -693,14 +709,21 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
         mutationPendingRef.current = false;
         if (mountedRef.current) setBusyId(null);
       }
+      return restored;
     },
     [onUnarchive, onDelete, onDeleteAll, onDeleteProject, onShowToast, load, restoredThread]
   );
 
   const handleUnarchive = useCallback(
-    async (thread: ArchivedThread) => { await mutate(thread, "restore"); },
+    async (thread: ArchivedThread) => mutate(thread, "restore"),
     [mutate]
   );
+
+  const handleUnarchiveTrigger = async (thread: ArchivedThread, trigger?: HTMLButtonElement) => {
+    const restoreFocus = prepareArchiveRestoreFocus(viewRef.current, trigger);
+    const restored = await handleUnarchive(thread);
+    restoreFocus?.(Boolean(restored), () => mountedRef.current);
+  };
 
   const handleDelete = useCallback(
     (thread: ArchivedThread) => {
@@ -834,14 +857,40 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
               {settings ? <ArchiveTrashSvg /> : null}全部删除
             </button>
           )}
-          {!settings && <input
-            className="archive-search"
-            type="text"
-            aria-label="搜索已归档的聊天"
-            placeholder="搜索已归档的聊天"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-          />}
+          {!settings && <div className="archive-search-box" style={{ flex: "0 1 240px", paddingRight: 8 }}>
+            <ArchiveSearchSvg className="archive-search-icon" />
+            <input
+              ref={globalSearchRef}
+              className="archive-search"
+              style={{ flex: 1, minWidth: 0, height: "100%", padding: 0, border: 0, borderRadius: 0, background: "transparent" }}
+              type="text"
+              aria-label="搜索已归档的聊天"
+              placeholder="搜索已归档的聊天"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              onKeyDown={(event) => {
+                if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+                if (event.key === "Escape" && search) {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  setSearch("");
+                }
+              }}
+            />
+            {search.length > 0 && (
+              <button
+                type="button"
+                className="archive-search-clear"
+                aria-label="清除搜索"
+                onClick={() => {
+                  setSearch("");
+                  globalSearchRef.current?.focus();
+                }}
+              >
+                <ArchiveClearSvg />
+              </button>
+            )}
+          </div>}
           <button
             type="button"
             className="archive-refresh"
@@ -858,6 +907,7 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
           <div className="archive-search-box">
             <ArchiveSearchSvg className="archive-search-icon" />
             <input
+              ref={settingsSearchRef}
               id="archived-tasks-search"
               className="archive-search"
               type="search"
@@ -879,7 +929,10 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
                 type="button"
                 className="archive-search-clear"
                 aria-label="清除搜索"
-                onClick={() => setSearch("")}
+                onClick={() => {
+                  setSearch("");
+                  settingsSearchRef.current?.focus();
+                }}
               >
                 <ArchiveClearSvg />
               </button>
@@ -890,6 +943,22 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
             <GeneralPreferenceSelect id="archive-project-filter" label="按项目筛选已归档的聊天" value={activeProjectFilter} options={projectOptions} onChange={setProjectFilter} />
           </div>
         </div>}
+        {!hasEntries && (kindFilter !== "all" || activeProjectFilter !== "all" || search.length > 0) && (
+          <div className="archive-source-notice" role="status">
+            当前筛选条件已隐藏部分来源或项目。{" "}
+            <button
+              type="button"
+              className="archive-action"
+              onClick={() => {
+                setKindFilter("all");
+                setProjectFilter("all");
+                setSearch("");
+              }}
+            >
+              重置筛选
+            </button>
+          </div>
+        )}
         {kindFilter === "all" && !hasCloudSource && <div className="archive-source-notice" role="status">当前仅列出本地归档，云端归档尚未接入，全部聊天的来源不完整。</div>}
         {cloudVisible && cloudArchive && !conversationArchive && <div className="archive-source-notice" role="status">云端任务归档；ChatGPT 会话归档尚未接入，当前结果不代表完整云端归档。</div>}
         {cloudVisible && conversationArchive && <div className="archive-source-notice" role="status">按当前账号资格读取归档来源。ChatGPT 会话页面尚未接入；当前列表仅包含已读取的页。</div>}
@@ -937,6 +1006,7 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
         <div className="archive-footer" role="status">
           聊天已取消归档
           <button type="button" className="archive-action" onClick={() => onSelectThread(restoredThread.id)}>查看</button>
+          <button type="button" className="archive-action" aria-label="关闭提示" onClick={() => setRestoredThread(null)}>关闭</button>
         </div>
       )}
 
@@ -1003,7 +1073,7 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
                 </span>
               </div>
               <div className="archive-row-actions">
-                {thread.archiveSource ? <><button type="button" className="archive-action archive-recovery-button" aria-label="取消归档" data-archived-chat-unarchive={thread.archiveSource === "chatgpt-conversation" ? "" : undefined} aria-busy={cloudRecoveries[`${thread.archiveSource}:${thread.id}`]?.status === "pending" && cloudRecoveries[`${thread.archiveSource}:${thread.id}`]?.kind !== "delete"}
+                {thread.archiveSource ? <><button type="button" className="archive-action archive-recovery-button" aria-label="取消归档" data-archived-chat-unarchive="" aria-busy={cloudRecoveries[`${thread.archiveSource}:${thread.id}`]?.status === "pending" && cloudRecoveries[`${thread.archiveSource}:${thread.id}`]?.kind !== "delete"}
                   disabled={!cloudReader(thread.archiveSource)?.identity || cloudReader(thread.archiveSource)?.status !== "ready"
                     || typeof cloudReader(thread.archiveSource)?.canUnarchive !== "function" || !cloudReader(thread.archiveSource)?.canUnarchive(thread.id, cloudReader(thread.archiveSource)!.identity!)
                     || ["pending", "unknown", "accepted"].includes(cloudRecoveries[`${thread.archiveSource}:${thread.id}`]?.status)}
@@ -1016,8 +1086,9 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
                 <button
                   type="button"
                   className="archive-action"
+                  data-archived-chat-unarchive=""
                   disabled={busyId !== null}
-                  onClick={() => void handleUnarchive(thread)}
+                  onClick={event => void handleUnarchiveTrigger(thread, event?.currentTarget)}
                 >
                   取消归档
                 </button>
@@ -1045,8 +1116,9 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
                 <button
                   type="button"
                   className="archive-action"
+                  data-archived-chat-unarchive=""
                   disabled={busyId !== null}
-                  onClick={() => void handleUnarchive(thread)}
+                  onClick={event => void handleUnarchiveTrigger(thread, event?.currentTarget)}
                 >
                   取消归档
                 </button>

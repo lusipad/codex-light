@@ -276,6 +276,7 @@ export const AutomationsView: React.FC<AutomationsViewProps> = ({
   const [statusFilter, setStatusFilter] = useState<"ALL" | "ACTIVE" | "PAUSED" | "COMPLETED">("ACTIVE");
   const [sortOrder, setSortOrder] = useState<"automatic" | "next_run_asc" | "updated_at_desc" | "title_asc">("automatic");
   const [filterOpen, setFilterOpen] = useState(false);
+  const [actionMenuOpen, setActionMenuOpen] = useState(false);
   const [selectedAutomationId, setSelectedAutomationId] = useState<string | null>(threadTask?.id ?? null);
   const [listLoading, setListLoading] = useState(true);
   const [listError, setListError] = useState("");
@@ -492,6 +493,16 @@ export const AutomationsView: React.FC<AutomationsViewProps> = ({
 
   const handleCreate = async () => {
     if (writePendingRef.current || !name.trim() || !prompt.trim()) return;
+    const workspacePath = activeWorkspaceRoot.trim();
+    const cwds = editingItem ? editingItem.cwds.filter(cwd => cwd.trim()) : workspacePath ? [workspacePath] : [];
+    if (kind === "heartbeat" && !editingItem?.targetThreadId?.trim()) {
+      setNotice({ kind: "error", text: "Heartbeat 会话巡检仅支持在已有会话中创建或编辑。" });
+      return;
+    }
+    if ((kind === "cron" || kind === "goal") && cwds.length === 0) {
+      setNotice({ kind: "error", text: "请先选择有效的工作区目录，再创建定时或目标任务。" });
+      return;
+    }
     const item: AutomationItem = {
       id: editingItem ? editingItem.id : "",
       kind,
@@ -499,7 +510,7 @@ export const AutomationsView: React.FC<AutomationsViewProps> = ({
       prompt: prompt.trim(),
       status: editingItem ? editingItem.status : "ACTIVE",
       rrule: rrule.includes("\n") && editingItem?.rrule === rrule ? rrule : rrule.trim() || "FREQ=DAILY;BYHOUR=9;BYMINUTE=0",
-      cwds: editingItem ? editingItem.cwds : [activeWorkspaceRoot],
+      cwds,
       executionEnvironment: execEnv,
       model: selectedModel || null,
       reasoningEffort: editingItem ? editingItem.reasoningEffort : "medium",
@@ -533,7 +544,7 @@ export const AutomationsView: React.FC<AutomationsViewProps> = ({
   const handleToggleStatus = async (item: AutomationItem, targetStatus?: string) => {
     if (writePendingRef.current) return;
     const nextStatus =
-      targetStatus || (item.status === "PAUSED" ? "ACTIVE" : "PAUSED");
+      targetStatus || (item.status === "PAUSED" || item.status === "COMPLETED" ? "ACTIVE" : "PAUSED");
     const next: AutomationItem = {
       ...item,
       status: nextStatus,
@@ -558,7 +569,7 @@ export const AutomationsView: React.FC<AutomationsViewProps> = ({
   };
 
   const handleDelete = async (id: string) => {
-    if (writePendingRef.current) return;
+    if (writePendingRef.current) return false;
     writePendingRef.current = true;
     setWriteBusy(true);
     setDeleteError("");
@@ -571,8 +582,10 @@ export const AutomationsView: React.FC<AutomationsViewProps> = ({
       setListError("");
       setDeleteTarget(null);
       void syncScheduleAfterConfigChange();
+      return true;
     } catch (error) {
       setDeleteError(`删除任务失败：${String(error)}`);
+      return false;
     } finally {
       writePendingRef.current = false;
       setWriteBusy(false);
@@ -673,7 +686,7 @@ export const AutomationsView: React.FC<AutomationsViewProps> = ({
     const q = searchQuery.trim().toLocaleLowerCase();
     const items = automations.filter(item => {
       if (item.status === "DELETED") return false;
-      const status = item.status === "PAUSED" ? "PAUSED" : "ACTIVE";
+      const status = item.status === "PAUSED" ? "PAUSED" : item.status === "COMPLETED" && item.kind === "goal" ? "COMPLETED" : "ACTIVE";
       if (statusFilter !== "ALL" && statusFilter !== status) return false;
       return !q || [item.name, item.prompt, ...item.cwds, scheduleLabel(item, schedulerEntriesById.get(item.id)?.nextRunAt)]
         .some(value => value.toLocaleLowerCase().includes(q));
@@ -765,6 +778,7 @@ export const AutomationsView: React.FC<AutomationsViewProps> = ({
   };
   const nextRunLabel = (item: AutomationItem) => {
     if (item.status === "PAUSED") return "已暂停";
+    if (item.status === "COMPLETED") return "已完成";
     const nextRunAt = schedulerEntriesById.get(item.id)?.nextRunAt;
     if (typeof nextRunAt !== "number" || !Number.isFinite(nextRunAt)) return "—";
     const date = new Date(nextRunAt), today = new Date(clock), tomorrow = new Date(clock);
@@ -807,13 +821,21 @@ export const AutomationsView: React.FC<AutomationsViewProps> = ({
         onClick={() => select?.(record.threadId!)}>查看会话</button>}
     </div>;
 
+  const hasValidWorkspace = editingItem
+    ? editingItem.cwds.some(cwd => cwd.trim())
+    : Boolean(activeWorkspaceRoot.trim());
+  const missingWorkspace = (kind === "cron" || kind === "goal") && !hasValidWorkspace;
+  const invalidHeartbeat = kind === "heartbeat" && !editingItem?.targetThreadId?.trim();
+
   return (
-    <section className="automation-page" aria-label="定时任务" onKeyDown={threadTask ? event => {
-      if (event.key !== "Escape" || event.nativeEvent.isComposing || event.keyCode === 229) return;
+    <section className="automation-page" aria-label="定时任务" onKeyDown={event => {
+      if (event.key !== "Escape" || event.defaultPrevented || event.nativeEvent?.isComposing || event.keyCode === 229) return;
+      if (filterOpen || deleteTarget || actionMenuOpen) return;
+      if (!threadTask && !showCreateForm && !selectedItem) return;
       event.preventDefault();
       event.stopPropagation();
       closeTaskPanel();
-    } : undefined}>
+    }}>
       {!threadTask && <header className="automation-page-header">
         <h1>定时任务</h1>
         <button ref={addTaskRef} type="button" className="automation-add" onClick={event => {
@@ -840,7 +862,7 @@ export const AutomationsView: React.FC<AutomationsViewProps> = ({
               {filterOpen && <div ref={filterMenuRef} className="automation-filter-menu" role="menu" aria-label="筛选和排序任务"
                 onKeyDown={event => {
                   if (event.key === "Escape") {
-                    event.preventDefault(); setFilterOpen(false);
+                    event.preventDefault(); event.stopPropagation(); setFilterOpen(false);
                     event.currentTarget.parentElement?.querySelector("button")?.focus();
                   } else if (["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) {
                     event.preventDefault();
@@ -898,6 +920,7 @@ export const AutomationsView: React.FC<AutomationsViewProps> = ({
           <header className="automation-detail-header"><h2>已安排任务</h2>
             <button ref={detailCloseRef} type="button" className="automation-close" aria-label="关闭任务详情" onClick={threadTask.onClose}><X size={16} /></button>
           </header>
+          {notice && <p className={`automation-notice ${notice.kind}`} role={notice.kind === "error" ? "alert" : "status"}>{notice.text}</p>}
           <p role="status">{listLoading ? "正在读取定时任务…" : listError || "未找到已安排任务"}</p>
           {listError && <button type="button" className="secondary-btn" onClick={() => void refresh()}>重试</button>}
         </aside>}
@@ -908,11 +931,12 @@ export const AutomationsView: React.FC<AutomationsViewProps> = ({
                 <ThreadActionsMenu
                   key={selectedItem.id}
                   triggerAriaLabel="已安排任务操作"
+                  onOpenChange={setActionMenuOpen}
                   items={[
                     { id: "run", label: runBusyId === selectedItem.id ? "触发中…" : "立即运行", icon: <Play size={14} />,
                       disabled: writeBusy || runBusyId !== null },
-                    { id: "status", label: selectedItem.status === "PAUSED" ? "继续" : "暂停",
-                      icon: selectedItem.status === "PAUSED" ? <Play size={14} /> : <Pause size={14} />, disabled: writeBusy },
+                    { id: "status", label: selectedItem.status === "PAUSED" ? "继续" : selectedItem.status === "COMPLETED" ? "重新开启" : "暂停",
+                      icon: selectedItem.status === "PAUSED" || selectedItem.status === "COMPLETED" ? <Play size={14} /> : <Pause size={14} />, disabled: writeBusy },
                     { id: "delete", label: "删除", icon: <Trash2 size={14} />, danger: true, disabled: writeBusy },
                   ]}
                   onSelect={id => {
@@ -931,6 +955,7 @@ export const AutomationsView: React.FC<AutomationsViewProps> = ({
               <button ref={detailCloseRef} type="button" className="automation-close" aria-label="关闭任务详情" disabled={writeBusy} onClick={closeTaskPanel}><X size={16} /></button>
             </div>
           </header>
+          {threadTask && notice && <p className={`automation-notice ${notice.kind}`} role={notice.kind === "error" ? "alert" : "status"}>{notice.text}</p>}
       {showCreateForm && (
         <fieldset className="automation-config-fieldset" disabled={writeBusy} style={{ minWidth: 0 }}>
           <div className="form-grid-row">
@@ -952,7 +977,11 @@ export const AutomationsView: React.FC<AutomationsViewProps> = ({
                 }
               >
                 <option value="cron">Cron 定时计划任务</option>
-                <option value="heartbeat">Heartbeat 会话巡检</option>
+                {editingItem?.targetThreadId?.trim() ? (
+                  <option value="heartbeat">Heartbeat 会话巡检</option>
+                ) : editingItem?.kind === "heartbeat" ? (
+                  <option value="heartbeat" disabled>Heartbeat 会话巡检（需绑定会话）</option>
+                ) : null}
                 <option value="goal">Goal 长期自治目标 (/goal)</option>
               </select>
             </div>
@@ -1021,12 +1050,22 @@ export const AutomationsView: React.FC<AutomationsViewProps> = ({
               onChange={(e) => setPrompt(e.target.value)}
             />
           </div>
+          {missingWorkspace && (
+            <p className="automation-detail-error" role="alert" style={{ marginTop: 8 }}>
+              请先选择有效的工作区目录，再创建定时或目标任务。
+            </p>
+          )}
+          {invalidHeartbeat && (
+            <p className="automation-detail-error" role="alert" style={{ marginTop: 8 }}>
+              Heartbeat 会话巡检仅支持在已有会话中创建或编辑。
+            </p>
+          )}
           <div style={{ marginTop: 10, display: "flex", gap: 8 }}>
             <button
               type="button"
               className="primary-btn"
               onClick={handleCreate}
-              disabled={!name.trim() || !prompt.trim()}
+              disabled={!name.trim() || !prompt.trim() || missingWorkspace || invalidHeartbeat}
             >
               {editingItem ? <Edit2 size={14} /> : <Plus size={14} />} {editingItem ? "保存修改" : "创建"}
             </button>
@@ -1093,7 +1132,16 @@ export const AutomationsView: React.FC<AutomationsViewProps> = ({
         }}>
         <form onSubmit={event => {
           event.preventDefault();
-          if (!deleteComposingRef.current) void handleDelete(deleteTarget.id);
+          if (deleteComposingRef.current) return;
+          const targetId = deleteTarget.id;
+          void handleDelete(targetId).then(deleted => {
+            if (!deleted) return;
+            if (threadTask && targetId === threadTask.id) {
+              threadTask.onClose();
+            } else {
+              setSelectedAutomationId(current => current === targetId ? null : current);
+            }
+          });
         }}>
           {!writeBusy && <button type="button" className="automation-close automation-delete-close" aria-label="关闭" onClick={dismissDelete}><X size={16} /></button>}
           <h2 id="automation-delete-title">删除 <strong>{deleteTarget.name}</strong>？</h2>

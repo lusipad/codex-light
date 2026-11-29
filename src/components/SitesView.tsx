@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Ellipsis, ExternalLink, Globe, Grid2X2, List, Pin, Plus, Search, X } from "lucide-react";
-import { tauriListen } from "../bridge";
+import { isTauriRuntime, tauriInvoke, tauriListen } from "../bridge";
 import { serviceErrorMessage, type SiteAssetRef } from "../chatgptService";
 import { readSitesAccess, readSitesPage, readSiteDetail, readSiteSettings, readSiteDomainSettings, readSiteScreenshot, readSitePin, setSitePinned,
   type SitesClientAccess, type SitesClientPage, type SitesListKind } from "../sitesClient";
@@ -71,7 +71,9 @@ export const SitesView: React.FC<SitesViewProps> = ({ collectionNavigation = fal
   const sharingRequest = useRef(0);
   const [pins, setPins] = useState<Record<string, { value: boolean | null; pending: boolean; unconfirmed: boolean; error: string | null }>>({});
   const pinBusy = useRef(new Set<string>()), unconfirmedPins = useRef(new Set<string>());
-  const [viewMode, setViewMode] = useState<"list" | "grid">(() => localStorage.getItem("sites-view-mode") === "grid" ? "grid" : "list");
+  const [viewMode, setViewMode] = useState<"list" | "grid">(() => {
+    try { return localStorage.getItem("sites-view-mode") === "grid" ? "grid" : "list"; } catch { return "list"; }
+  });
   const [preferenceError, setPreferenceError] = useState<string | null>(null);
   const scroll = useRef<HTMLDivElement>(null), body = useRef<HTMLDivElement>(null), sentinel = useRef<HTMLDivElement>(null), detailHeading = useRef<HTMLHeadingElement>(null);
   const rows = useRef(new Map<string, HTMLElement>()), restoreFocus = useRef<string | null>(null);
@@ -254,6 +256,11 @@ export const SitesView: React.FC<SitesViewProps> = ({ collectionNavigation = fal
     const next = { ...location, search }; if (collectionNavigation) navigate(next, true); else { locationRef.current = next; setLocation(next); }
   };
   const selectMode = (mode: "list" | "grid") => { setViewMode(mode); try { localStorage.setItem("sites-view-mode", mode); setPreferenceError(null); } catch { setPreferenceError("无法保存网站布局偏好。"); } };
+  const openSiteLink = (event: React.MouseEvent<HTMLAnchorElement>, url: string) => {
+    if (typeof isTauriRuntime !== "function" || !isTauriRuntime()) return;
+    event.preventDefault();
+    void tauriInvoke("review_link_open", { url }).catch(() => { onSaveError?.("无法打开站点链接"); });
+  };
   const screenshot = (site: SiteRecord, assets: SiteAssetRef[]) => access && source.current ? <SiteScreenshot site={site} assets={assets} access={access} scope={source.current.signal} /> : null;
   const applySettingsSite = (result: { site: SiteRecord; assets: SiteAssetRef[] }) => {
     if (accessRef.current !== access || source.current?.signal.aborted) return;
@@ -322,11 +329,11 @@ export const SitesView: React.FC<SitesViewProps> = ({ collectionNavigation = fal
                 { id: "settings", label: "设置" },
               ];
               return <article className="sites-result" key={site.id} ref={node => { if (node) rows.current.set(site.id, node); else rows.current.delete(site.id); }} data-appgen-row>
-                {!editable && live ? <a className="sites-primary-action" href={live} target="_blank" rel="noreferrer" aria-label={`在新标签页中打开 ${site.title}`} /> : <button className="sites-primary-action" type="button" disabled title={disabled ? "已被管理员禁用" : "Sites 编辑会话尚未接入"} aria-label={`编辑 ${site.title}`} />}
+                {!editable && live ? <a className="sites-primary-action" href={live} target="_blank" rel="noreferrer" aria-label={`在新标签页中打开 ${site.title}`} onClick={event => openSiteLink(event, live)} /> : <button className="sites-primary-action" type="button" disabled title={disabled ? "已被管理员禁用" : "Sites 编辑会话尚未接入"} aria-label={`编辑 ${site.title}`} />}
                 <div className="sites-result-preview">{screenshot(site, assets)}</div><div className="sites-result-information"><div className="sites-result-name"><span>{site.title}</span>{isPinned && <Pin size={12} aria-label="已置顶" />}{disabled && <span className="sites-disabled">已禁用</span>}</div><div className="sites-result-meta">{site.status === "active" && site.liveUrl === null && <span>未发布 · </span>}<time dateTime={site.updatedAt}>{siteUpdatedText(site.updatedAt)}</time></div></div>
                 {location.view !== "owned" && <div className="sites-owner">{role === "owner" ? "你" : site.owner?.name ?? site.owner?.email ?? "所有者不可用"}</div>}
                 <div className="sites-sharing">{siteSharingText(site)}</div>
-                <div className="sites-result-actions">{live && <a href={live} target="_blank" rel="noreferrer" aria-label={`在新标签页中打开 ${site.title}`} title="打开网站"><ExternalLink size={16} /></a>}
+                <div className="sites-result-actions">{live && <a href={live} target="_blank" rel="noreferrer" aria-label={`在新标签页中打开 ${site.title}`} title="打开网站" onClick={event => openSiteLink(event, live)}><ExternalLink size={16} /></a>}
                   <ThreadActionsMenu items={actions} triggerAriaLabel={`${site.title} 的更多操作`} label={<Ellipsis size={16} />} buttonClassName="sites-row-menu-button" onOpenChange={open => { if (open && access.pinned && isPinned === null && !pinBusy.current.has(site.id)) void updatePin(site, true); }} onSelect={id => { if (id === "settings") navigate({ ...location, siteId: site.id }); else if (id === "pin") void updatePin(site); }} />
                 </div>
                 {pins[site.id]?.error && <div className="sites-pin-error" role="alert">无法更新置顶项。请重试。<button type="button" disabled={pins[site.id]?.pending} onClick={() => void updatePin(site, true)}>重新读取置顶状态</button></div>}

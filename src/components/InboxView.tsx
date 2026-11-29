@@ -14,6 +14,22 @@ export interface InboxViewProps {
   onNavigateScheduled?: () => void;
 }
 
+function formatInboxTime(createdAt: number): string {
+  const date = new Date(createdAt);
+  if (!Number.isFinite(date.getTime())) return "";
+  const now = new Date();
+  const hh = String(date.getHours()).padStart(2, "0");
+  const mm = String(date.getMinutes()).padStart(2, "0");
+  const isToday =
+    date.getFullYear() === now.getFullYear() &&
+    date.getMonth() === now.getMonth() &&
+    date.getDate() === now.getDate();
+  if (isToday) return `${hh}:${mm}`;
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${month}-${day} ${hh}:${mm}`;
+}
+
 export const InboxView: React.FC<InboxViewProps> = ({
   items,
   loadError,
@@ -172,6 +188,8 @@ export const InboxView: React.FC<InboxViewProps> = ({
             {visibleItems.map((item) => (
               <div
                 key={item.id}
+                role="button"
+                tabIndex={0}
                 className={`inbox-item-row ${!item.read ? "unread" : ""}`}
                 style={{
                   background: "transparent",
@@ -182,6 +200,14 @@ export const InboxView: React.FC<InboxViewProps> = ({
                   padding: "12px 10px",
                 }}
                 onClick={() => onSelectNotification(item)}
+                onKeyDown={(e) => {
+                  if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                  if (e.target instanceof Element && e.target.closest("button,a,input,select,textarea")) return;
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    onSelectNotification(item);
+                  }
+                }}
               >
                 <div className="inbox-item-icon">
                   {item.kind === "automation" ? (
@@ -200,17 +226,18 @@ export const InboxView: React.FC<InboxViewProps> = ({
                   <span className="inbox-item-subtitle">{item.subtitle}</span>
                 </div>
                 <div className="inbox-item-right" style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                  <span className="inbox-item-time">
-                    {new Date(item.createdAt).toLocaleTimeString([], {
-                      hour: "2-digit",
-                      minute: "2-digit",
-                    })}
+                  <span
+                    className="inbox-item-time"
+                    title={Number.isFinite(item.createdAt) ? new Date(item.createdAt).toLocaleString() : undefined}
+                  >
+                    {formatInboxTime(item.createdAt)}
                   </span>
                   {onToggleRead && (
                     <button
                       type="button"
                       className="thread-icon-btn"
                       title={item.read ? "标为未读" : "标为已读"}
+                      aria-label={item.read ? "标为未读" : "标为已读"}
                       onClick={(e) => onToggleRead(item.id, e)}
                     >
                       <CheckIcon size={12} />
@@ -221,6 +248,7 @@ export const InboxView: React.FC<InboxViewProps> = ({
                       type="button"
                       className="thread-icon-btn danger"
                       title="删除此通知"
+                      aria-label="删除此通知"
                       onClick={(e) => onDeleteItem(item.id, e)}
                     >
                       <CloseIcon size={12} />

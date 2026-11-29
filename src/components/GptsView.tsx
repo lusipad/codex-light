@@ -178,7 +178,7 @@ export const GptsView: React.FC = () => {
   const [paging, setPaging] = useState<string[]>([]);
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
   const [detail, setDetail] = useState<DetailState | null>(null);
-  const scroll = useRef<HTMLDivElement>(null), body = useRef<HTMLDivElement>(null);
+  const scroll = useRef<HTMLDivElement>(null), body = useRef<HTMLDivElement>(null), searchInput = useRef<HTMLInputElement>(null);
   const source = useRef<AbortController | null>(null), searchRequest = useRef<AbortController | null>(null);
   const detailTrigger = useRef<HTMLButtonElement | null>(null), restoreFocus = useRef(false);
   const pageRequests = useRef(new Set<string>()), seenCursors = useRef(new Map<string, Set<string>>());
@@ -197,7 +197,9 @@ export const GptsView: React.FC = () => {
     const onPopState = () => setQuery(currentQuery()); window.addEventListener("popstate", onPopState);
     return () => window.removeEventListener("popstate", onPopState);
   }, []);
+  const searchAvailable = Boolean(access?.available && !access.seatAccess);
   const updateQuery = (value: string) => {
+    if (!searchAvailable) return;
     setQuery(value); const url = new URL(window.location.href);
     if (value) url.searchParams.set("search", value); else url.searchParams.delete("search");
     window.history.replaceState(window.history.state, "", url);
@@ -258,7 +260,7 @@ export const GptsView: React.FC = () => {
   const visibleSections = query.trim() ? search ? [search] : [] : discovery?.sections ?? [];
   const categories = (discovery?.sections ?? []).filter((section, index, sections) => section.displayGroup != null && sections.findIndex(item => item.displayGroup === section.displayGroup) === index);
   const assets = query.trim() ? search?.assets ?? [] : discovery?.assets ?? [];
-  const searchField = <div className="gpts-search-wrap"><Search size={18} aria-hidden="true" /><input type="search" aria-label="搜索 GPT" placeholder="搜索 GPT" value={query} maxLength={256} onChange={event => updateQuery(event.target.value)} />{query && <button aria-label="清除搜索" onClick={() => updateQuery("")}><X size={16} /></button>}</div>;
+  const searchField = searchAvailable ? <div className="gpts-search-wrap"><Search size={18} aria-hidden="true" /><input ref={searchInput} type="search" aria-label="搜索 GPT" placeholder="搜索 GPT" value={query} maxLength={256} onChange={event => updateQuery(event.target.value)} />{query && <button type="button" aria-label="清除搜索" onClick={() => { updateQuery(""); searchInput.current?.focus(); }}><X size={16} /></button>}</div> : null;
   const newLayout = access?.newLayout === true;
   return <div className={`gpts-view-container${newLayout ? " gpts-layout-wide" : ""}`} inert={detail != null}>
     <div className="gpts-scroll" ref={scroll}>

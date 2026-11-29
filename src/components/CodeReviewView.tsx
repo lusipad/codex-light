@@ -1,6 +1,8 @@
 import { openReviewLink, runPullRequestReview } from "../reviewPreferences";
 import React, { useEffect, useMemo, useState } from "react";
 import { tauriInvoke } from "../bridge";
+import { copyTextToClipboard } from "../clipboard";
+import { openWebLink } from "../webLinks";
 import type { ReviewRun } from "../reviewResults";
 import type { ModelReviewComment, UnresolvedReviewFinding } from "../reviewFindings";
 import { MarkdownView } from "./MarkdownView";
@@ -129,66 +131,130 @@ export const CodeReviewView: React.FC<CodeReviewViewProps> = ({
   const [ghLoading, setGhLoading] = useState<boolean>(false);
   const [prList, setPrList] = useState<GitPullRequestItem[]>([]);
   const [prLoading, setPrLoading] = useState<boolean>(false);
-  const [prError, setPrError] = useState<string | null>(null);
+  const [prListError, setPrListError] = useState<string | null>(null);
+  const [prActionError, setPrActionError] = useState<string | null>(null);
   const [copiedCmd, setCopiedCmd] = useState<boolean>(false);
   const [selectedPr, setSelectedPr] = useState<GitPullRequestItem | null>(null);
   const [checkoutLoading, setCheckoutLoading] = useState<boolean>(false);
   const [checkoutMsg, setCheckoutMsg] = useState<string | null>(null);
   const prActionPending = React.useRef(false);
   const prActionGeneration = React.useRef(0);
+  const ghRequestRef = React.useRef(0);
+  const checkoutRequestRef = React.useRef(0);
+  const copiedCmdTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const prModalTriggerRef = React.useRef<HTMLElement | null>(null);
+  const prModalCloseRef = React.useRef<HTMLButtonElement | null>(null);
   const [prActionBusy, setPrActionBusy] = useState(false);
+
+  const openPrModal = (pr: GitPullRequestItem, trigger?: HTMLElement | null) => {
+    prModalTriggerRef.current = trigger ?? (typeof document !== "undefined" ? (document.activeElement as HTMLElement | null) : null);
+    checkoutRequestRef.current += 1;
+    setCheckoutLoading(false);
+    setCheckoutMsg(null);
+    setPrActionError(null);
+    setSelectedPr(pr);
+  };
+
+  const closePrModal = () => {
+    checkoutRequestRef.current += 1;
+    setCheckoutLoading(false);
+    setCheckoutMsg(null);
+    setPrActionError(null);
+    setSelectedPr(null);
+    const trigger = prModalTriggerRef.current;
+    prModalTriggerRef.current = null;
+    if (trigger?.isConnected) {
+      trigger.focus();
+    }
+  };
+
+  useEffect(() => () => {
+    if (copiedCmdTimerRef.current !== null) clearTimeout(copiedCmdTimerRef.current);
+  }, []);
+
   useEffect(() => {
-    prActionPending.current = false; setPrActionBusy(false);
+    prActionPending.current = false;
+    setPrActionBusy(false);
+    setPrActionError(null);
+    setSelectedPr(null);
+    setCheckoutMsg(null);
     return () => { prActionGeneration.current += 1; };
   }, [workspacePath, subTab]);
+
+  useEffect(() => {
+    setCheckoutMsg(null);
+    if (!selectedPr) return;
+    prModalCloseRef.current?.focus();
+    if (typeof window === "undefined") return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
+      event.preventDefault();
+      event.stopPropagation();
+      closePrModal();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [selectedPr?.number]);
+
   const runPrAction = async (action: (isCurrent: () => boolean) => Promise<void>) => {
     if (prActionPending.current) return;
     prActionPending.current = true;
     const version = prActionGeneration.current;
-    setPrActionBusy(true); setPrError(null);
+    setPrActionBusy(true); setPrActionError(null);
     try { await action(() => version === prActionGeneration.current); }
-    catch (error) { if (version === prActionGeneration.current) setPrError(String(error)); }
+    catch (error) { if (version === prActionGeneration.current) setPrActionError(error instanceof Error ? error.message : String(error)); }
     finally { if (version === prActionGeneration.current) { prActionPending.current = false; setPrActionBusy(false); } }
   };
 
   const handleCheckoutBranch = async (branchName: string) => {
     if (!workspacePath) return;
+    const requestId = ++checkoutRequestRef.current;
     setCheckoutLoading(true);
     setCheckoutMsg(null);
     try {
       await tauriInvoke("git_branch_checkout", { cwd: workspacePath, branch: branchName });
-      setCheckoutMsg(`✓ 成功检出分支: ${branchName}`);
+      if (requestId === checkoutRequestRef.current) setCheckoutMsg(`✓ 成功检出分支: ${branchName}`);
     } catch (err: any) {
-      setCheckoutMsg(`检出分支失败: ${String(err?.message || err)}`);
+      if (requestId === checkoutRequestRef.current) setCheckoutMsg(`检出分支失败: ${String(err?.message || err)}`);
     } finally {
-      setCheckoutLoading(false);
+      if (requestId === checkoutRequestRef.current) setCheckoutLoading(false);
     }
   };
 
   const loadGhInfo = async () => {
+    const requestId = ++ghRequestRef.current;
     setGhLoading(true);
+    setPrListError(null);
     try {
       const status = await tauriInvoke<GhStatus>("gh_status");
+      if (requestId !== ghRequestRef.current) return;
       setGhStatus(status);
-      if (status.is_installed && workspacePath) {
+      if (status.is_installed && status.is_authenticated && workspacePath) {
         setPrLoading(true);
-        setPrError(null);
+        setPrListError(null);
         try {
           const prs = await tauriInvoke<GitPullRequestItem[]>("git_list_prs", {
             cwd: workspacePath,
             limit: 30,
           });
+          if (requestId !== ghRequestRef.current) return;
           setPrList(prs);
         } catch (e: any) {
-          setPrError(String(e?.message || e));
+          if (requestId === ghRequestRef.current) setPrListError(String(e?.message || e));
         } finally {
-          setPrLoading(false);
+          if (requestId === ghRequestRef.current) setPrLoading(false);
         }
+      } else {
+        setPrList([]);
+        setPrLoading(false);
       }
     } catch {
+      if (requestId !== ghRequestRef.current) return;
       setGhStatus({ is_installed: false, is_authenticated: false });
+      setPrList([]);
+      setPrLoading(false);
     } finally {
-      setGhLoading(false);
+      if (requestId === ghRequestRef.current) setGhLoading(false);
     }
   };
 
@@ -196,6 +262,7 @@ export const CodeReviewView: React.FC<CodeReviewViewProps> = ({
     if (subTab === "pr") {
       void loadGhInfo();
     }
+    return () => { ghRequestRef.current += 1; };
   }, [subTab, workspacePath]);
 
   const branchOptions = useMemo(() => {
@@ -226,10 +293,15 @@ export const CodeReviewView: React.FC<CodeReviewViewProps> = ({
     });
   };
 
-  const handleCopyInstallCmd = () => {
-    navigator.clipboard.writeText("winget install --id GitHub.cli");
+  const handleCopyInstallCmd = async () => {
+    const ok = await copyTextToClipboard("winget install --id GitHub.cli");
+    if (!ok) return;
     setCopiedCmd(true);
-    setTimeout(() => setCopiedCmd(false), 2000);
+    if (copiedCmdTimerRef.current !== null) clearTimeout(copiedCmdTimerRef.current);
+    copiedCmdTimerRef.current = setTimeout(() => {
+      copiedCmdTimerRef.current = null;
+      setCopiedCmd(false);
+    }, 2000);
   };
 
   return (
@@ -433,65 +505,78 @@ export const CodeReviewView: React.FC<CodeReviewViewProps> = ({
             <div className="review-pr-empty">
               正在读取当前仓库的 Pull Requests…
             </div>
-          ) : prError ? (
-            <div className="error-banner">
-              无法获取 PR 列表：{prError}
+          ) : prListError ? (
+            <div className="error-banner" role="alert" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
+              <span>无法获取 PR 列表：{prListError}</span>
+              <button type="button" className="secondary-btn-sm" onClick={() => void loadGhInfo()}>
+                重试
+              </button>
             </div>
           ) : prList.length === 0 ? (
             <div className="review-pr-empty">
               当前仓库暂无处于 Open 状态的 Pull Request
             </div>
           ) : (
-            <div className="review-pr-list">
-              {prList.map((pr) => (
-                <div key={pr.number} className="review-pr-row">
-                  <div className="review-pr-row-main">
-                    <div className="review-pr-row-title">
-                      <span className="review-pr-number">#{pr.number}</span>
-                      <strong>{pr.title}</strong>
-                      {pr.is_draft && (
-                        <span className="tag-badge">Draft</span>
-                      )}
+            <>
+              {prActionError && (
+                <div className="error-banner" role="alert" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
+                  <span>{prActionError}</span>
+                  <button type="button" className="secondary-btn-sm" aria-label="关闭错误提示" onClick={() => setPrActionError(null)}>
+                    关闭
+                  </button>
+                </div>
+              )}
+              <div className="review-pr-list">
+                {prList.map((pr) => (
+                  <div key={pr.number} className="review-pr-row">
+                    <div className="review-pr-row-main">
+                      <div className="review-pr-row-title">
+                        <span className="review-pr-number">#{pr.number}</span>
+                        <strong>{pr.title}</strong>
+                        {pr.is_draft && (
+                          <span className="tag-badge">Draft</span>
+                        )}
+                      </div>
+                      <div className="review-pr-row-meta">
+                        <span>由 {pr.author || "未知"} 创建</span>
+                        {pr.head_ref_name && <span> · 分支: {pr.head_ref_name}</span>}
+                        {pr.additions !== undefined && pr.deletions !== undefined && (
+                          <span> · +{pr.additions} -{pr.deletions}</span>
+                        )}
+                      </div>
                     </div>
-                    <div className="review-pr-row-meta">
-                      <span>由 {pr.author || "未知"} 创建</span>
-                      {pr.head_ref_name && <span> · 分支: {pr.head_ref_name}</span>}
-                      {pr.additions !== undefined && pr.deletions !== undefined && (
-                        <span> · +{pr.additions} -{pr.deletions}</span>
-                      )}
-                    </div>
-                  </div>
-                  <div className="review-pr-row-actions">
-                    <button
-                      type="button"
-                      className="secondary-btn-sm"
-                      onClick={() => setSelectedPr(pr)}
-                    >
-                      详情 / 检出
-                    </button>
-                    {pr.url && (
+                    <div className="review-pr-row-actions">
                       <button
                         type="button"
                         className="secondary-btn-sm"
-                        disabled={prActionBusy}
-                        onClick={() => void runPrAction(isCurrent => openReviewLink(pr.url!, () => onOpenRemotePullRequest ? onOpenRemotePullRequest(pr.url!) : setSelectedPr(pr), isCurrent))}
+                        onClick={(event) => openPrModal(pr, event?.currentTarget)}
                       >
-                        打开链接
+                        详情 / 检出
                       </button>
-                    )}
-                    <button
-                      type="button"
-                      className="primary-btn-sm"
-                      disabled={prActionBusy || busy}
-                      title="尚未接入选定账号与固定远程提交比较，不会回退到本地同名分支"
-                      onClick={() => void runPrAction(isCurrent => runPullRequestReview(pr, onStartReview, isCurrent))}
-                    >
-                      私人 PR 审查（未接入）
-                    </button>
+                      {pr.url && (
+                        <button
+                          type="button"
+                          className="secondary-btn-sm"
+                          disabled={prActionBusy}
+                          onClick={() => void runPrAction(isCurrent => openReviewLink(pr.url!, () => onOpenRemotePullRequest ? onOpenRemotePullRequest(pr.url!) : openPrModal(pr), isCurrent))}
+                        >
+                          打开链接
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="primary-btn-sm"
+                        disabled
+                        title="尚未接入选定账号与固定远程提交比较，不会回退到本地同名分支"
+                        onClick={() => void runPrAction(isCurrent => runPullRequestReview(pr, onStartReview, isCurrent))}
+                      >
+                        私人 PR 审查（未接入）
+                      </button>
+                    </div>
                   </div>
-                </div>
-              ))}
-            </div>
+                ))}
+              </div>
+            </>
           )}
         </div>
       )}
@@ -500,10 +585,13 @@ export const CodeReviewView: React.FC<CodeReviewViewProps> = ({
       {selectedPr && (
         <div
           className="review-pr-modal-backdrop"
-          onClick={() => setSelectedPr(null)}
+          onClick={closePrModal}
         >
           <div
             className="review-pr-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="review-pr-modal-title"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="review-pr-modal-header">
@@ -511,17 +599,27 @@ export const CodeReviewView: React.FC<CodeReviewViewProps> = ({
                 <span className="review-pr-number">
                   Pull Request #{selectedPr.number}
                 </span>
-                <h3>{selectedPr.title}</h3>
+                <h3 id="review-pr-modal-title">{selectedPr.title}</h3>
               </div>
               <button
+                ref={prModalCloseRef}
                 type="button"
                 className="review-pr-modal-close"
                 aria-label="关闭"
-                onClick={() => setSelectedPr(null)}
+                onClick={closePrModal}
               >
                 ✕
               </button>
             </div>
+
+            {prActionError && (
+              <div className="error-banner" role="alert" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
+                <span>{prActionError}</span>
+                <button type="button" className="secondary-btn-sm" aria-label="关闭错误提示" onClick={() => setPrActionError(null)}>
+                  关闭
+                </button>
+              </div>
+            )}
 
             {checkoutMsg && (
               <div className="review-pr-checkout-msg">
@@ -562,7 +660,8 @@ export const CodeReviewView: React.FC<CodeReviewViewProps> = ({
               <button
                 type="button"
                 className="primary-btn-sm"
-                disabled={prActionBusy || busy}
+                disabled
+                title="尚未接入选定账号与固定远程提交比较，不会回退到本地同名分支"
                 onClick={() => void runPrAction(isCurrent => runPullRequestReview(selectedPr, onStartReview, isCurrent))}
               >
                 私人 PR 审查（未接入）
@@ -571,7 +670,25 @@ export const CodeReviewView: React.FC<CodeReviewViewProps> = ({
                 <button
                   type="button"
                   className="secondary-btn-sm"
-                  onClick={() => window.open(selectedPr.url, "_blank")}
+                  disabled={prActionBusy}
+                  onClick={() => void runPrAction(async (isCurrent) => {
+                    const url = selectedPr.url!;
+                    if (typeof openWebLink === "function") {
+                      try {
+                        await openWebLink(url, isCurrent);
+                        return;
+                      } catch (error) {
+                        const parsed = new URL(url);
+                        if (parsed.protocol !== "https:" || parsed.username || parsed.password) throw error;
+                        if (typeof window !== "undefined" && !("__TAURI_INTERNALS__" in window)) {
+                          window.open(parsed.href, "_blank", "noopener,noreferrer");
+                          return;
+                        }
+                        throw error;
+                      }
+                    }
+                    await tauriInvoke("review_link_open", { url });
+                  })}
                 >
                   GitHub 查看
                 </button>

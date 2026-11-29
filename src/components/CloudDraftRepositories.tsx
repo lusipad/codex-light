@@ -40,6 +40,7 @@ export function CloudRepositoryDialog({ original, initial, identity, scope, onCl
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const restoreFocus = useRef(onRestoreFocus);
+  const composing = useRef(false);
   const heading = useId();
   const [selected, setSelected] = useState(initial);
   const [connections, setConnections] = useState<RepositoryConnection[] | null>(null);
@@ -78,12 +79,18 @@ export function CloudRepositoryDialog({ original, initial, identity, scope, onCl
   };
   const validSelection = create ? !!selected[0]?.repositoryName : !sameRepositorySelection(initial, selected);
   return <dialog ref={dialog} className={`cloud-draft-domain-dialog cloud-draft-repository-dialog${create ? " cloud-create-repository-dialog" : ""}`} aria-labelledby={heading}
-    onCancel={event => { event.preventDefault(); onClose(); }}
-    onClick={event => { if (event.target === event.currentTarget) onClose(); }}
+    onCompositionStart={() => { composing.current = true; }}
+    onCompositionEnd={() => { composing.current = false; }}
+    onCancel={event => { event.preventDefault(); event.stopPropagation(); if (!composing.current) onClose(); }}
+    onMouseDown={event => {
+      if (event.target !== event.currentTarget || composing.current) return;
+      const box = event.currentTarget.getBoundingClientRect();
+      if (event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box.bottom) onClose();
+    }}
     onKeyDown={event => {
       event.stopPropagation();
       if (event.key === "Enter" && event.target instanceof HTMLInputElement && event.target.type === "search") event.preventDefault();
-      if (event.key === "Escape" && (event.nativeEvent.isComposing || event.keyCode === 229)) event.preventDefault();
+      if (event.key === "Escape" && (composing.current || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229)) event.preventDefault();
     }}>
     <div>
       <header className="cloud-draft-repository-heading"><h3 id={heading}>{create ? "创建云端环境" : "Add git repository"}</h3>

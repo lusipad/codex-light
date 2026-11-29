@@ -23,6 +23,7 @@ const normalizeLocation = (location: DirectoryLocation): DirectoryLocation => {
     sources: location.tab === "folders" ? [] : location.sources };
 };
 const scopeKey = (scope: LibraryBrowseScope) => JSON.stringify([scope.tab, scope.directoryId, scope.search.trim(), scope.categories, scope.sources]);
+const ROOT_BREADCRUMB_MENU_ID = "library:root";
 const tabNames: Record<LibraryBrowseTab, string> = { suggested: "推荐", folders: "文件夹", images: "图像", all: "全部" };
 export interface LibraryNavigation {
   canGoBack: boolean;
@@ -84,7 +85,9 @@ export const LibraryView: React.FC<LibraryViewProps> = ({ onNavigationChange, ro
   const clearPreview = useCallback(() => {
     previewRef.current?.controller.abort(); previewRef.current = null; previewReturnLocation.current = null; setPreview(null);
   }, []);
-  useEffect(() => () => previewRef.current?.controller.abort(), []);
+  const sessionEpoch = useRef(0);
+  const locationEpoch = useRef(0);
+  useEffect(() => () => { sessionEpoch.current += 1; previewRef.current?.controller.abort(); }, []);
   const [initialLocation] = useState(() => routeUrl ? parseLibraryLocation(window.location.href) : null);
   const explicitLocation = useRef(initialLocation !== null);
   const [location, setLocation] = useState<DirectoryLocation>(() =>
@@ -144,6 +147,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({ onNavigationChange, ro
       try {
         unlisten = await tauriListen("chatgpt-service:invalidated", () => {
           if (controller.signal.aborted) return;
+          sessionEpoch.current += 1; locationEpoch.current += 1;
           clearPreview(); setViewMode("grid"); setSort(null); setPreferenceError(null);
           explicitLocation.current = false;
           controller.abort(); identity.current = null; history.current = []; future.current = []; returnLocations.current.clear(); locationRef.current = rootLocation;
@@ -162,6 +166,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({ onNavigationChange, ro
           setViewMode(preferences.viewMode ?? "grid"); setPreferenceError(null);
           if (changed || (!explicitLocation.current && location.tab !== preferences.lastTab)) {
             const reset = { ...rootLocation, tab: preferences.lastTab };
+            sessionEpoch.current += 1; locationEpoch.current += 1;
             clearPreview(); setSort(null);
             controller.abort(); history.current = []; future.current = []; returnLocations.current.clear(); locationRef.current = reset;
             setLocation(reset); setAccess(null); setPages([]); setPath(null); setRevision(value => value + 1);
@@ -183,6 +188,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({ onNavigationChange, ro
   const changeLocation = useCallback((next: DirectoryLocation) => {
     next = normalizeLocation(next);
     clearPreview();
+    locationEpoch.current += 1;
     if (scopeKey(next) === scopeKey(locationRef.current)) {
       locationRef.current = next; setLocation(next); return;
     }
@@ -203,6 +209,8 @@ export const LibraryView: React.FC<LibraryViewProps> = ({ onNavigationChange, ro
     return () => window.removeEventListener("popstate", restore);
   }, [changeLocation, routeUrl]);
   const renderedSource = source.current;
+  const renderedSession = sessionEpoch.current;
+  const renderedLocation = locationEpoch.current;
   const navigate = (directoryId: string | null, known: LibraryDirectoryEntry[], search = "") => {
     if (scopeKey(locationRef.current) !== currentScopeKey) return;
     if (!access?.available || !renderedSource || renderedSource !== source.current || renderedSource.signal.aborted) return;
@@ -214,10 +222,11 @@ export const LibraryView: React.FC<LibraryViewProps> = ({ onNavigationChange, ro
   };
   const replaceSearch = (value: string) => {
     const current = locationRef.current;
-    if (location.directoryId !== current.directoryId || location.search !== current.search
-      || !renderedSource || renderedSource !== source.current || renderedSource.signal.aborted) return;
+    if (!access?.available || renderedSession !== sessionEpoch.current || renderedLocation !== locationEpoch.current
+      || location.directoryId !== current.directoryId || location.search !== current.search) return;
     if (value === current.search) return;
     const next = normalizeLocation({ ...current, search: value });
+    locationEpoch.current += 1;
     if (scopeKey(next) !== scopeKey(current)) {
       setSort(null); source.current?.abort(); setPages([]); setLoading(true); setPaging(false); setError(null); setPageError(null);
     }
@@ -305,7 +314,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({ onNavigationChange, ro
     return () => observer.disconnect();
   }, [breadcrumbKey]);
   const keep = Math.min(visibleParents, Math.max(0, breadcrumbs.length - 1));
-  const hidden = keep > 0 ? breadcrumbs.slice(1, breadcrumbs.length - keep) : [];
+  const hidden = keep > 0 ? breadcrumbs.slice(1, breadcrumbs.length - keep) : breadcrumbs.slice(0, -1);
   const visible = keep > 0 ? [breadcrumbs[0], ...breadcrumbs.slice(-keep)] : breadcrumbs.slice(-1);
   const selectBreadcrumb = (id: string | null) => navigate(id, id === null ? [] : ancestors.slice(0, ancestors.findIndex(entry => entry.id === id) + 1),
     returnLocations.current.get(id)?.search ?? (id === null ? "" : location.search));
@@ -318,19 +327,23 @@ export const LibraryView: React.FC<LibraryViewProps> = ({ onNavigationChange, ro
     setPreferenceError(writeLibraryBrowsePreferences(access.identity, patch) ? null : "无法保存资料库显示偏好；当前设置仅在本次打开中生效。");
   };
   const changeViewMode = (mode: LibraryBrowseMode) => {
-    if (scopeKey(locationRef.current) !== currentScopeKey || !renderedSource || renderedSource !== source.current || renderedSource.signal.aborted || mode === viewMode) return;
+    if (!access?.available || renderedSession !== sessionEpoch.current || renderedLocation !== locationEpoch.current
+      || scopeKey(locationRef.current) !== currentScopeKey || mode === viewMode) return;
     setViewMode(mode); persist({ viewMode: mode });
   };
   const selectTab = (tab: LibraryBrowseTab) => {
-    if (!root || scopeKey(locationRef.current) !== currentScopeKey || !renderedSource || renderedSource !== source.current || renderedSource.signal.aborted || tab === location.tab) return;
+    if (!root || !access?.available || renderedSession !== sessionEpoch.current || renderedLocation !== locationEpoch.current
+      || scopeKey(locationRef.current) !== currentScopeKey || tab === location.tab) return;
     future.current = []; history.current.push({ ...locationRef.current, known: path ?? locationRef.current.known });
     returnLocations.current.clear(); persist({ lastTab: tab });
     changeLocation({ ...rootLocation, tab });
   };
   const replaceFilters = (categories: LibraryBrowseCategory[], sources: LibraryBrowseSource[]) => {
-    if (scopeKey(locationRef.current) !== currentScopeKey || !renderedSource || renderedSource !== source.current || renderedSource.signal.aborted) return;
+    if (!access?.available || renderedSession !== sessionEpoch.current || renderedLocation !== locationEpoch.current
+      || scopeKey(locationRef.current) !== currentScopeKey) return;
     const next = normalizeLocation({ ...locationRef.current, categories, sources });
     if (scopeKey(next) === currentScopeKey) return;
+    locationEpoch.current += 1;
     source.current?.abort(); setPages([]); setLoading(true); setPaging(false); setError(null); setPageError(null); setSort(null);
     locationRef.current = next; setLocation(next);
   };
@@ -343,8 +356,8 @@ export const LibraryView: React.FC<LibraryViewProps> = ({ onNavigationChange, ro
       <span className="library-breadcrumbs" ref={breadcrumbRef} role="navigation" aria-label="文件夹路径">
         <span className="library-breadcrumb-visible">{visible.map((entry, index) => <span className={`library-breadcrumb-entry${entry.id === location.directoryId && entry.id !== null ? " current" : ""}`} key={entry.id ?? "root"}>
           {index > 0 && <span className="library-breadcrumb-separator" aria-hidden="true">›</span>}
-          {index === 1 && hidden.length > 0 && <><ThreadActionsMenu align="left" label="…" triggerAriaLabel="打开上级文件夹菜单"
-            buttonClassName="library-breadcrumb-button" items={hidden.map(item => ({ id: item.id!, label: item.name }))} onSelect={selectBreadcrumb} /><span className="library-breadcrumb-separator" aria-hidden="true">›</span></>}
+          {index === (keep > 0 ? 1 : 0) && hidden.length > 0 && <><ThreadActionsMenu align="left" label="…" triggerAriaLabel="打开上级文件夹菜单"
+            buttonClassName="library-breadcrumb-button" items={hidden.map(item => ({ id: item.id ?? ROOT_BREADCRUMB_MENU_ID, label: item.name }))} onSelect={id => selectBreadcrumb(id === ROOT_BREADCRUMB_MENU_ID ? null : id)} /><span className="library-breadcrumb-separator" aria-hidden="true">›</span></>}
           {entry.id === location.directoryId && entry.id !== null ? <span className="library-breadcrumb-current" aria-current="page" title={entry.name}>{entry.name}</span>
             : <button type="button" className="library-breadcrumb-button" onClick={() => selectBreadcrumb(entry.id)}>{entry.name}</button>}
         </span>)}</span>

@@ -12,13 +12,15 @@ export function CloudDraftNetworkFields({ network, disabled, onChange }: {
   const dialog = useRef<HTMLDialogElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const domainInput = useRef<HTMLInputElement>(null);
+  const composing = useRef(false);
   const open = domains !== null;
   useEffect(() => {
     const element = dialog.current;
     if (!open || !element) return;
+    composing.current = false;
     element.showModal();
     domainInput.current?.focus();
-    return () => { element.close(); trigger.current?.focus(); };
+    return () => { composing.current = false; element.close(); trigger.current?.focus(); };
   }, [open]);
 
   const all = network.type === "unrestricted";
@@ -57,9 +59,18 @@ export function CloudDraftNetworkFields({ network, disabled, onChange }: {
         onClick={() => { setInput(""); setValidate(false); setDomains([...network.hosts]); }}><Pencil size={14} aria-hidden="true" /></button>
     </div>
     {open && <dialog ref={dialog} className="cloud-draft-domain-dialog" aria-labelledby="cloud-draft-domain-heading"
-      onClick={event => { if (event.target === event.currentTarget) setDomains(null); }}
-      onCancel={event => { event.preventDefault(); setDomains(null); }}
-      onKeyDown={event => { event.stopPropagation(); if (event.key === "Escape" && (event.nativeEvent.isComposing || event.keyCode === 229)) event.preventDefault(); }}>
+      onCompositionStart={() => { composing.current = true; }}
+      onCompositionEnd={() => { composing.current = false; }}
+      onMouseDown={event => {
+        if (event.target !== event.currentTarget || composing.current) return;
+        const box = event.currentTarget.getBoundingClientRect();
+        if (event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box.bottom) setDomains(null);
+      }}
+      onCancel={event => { event.preventDefault(); event.stopPropagation(); if (!composing.current) setDomains(null); }}
+      onKeyDown={event => {
+        event.stopPropagation();
+        if (event.key === "Escape" && (composing.current || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229)) event.preventDefault();
+      }}>
       <div>
         <h3 id="cloud-draft-domain-heading">额外允许的域名</h3>
         <div className="cloud-draft-domain-tags">{domains.length ? domains.map(host => <span key={host}>{host}
@@ -73,7 +84,7 @@ export function CloudDraftNetworkFields({ network, disabled, onChange }: {
             else { setInput(event.target.value); setValidate(false); }
           }}
           onKeyDown={event => {
-            if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+            if (composing.current || event.nativeEvent.isComposing || event.keyCode === 229) return;
             if (event.key === "Enter" || event.key === ",") {
               event.preventDefault();
               if (input.trim()) addDomains(input);

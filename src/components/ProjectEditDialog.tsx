@@ -69,6 +69,7 @@ export function ProjectEditDialog({ project, onSave, onRemove, onClose }: {
     return () => { disposed = true; unlisten?.(); };
   }, []);
 
+  const missingRoots = roots.length === 0 && (!project || project.roots.length > 0);
   const dismiss = () => { if (!pending.current && !composing.current) onClose(); };
   const run = async (operation: () => Promise<boolean>, message: string) => {
     if (pending.current || composing.current) return;
@@ -86,7 +87,11 @@ export function ProjectEditDialog({ project, onSave, onRemove, onClose }: {
   };
 
   return <dialog ref={dialogRef} className="project-edit-dialog" aria-labelledby="project-edit-title"
-    onCancel={event => { event.preventDefault(); dismiss(); }}
+    onCancel={event => { event.preventDefault(); event.stopPropagation(); dismiss(); }}
+    onKeyDown={event => {
+      event.stopPropagation();
+      if (event.key === "Escape" && (composing.current || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229)) event.preventDefault();
+    }}
     onMouseDown={event => {
       if (event.target !== event.currentTarget) return;
       const rect = event.currentTarget.getBoundingClientRect();
@@ -97,8 +102,8 @@ export function ProjectEditDialog({ project, onSave, onRemove, onClose }: {
         event.preventDefault();
         const trimmed = name.trim();
         if (!trimmed) return;
-        if (!project && roots.length === 0) {
-          setError("请至少添加一个源文件夹后再创建项目");
+        if (missingRoots) {
+          setError(project ? "请至少保留一个源文件夹后再保存项目" : "请至少添加一个源文件夹后再创建项目");
           return;
         }
         const patch: ProjectPatch = {};
@@ -130,8 +135,8 @@ export function ProjectEditDialog({ project, onSave, onRemove, onClose }: {
                   onClick={() => setRoots(previous => previous.filter(root => root !== path))}><CloseIcon size={14} /></button>
               </div>;
             })}
-            {!project && roots.length === 0 && (
-              <small style={{ color: "var(--text-tertiary)" }}>请至少添加一个本地文件夹作为项目目录</small>
+            {missingRoots && (
+              <small style={{ color: "var(--text-tertiary)" }}>{project ? "请至少保留一个本地文件夹作为项目目录" : "请至少添加一个本地文件夹作为项目目录"}</small>
             )}
             <button type="button" className="secondary-pill-action-btn" onClick={() => void run(async () => {
               const paths = await tauriInvoke<string[]>("pick_project_source_folders");
@@ -147,7 +152,7 @@ export function ProjectEditDialog({ project, onSave, onRemove, onClose }: {
           onClick={onRemove}>移除本地项目</button>}
         <div>
           <button type="button" className="secondary-pill-action-btn" disabled={busy} onClick={dismiss}>取消</button>
-          <button type="submit" className="primary-pill-action-btn" disabled={busy || !name.trim() || (!project && roots.length === 0)}>{project ? "保存" : "创建项目"}</button>
+          <button type="submit" className="primary-pill-action-btn" disabled={busy || !name.trim() || missingRoots}>{project ? "保存" : "创建项目"}</button>
         </div>
       </footer>
     </form>
@@ -182,7 +187,11 @@ function ProjectConfirmDialog({ title, description, confirmLabel, pendingLabel, 
   const dismiss = () => { if (!pending.current) onClose(); };
   return <dialog ref={dialogRef} className="project-edit-dialog project-remove-dialog"
     aria-labelledby="project-confirm-title" aria-describedby="project-confirm-description" aria-busy={busy}
-    onCancel={event => { event.preventDefault(); dismiss(); }}
+    onCancel={event => { event.preventDefault(); event.stopPropagation(); dismiss(); }}
+    onKeyDown={event => {
+      event.stopPropagation();
+      if (event.key === "Escape" && (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229)) event.preventDefault();
+    }}
     onMouseDown={event => {
       if (event.target !== event.currentTarget) return;
       const rect = event.currentTarget.getBoundingClientRect();

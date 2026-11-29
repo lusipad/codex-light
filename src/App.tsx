@@ -8577,8 +8577,10 @@ const AppWorkspace: React.FC = () => {
               );
               if (item.threadId) {
                 selectThread(item.threadId);
+              } else if (item.kind === "automation") {
+                setActiveRoute("scheduled");
               } else {
-                setActiveRoute("thread");
+                setActiveRoute(activeThreadId ? "thread" : "home");
               }
             }}
           />
@@ -8591,6 +8593,7 @@ const AppWorkspace: React.FC = () => {
                 onSelectThread={selectScheduledThread}
                 onSelectHistoryThread={selectThread}
                 onRunRead={refreshActivitySchedule}
+                onNavigationGuardChange={setPersonalizationNavigationGuard}
               />
             </div>
           </div>
