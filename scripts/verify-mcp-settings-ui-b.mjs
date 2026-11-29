@@ -81,7 +81,7 @@ export function createMcpSettingsHarness(options = {}) {
     get tree() { return tree; }, get state() { return state; }, get guard() { return guard; }, get focused() { return focused; }, get updated() { return updated; },
     get updateCount() { return stateUpdates; },
     setFixture(value) { fixture = value; }, setRead(value) { read = value; }, setWrite(value) { write = value; }, setProtocol(value) { protocol = value; }, setRestart(value) { restart = value; },
-    button(label) { const found = nodes(tree).find(node => node.type === "button" && text(node) === label); assert.ok(found, `button ${label}`); return found; },
+    button(label) { const found = nodes(tree).find(node => node.type === "button" && (text(node) === label || node.props["aria-label"] === label)); assert.ok(found, `button ${label}`); return found; },
     input(id) { const found = nodes(tree).find(node => node.props.id === id); assert.ok(found, `input ${id}`); return found; },
     emit(name, payload = {}) { for (const callback of listeners.get(name) || []) callback(payload); },
     focus() { for (const callback of windows.get("focus") || []) callback(); },
@@ -249,6 +249,47 @@ async function verify() {
   assert.equal(loadingCreate.state.editor, null, "unavailable add is consumed, not replayed after late configuration load");
   loadingCreate.unmount();
   console.log("PASS MCP-B06: embedded search/header, external create respects dirty confirmation, scope, user-layer availability and late loading without replay");
+
+  const parity = createMcpSettingsHarness({
+    snapshot: mcpFixture([
+      mcpEntry("codex_app", { command: "internal", enabled: true }),
+      mcpEntry("conn_srv", { command: "node", enabled: true }),
+      mcpEntry("off_srv", { command: "node", enabled: false }),
+      mcpEntry("auth_srv", { url: "https://example.invalid/mcp", enabled: true }),
+    ]),
+    protocol: async (_method, params) => ({
+      data: params?.serverName
+        ? [{ name: params.serverName, authStatus: "unsupported", runtimeStatus: "connected", tools: { echo: {} } }]
+        : [
+          { name: "conn_srv", authStatus: "unsupported", runtimeStatus: "connected", tools: { echo: {} } },
+          { name: "auth_srv", authStatus: "notLoggedIn", runtimeStatus: "authenticationRequired", tools: {} },
+        ],
+      nextCursor: null,
+    }),
+  });
+  parity.render(); await parity.tick();
+  const listText = parity.text(parity.tree);
+  assert.ok(!listText.includes("codex_app"), "reserved internal server is hidden in list UI");
+  assert.ok(listText.includes("已连接") && listText.includes("已禁用") && listText.includes("需要身份验证"), "truthful status badges render per server");
+  assert.ok(listText.includes("OAuth"), "OAuth boundary notice is shown for notLoggedIn server without fake login");
+  assert.equal(parity.nodes(parity.tree).filter(n => n.type === "button" && parity.text(n) === "添加服务器").length, 1, "non-empty header shows single add button");
+  parity.nodes(parity.tree).find(n => n.props["aria-label"] === "conn_srv 设置").props.onClick(); parity.render(); await parity.tick();
+  assert.match(parity.text(parity.tree), /已连接，1 个工具/, "detail view renders real runtime status message");
+  assert.equal(parity.state.isDirty(), false, "empty placeholder array/record rows do not mark draft dirty");
+  const removeEnv1 = parity.nodes(parity.tree).find(n => n.props["aria-label"] === "移除环境变量 1");
+  assert.equal(removeEnv1.props.disabled, true, "placeholder remove button is disabled when underlying array is empty");
+  parity.state.change({ ...parity.state.editor.draft, env: [{ key: "TOKEN", value: "1" }, { key: "TOKEN", value: "2" }] }); parity.render();
+  assert.ok(parity.text(parity.tree).includes("请重命名或移除重复的键“TOKEN”"));
+  assert.equal(parity.button("保存").props.disabled, true, "duplicate env key disables save");
+  await parity.state.save();
+  assert.equal(parity.calls.filter(([name]) => name === "write-config").length, 0, "duplicate key blocks save mutation");
+  parity.state.discard(); parity.render();
+  parity.nodes(parity.tree).find(n => n.props["aria-label"] === "auth_srv 设置").props.onClick(); parity.render(); await parity.tick();
+  parity.state.change({ ...parity.state.editor.draft, headers: [{ key: "X-Api-Key", value: "a" }, { key: " x-api-key ", value: "b" }] }); parity.render();
+  assert.ok(parity.text(parity.tree).includes("请重命名或移除重复的键“x-api-key”"), "HTTP header duplicate check is case-insensitive");
+  assert.equal(parity.button("保存").props.disabled, true);
+  parity.unmount();
+  console.log("PASS MCP-B07: reserved server hiding, truthful status badges, OAuth boundary, placeholder rows, and case-sensitive/insensitive duplicate-key guards");
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) await verify();

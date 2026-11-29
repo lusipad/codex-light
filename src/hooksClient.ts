@@ -16,6 +16,8 @@ import { callAppServer, isTauriRuntime, tauriListen } from "./bridge";
 /* ───────────────────────────── protocol types ────────────────────────────── */
 
 export type HookEventName =
+  | "preModelRequest"
+  | "postModelRequest"
   | "preToolUse"
   | "permissionRequest"
   | "postToolUse"
@@ -68,6 +70,8 @@ export interface HookInfo {
   event: HookEventName | string;
   /** Shell command for `command` handlers, `server.tool` for `mcpTool`. */
   command?: string;
+  server?: string;
+  tool?: string;
   enabled: boolean;
   source?: HookSource | string;
   cwd: string;
@@ -242,6 +246,8 @@ function normalizeHook(raw: unknown, cwd: string): HookInfo | null {
     }),
     event: eventName,
     command: commandLabel,
+    server,
+    tool,
     enabled: item.enabled !== false,
     source: typeof item.source === "string" ? item.source : undefined,
     cwd,

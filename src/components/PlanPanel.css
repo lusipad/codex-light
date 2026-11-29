@@ -1,14 +1,44 @@
-/* ── PlanPanel: 执行计划（turn/plan/updated）纯展示面板 ── */
+/* ── PlanPanel: 26.1120 aligned execution plan card ── */
 
 .plan-panel {
+  --plan-bg: var(--bg-main, #181818);
+  --plan-border: rgba(255, 255, 255, 0.1);
+  --plan-divider: rgba(255, 255, 255, 0.1);
+  --plan-text-primary: var(--text-primary, #ffffff);
+  --plan-text-secondary: rgba(255, 255, 255, 0.65);
+  --plan-text-tertiary: rgba(255, 255, 255, 0.48);
+  --plan-pill-bg: rgba(255, 255, 255, 0.08);
+  --plan-hover: rgba(255, 255, 255, 0.055);
+  --plan-accent: var(--accent-blue, #3a83f7);
+  --plan-accent-soft: rgba(58, 131, 247, 0.14);
+  --plan-accent-ring: rgba(58, 131, 247, 0.34);
+  --plan-success: #40c977;
+  --plan-danger: #ff6764;
+
   display: flex;
   flex-direction: column;
   min-width: 0;
   padding: 10px 12px;
-  background: var(--bg-card);
-  border: 1px solid var(--border-default);
-  border-radius: var(--card-radius);
-  color: var(--text-primary);
+  background: var(--plan-bg);
+  border: 1px solid var(--plan-border);
+  border-radius: 12px;
+  color: var(--plan-text-primary);
+}
+
+[data-theme="light"] .plan-panel {
+  --plan-bg: var(--bg-main, #ffffff);
+  --plan-border: rgba(26, 28, 31, 0.1);
+  --plan-divider: rgba(26, 28, 31, 0.08);
+  --plan-text-primary: #1a1c1f;
+  --plan-text-secondary: rgba(26, 28, 31, 0.55);
+  --plan-text-tertiary: rgba(26, 28, 31, 0.45);
+  --plan-pill-bg: rgba(26, 28, 31, 0.055);
+  --plan-hover: rgba(26, 28, 31, 0.04);
+  --plan-accent: var(--accent-blue, #0285ff);
+  --plan-accent-soft: rgba(2, 133, 255, 0.09);
+  --plan-accent-ring: rgba(2, 133, 255, 0.3);
+  --plan-success: #00a240;
+  --plan-danger: #ba2623;
 }
 
 .plan-panel-header {
@@ -23,19 +53,25 @@
   gap: 7px;
   width: 100%;
   min-width: 0;
-  padding: 2px 0;
+  min-height: 28px;
+  padding: 2px 4px;
   border: none;
-  border-radius: 6px;
+  border-radius: 8px;
   background: transparent;
-  color: var(--text-primary);
+  color: var(--plan-text-primary);
   font: inherit;
   text-align: left;
   cursor: pointer;
+  transition: background-color 120ms ease;
+}
+
+.plan-panel-header-btn:hover {
+  background: var(--plan-hover);
 }
 
 .plan-panel-header-btn:focus-visible {
-  outline: 1px solid var(--accent-blue);
-  outline-offset: 2px;
+  outline: 1.5px solid var(--plan-accent);
+  outline-offset: 1px;
 }
 
 .plan-panel-chevron {
@@ -43,18 +79,18 @@
   align-items: center;
   justify-content: center;
   flex: 0 0 auto;
-  color: var(--text-secondary);
-  transition: color 0.13s ease;
+  color: var(--plan-text-secondary);
+  transition: color 120ms ease;
 }
 
 .plan-panel-header-btn:hover .plan-panel-chevron {
-  color: var(--text-primary);
+  color: var(--plan-text-primary);
 }
 
 .plan-panel-title {
   font-size: var(--text-sm);
-  font-weight: 600;
-  letter-spacing: 0.01em;
+  font-weight: 500;
+  color: var(--plan-text-primary);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -63,12 +99,16 @@
 .plan-panel-progress-text {
   margin-left: auto;
   flex: 0 0 auto;
-  padding: 1px 7px;
-  border-radius: var(--pill-radius);
-  background: var(--bg-pill);
-  color: var(--text-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 20px;
+  padding: 0 8px;
+  border-radius: 9999px;
+  background: var(--plan-pill-bg);
+  color: var(--plan-text-secondary);
   font-size: calc(11px * var(--font-ui-scale, 1));
-  font-weight: 600;
+  font-weight: 500;
   font-variant-numeric: tabular-nums;
 }
 
@@ -77,6 +117,8 @@
   flex-direction: column;
   gap: 8px;
   margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--plan-divider);
   animation: planPanelReveal 0.14s ease-out;
 }
 
@@ -91,23 +133,30 @@
   }
 }
 
+.plan-panel-explanation {
+  font-size: var(--text-xs);
+  line-height: 1.5;
+  color: var(--plan-text-secondary);
+  overflow-wrap: anywhere;
+}
+
 /* Thin overall progress bar */
 .plan-panel-progress {
   height: 3px;
   overflow: hidden;
-  border-radius: var(--pill-radius);
-  background: var(--bg-pill);
+  border-radius: 9999px;
+  background: var(--plan-pill-bg);
 }
 
 .plan-panel-progress-fill {
   height: 100%;
   border-radius: inherit;
-  background: var(--accent-blue);
-  transition: width 0.22s ease, background 0.22s ease;
+  background: var(--plan-accent);
+  transition: width 0.22s ease, background-color 0.22s ease;
 }
 
 .plan-panel-progress-fill.is-complete {
-  background: var(--accent-green);
+  background: var(--plan-success);
 }
 
 /* Step list */
@@ -134,24 +183,25 @@
   min-width: 0;
   overflow-wrap: break-word;
   word-break: break-word;
-  color: var(--text-primary);
+  color: var(--plan-text-primary);
 }
 
 .plan-step--pending .plan-step-text {
-  color: var(--text-secondary);
+  color: var(--plan-text-secondary);
 }
 
+.plan-step--inProgress .plan-step-text,
 .plan-step--in-progress .plan-step-text {
-  color: var(--text-primary);
+  color: var(--plan-text-primary);
   font-weight: 500;
 }
 
 .plan-step--completed .plan-step-text {
-  color: var(--text-tertiary);
+  color: var(--plan-text-tertiary);
 }
 
 .plan-step--failed .plan-step-text {
-  color: var(--accent-red);
+  color: var(--plan-danger);
 }
 
 /* Status icons */
@@ -168,20 +218,20 @@
 }
 
 .plan-step-icon--pending {
-  border: 1.5px solid var(--text-tertiary);
+  border: 1.5px solid var(--plan-text-tertiary);
   background: transparent;
 }
 
 .plan-step-icon--in-progress {
-  border: 1.5px solid rgba(58, 131, 247, 0.3);
-  background: rgba(58, 131, 247, 0.08);
+  border: 1.5px solid var(--plan-accent-ring);
+  background: var(--plan-accent-soft);
 }
 
 .plan-step-spinner {
   width: 10px;
   height: 10px;
-  border: 1.5px solid rgba(58, 131, 247, 0.28);
-  border-top-color: var(--accent-blue);
+  border: 1.5px solid var(--plan-accent-ring);
+  border-top-color: var(--plan-accent);
   border-radius: 50%;
   animation: planStepSpin 0.8s linear infinite;
 }
@@ -196,18 +246,18 @@
 }
 
 .plan-step-icon--completed {
-  background: var(--accent-green);
+  background: var(--plan-success);
   color: #ffffff;
 }
 
 .plan-step-icon--failed {
-  background: var(--accent-red);
+  background: var(--plan-danger);
   color: #ffffff;
 }
 
 .plan-panel-empty {
   padding: 6px 0 2px;
-  color: var(--text-tertiary);
+  color: var(--plan-text-secondary);
   font-size: var(--text-xs);
 }
 

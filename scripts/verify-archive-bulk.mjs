@@ -90,7 +90,7 @@ function openAll(ui) {
   let dialog = openAll(ui);
   const confirmation = mount("ArchiveDeleteDialog", dialog.props); confirmation.runEffects();
   assert(text(confirmation.tree).includes("删除所有已归档本地聊天？"));
-  assert(text(confirmation.tree).includes("这将永久删除所有本地已归档聊天记录"));
+  assert(text(confirmation.tree).includes("此操作会永久删除所选电脑上所有本地已归档的聊天及其关联的所有侧边聊天。"));
   assert(confirmation.tree.props.ref.current.modal, "AB09: actual modal dialog uses native Tab containment");
   assert.equal(confirmation.document.activeElement, button(confirmation.tree, "取消").props.ref.current);
   confirmation.tree.props.onCancel({ preventDefault() {} }); ui.render();
@@ -131,11 +131,11 @@ function openAll(ui) {
 }
 {
   const ui = await loaded(); button(ui.tree, "永久删除").props.onClick(); ui.render();
-  const dialog = nodes(ui.tree).find(node => typeof node.tag === "function");
+  const dialog = nodes(ui.tree).find(node => typeof node.tag === "function" && node.tag.name === "ArchiveDeleteDialog");
   assert.equal(dialog.props.all, false);
   const singleConfirmation = mount("ArchiveDeleteDialog", dialog.props);
   assert(text(singleConfirmation.tree).includes("删除已归档的聊天？"));
-  assert(text(singleConfirmation.tree).includes("这将永久删除已归档的聊天"));
+  assert(text(singleConfirmation.tree).includes("此操作将永久删除该已归档聊天及其关联的侧边聊天"));
   const deleting = dialog.props.onDecision(true);
   assert.equal(ui.writes[0].action, "single");
   ui.writes[0].resolve({ deletedThreadIds: [], error: null }); await flush();

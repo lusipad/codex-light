@@ -8,17 +8,23 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  min-height: 32px;
+  gap: 4px;
+  height: var(--settings-control-height, 28px);
+  min-height: var(--settings-control-height, 28px);
   max-width: 100%;
-  padding: 5px 12px;
-  border: 1px solid var(--border-default);
-  border-radius: 6px;
-  background: transparent;
-  color: var(--text-primary);
+  box-sizing: border-box;
+  padding: 0 12px;
+  border: 1px solid var(--settings-control-border, var(--border-default));
+  border-radius: var(--settings-control-radius, 10px);
+  background: var(--settings-control-bg, var(--bg-primary));
+  color: var(--settings-text-primary, var(--text-primary));
   font: inherit;
-  font-size: 13px;
+  font-size: calc(13px * var(--font-ui-scale, 1));
+  font-weight: 430;
+  line-height: 18px;
   text-align: start;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease;
 }
 
 .general-preference-trigger > span {
@@ -28,9 +34,24 @@
   white-space: nowrap;
 }
 
-.general-preference-trigger > svg { flex-shrink: 0; color: var(--text-tertiary); }
-.general-preference-trigger:disabled { opacity: .5; cursor: default; }
-.general-preference-trigger:not(:disabled):hover { background: var(--bg-hover); }
+.general-preference-trigger > svg {
+  flex-shrink: 0;
+  color: var(--text-tertiary);
+}
+
+.general-preference-trigger:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.general-preference-trigger:not(:disabled):hover {
+  background: var(--settings-control-hover-bg, var(--bg-hover));
+}
+
+.general-preference-trigger:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: 2px;
+}
 
 .general-preference-menu {
   position: fixed;
@@ -40,10 +61,10 @@
   max-height: 320px;
   overflow-y: auto;
   padding: 4px;
-  border: 1px solid var(--border-default);
-  border-radius: 8px;
+  border: 1px solid var(--settings-control-border, var(--border-default));
+  border-radius: 12px;
   background: var(--bg-primary);
-  box-shadow: 0 8px 24px #0003;
+  box-shadow: var(--shadow-lg, 0 8px 24px #0003);
 }
 
 .general-preference-menu > button {
@@ -52,22 +73,40 @@
   justify-content: space-between;
   gap: 12px;
   width: 100%;
-  min-height: 32px;
-  padding: 6px 8px;
+  min-height: 30px;
+  padding: 5px 8px;
   border: 0;
-  border-radius: 4px;
+  border-radius: 8px;
   background: transparent;
   color: var(--text-primary);
   font: inherit;
-  font-size: 13px;
+  font-size: calc(13px * var(--font-ui-scale, 1));
   text-align: start;
+  cursor: pointer;
 }
 
 .general-preference-menu > button:hover,
-.general-preference-menu > button:focus-visible { background: var(--bg-hover); outline: none; }
-.general-preference-menu > button > svg { flex-shrink: 0; }
-.general-preference-option-copy { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.general-preference-option-description { color: var(--text-secondary); font-size: 12px; line-height: 16px; }
+.general-preference-menu > button:focus-visible {
+  background: var(--bg-hover);
+  outline: none;
+}
+
+.general-preference-menu > button > svg {
+  flex-shrink: 0;
+}
+
+.general-preference-option-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.general-preference-option-description {
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 16px;
+}
 
 .settings-general-group > .form-field > .general-preference-select {
   grid-column: 2;

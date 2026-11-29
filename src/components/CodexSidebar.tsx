@@ -4,7 +4,6 @@ import { MessageCircle } from "lucide-react";
 import {
   ChevronDownIcon,
   ChevronRightIcon,
-  BellIcon,
   SearchIcon,
   NewChatComposeIcon,
   FolderIcon,
@@ -1400,9 +1399,6 @@ export const CodexSidebar: React.FC<CodexSidebarProps> = ({
         }}
       >
         <div className="sidebar-thread-left">
-            {!isStreaming && (hasUnreadRun || t.readState?.firstUnread) && (
-              <span className="sidebar-thread-unread-dot" role="img" aria-label="未读消息" title="未读消息" />
-            )}
             <span
               className="sidebar-thread-title"
               onDoubleClick={(e) => {
@@ -1415,6 +1411,9 @@ export const CodexSidebar: React.FC<CodexSidebarProps> = ({
               {t.name || t.preview || "新聊天"}
             </span>
         </div>
+        {!isStreaming && (hasUnreadRun || t.readState?.firstUnread) && (
+          <span className="sidebar-thread-unread-dot" role="img" aria-label="未读消息" title="未读消息" />
+        )}
         <div className="sidebar-thread-actions">
           <button
             type="button"
@@ -1515,7 +1514,7 @@ export const CodexSidebar: React.FC<CodexSidebarProps> = ({
               className="project-folder-icon"
               aria-hidden="true"
             >
-              <FolderIcon size={14} />
+              <FolderIcon size={15} />
             </span>
             <span className="sidebar-project-name">{projectName}</span>
           </div>
@@ -1581,10 +1580,11 @@ export const CodexSidebar: React.FC<CodexSidebarProps> = ({
   return (
     <aside className={`codex-sidebar ${collapsed ? "collapsed" : ""}`} aria-hidden={collapsed} data-dragging={!!dragVisual || undefined}>
       <SidebarResizeHandle onError={onShowToast} />
-      {/* ── 1. Codex-only header: static mode label on Left, Bell + Search on Right ── */}
+      {/* ── 1. Codex header: brand label on Left, Activity filter + Search on Right ── */}
       <div className="sidebar-top-bar">
         <div className="codex-brand-static-label" aria-label="Codex">
           <span className="codex-brand-text">Codex</span>
+          <ChevronDownIcon size={12} className="codex-brand-chevron" />
         </div>
 
         <div className="sidebar-top-icons">
@@ -1597,7 +1597,7 @@ export const CodexSidebar: React.FC<CodexSidebarProps> = ({
             aria-label={activityLabel}
             title={activityLabel}
           >
-            <BellIcon size={15} />
+            <FilterIcon size={15} />
             {activityAttentionCount > 0 && <span className="sidebar-bell-dot" />}
           </button>
           <button
@@ -1642,7 +1642,7 @@ export const CodexSidebar: React.FC<CodexSidebarProps> = ({
           }`}
           onClick={() => onStartNewChat()}
         >
-          <NewChatComposeIcon size={15} />
+          <NewChatComposeIcon size={16} />
           <span>新聊天</span>
         </button>
 

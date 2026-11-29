@@ -11,8 +11,8 @@ const deferred = () => { let resolve, reject; const promise = new Promise((yes, 
 const flush = async () => { for (let i = 0; i < 16; i++) await Promise.resolve(); };
 const defaults = () => ({ hostId: "local", preferences: { autoCleanupEnabled: true, keepCount: 15, upstreamRefreshMode: "never", confirmBeforeDelete: true }, expected: {} });
 function mount(options = {}) {
-  const hooks = [], effects = [], calls = [], frames = [];
-  const listeners = new Map(), timers = new Map();
+  const hooks = [], effects = [], calls = [], frames = [], dispatched = [];
+  const listeners = new Map(), winListeners = new Map(), timers = new Map();
   let cursor = 0, tree, changes = 0, focused = "", root = "", data = defaults(), read = options.read ?? (async () => structuredClone(data));
   let write = async args => (data = { hostId: "local", preferences: structuredClone(args.preferences), expected: { revision: calls.length } });
   const modal = { open: false, showModal() { this.open = true; }, close() { this.open = false; } };
@@ -23,21 +23,31 @@ function mount(options = {}) {
     useEffect(callback) { effects.push(callback); },
   };
   const module = { exports: {} };
-  vm.runInNewContext(source, { exports: module.exports, document: { addEventListener: (name, callback) => listeners.set(name, callback), removeEventListener: name => listeners.delete(name) }, requestAnimationFrame: callback => frames.push(callback),
+  vm.runInNewContext(source, {
+    exports: module.exports,
+    CustomEvent: class CustomEvent { constructor(type, init) { this.type = type; this.detail = init?.detail; } },
+    window: {
+      addEventListener: (name, callback) => winListeners.set(name, callback),
+      removeEventListener: name => winListeners.delete(name),
+      dispatchEvent: event => { dispatched.push(event); winListeners.get(event.type)?.(event); },
+    },
+    document: { addEventListener: (name, callback) => listeners.set(name, callback), removeEventListener: name => listeners.delete(name) },
+    requestAnimationFrame: callback => frames.push(callback),
     setTimeout: (callback, delay) => { const id = Symbol(); timers.set(id, { callback, delay }); return id; }, clearTimeout: id => timers.delete(id),
     require(name) {
-    if (name === "react") return react;
-    if (name.endsWith(".css")) return {};
-    if (name === "../bridge") return { tauriInvoke: async (command, args) => {
-      calls.push({ command, args: structuredClone(args) });
-      if (command === "desktop_state_get") return root;
-      if (command === "desktop_state_set") { root = args.value; return; }
-      if (command === "worktree_preferences_read") return read(args);
-      if (command === "worktree_preferences_write") return write(args);
-      throw Error(command);
-    } };
-    throw Error(name);
-  } });
+      if (name === "react") return react;
+      if (name.endsWith(".css")) return {};
+      if (name === "../bridge") return { tauriInvoke: async (command, args) => {
+        calls.push({ command, args: structuredClone(args) });
+        if (command === "desktop_state_get") return root;
+        if (command === "desktop_state_set") { root = args.value; return; }
+        if (command === "worktree_preferences_read") return read(args);
+        if (command === "worktree_preferences_write") return write(args);
+        throw Error(command);
+      } };
+      throw Error(name);
+    }
+  });
   const walk = node => node && typeof node === "object" ? [node, ...node.children.flatMap(walk)] : [];
   const text = node => typeof node === "string" ? node : node && typeof node === "object" ? node.children.map(text).join("") : "";
   function render() {
@@ -46,7 +56,7 @@ function mount(options = {}) {
     frames.splice(0).forEach(callback => callback()); return tree;
   }
   render(); const cleanup = effects[0]();
-  return { calls, modal, render, listeners, timers, text: () => text(render()), get changes() { return changes; }, get focused() { return focused; },
+  return { calls, modal, render, listeners, winListeners, dispatched, timers, text: () => text(render()), get changes() { return changes; }, get focused() { return focused; },
     find: id => walk(render()).find(node => node.props.id === id),
     button: label => walk(render()).find(node => node.type === "button" && text(node) === label),
     writes: () => calls.filter(call => call.command === "worktree_preferences_write"),
@@ -58,6 +68,9 @@ const enter = (isComposing = false) => ({ key: "Enter", keyCode: isComposing ? 2
 const page = mount(); await flush(); page.render();
 assert.equal(page.find("worktree-auto-cleanup").props["aria-checked"], true);
 assert.equal(page.find("worktree-keep-count").props.value, "15");
+assert.equal(page.find("worktree-upstream-refresh").props["aria-label"], "创建工作树前获取远程更新");
+assert.match(page.text(), /创建工作树前，检查远程仓库是否有更新的提交/);
+assert.match(page.text(), /适用于你手动删除的工作树/);
 assert.equal(page.find("worktree-snapshot-info").props["aria-label"], "关于恢复快照");
 page.find("worktree-snapshot-info").props.onFocus({ currentTarget: { matches: selector => selector === ":focus-visible" } });
 assert.match(page.text(), /未被 Git 忽略的未跟踪文件/);
@@ -112,6 +125,9 @@ assert.equal(page.writes().at(-1).args.preferences.upstreamRefreshMode, "best-ef
 page.find("worktree-confirm-delete").props.onClick(); await flush();
 assert.equal(page.writes().at(-1).args.preferences.confirmBeforeDelete, false);
 assert.equal(page.find("worktree-upstream-refresh").props["aria-checked"], true);
+assert.ok(page.dispatched.some(e => e.type === "worktree-preferences-updated" && e.detail.preferences.confirmBeforeDelete === false), "writes broadcast updated preference snapshot");
+page.winListeners.get("worktree-preferences-updated")({ detail: { hostId: "local", preferences: { autoCleanupEnabled: true, keepCount: 15, upstreamRefreshMode: "best-effort", confirmBeforeDelete: true }, expected: { external: 9 } } });
+assert.equal(page.find("worktree-confirm-delete").props["aria-checked"], true, "external preference update syncs confirmBeforeDelete");
 assert.equal(page.calls.filter(call => call.command === "worktree_preferences_read").length, page.writes().length + 1, "every accepted write must reread native persisted preferences");
 page.setWrite(async () => { throw Error("CAS conflict"); });
 edit("41"); page.find("worktree-keep-count").props.onBlur(); await flush();
@@ -127,6 +143,7 @@ page.find("worktree-snapshot-info").props.onPointerEnter({ pointerType: "mouse" 
 page.unmount();
 assert.equal(page.timers.size, 0);
 assert.equal(page.listeners.size, 0, "snapshot info outside-interaction listener must be released");
+assert.equal(page.winListeners.size, 0, "window preference sync listener must be released");
 
 const busy = mount(); await flush();
 const pending = deferred(); busy.setWrite(() => pending.promise);

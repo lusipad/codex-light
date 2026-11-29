@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import type { GitPreferencesState } from "../gitPreferences";
+import "./SettingsGeneralRows.css";
 import "./GitSettings.css";
 
 const instructions = [
@@ -8,14 +9,40 @@ const instructions = [
 ] as const;
 type InstructionKey = typeof instructions[number]["key"];
 
+// Official 26.1120.6357.0 checkmark-lg-light-16 (ClXH)
+function CheckmarkIcon() {
+  return (
+    <svg width={16} height={16} viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <path
+        d="M12.7216 2.99666C12.8863 2.75824 13.2125 2.69837 13.4511 2.86287C13.6895 3.0274 13.75 3.35377 13.5858 3.59236L7.20011 12.8472C6.97922 13.1685 6.52057 13.2111 6.24405 12.9361L2.45987 9.18123C2.25451 8.97704 2.25305 8.64475 2.45694 8.43904C2.66115 8.23343 2.99433 8.23205 3.20011 8.43611L6.62296 11.8326L12.7216 2.99666Z"
+        fill="currentColor"
+      />
+    </svg>
+  );
+}
+
 export function GitSettings({ state }: { state: GitPreferencesState }) {
   const [drafts, setDrafts] = useState<Record<InstructionKey, string | null>>({ "git-commit-instructions": null, "git-pr-instructions": null });
   const [status, setStatus] = useState<Partial<Record<InstructionKey, "saving" | "saved" | "error" | "dirty">>>({});
+  const [branchDraft, setBranchDraft] = useState<string | null>(null);
+  const [branchStatus, setBranchStatus] = useState<"idle" | "saving" | "saved" | "error">("idle");
+  const [draftPrSaving, setDraftPrSaving] = useState(false);
+  const [draftPrSaved, setDraftPrSaved] = useState(false);
+
   const latest = useRef(state); latest.current = state;
   const draft = useRef(drafts); draft.current = drafts;
-  const mounted = useRef(true), sequence = useRef<Record<InstructionKey, number>>({ "git-commit-instructions": 0, "git-pr-instructions": 0 });
-  const timers = useRef<Partial<Record<InstructionKey, number>>>({}), feedback = useRef<Partial<Record<InstructionKey, number>>>({});
+  const branchDraftRef = useRef<string | null>(branchDraft); branchDraftRef.current = branchDraft;
+  const mounted = useRef(true);
+  const sequence = useRef<Record<InstructionKey, number>>({ "git-commit-instructions": 0, "git-pr-instructions": 0 });
+  const branchSequence = useRef(0);
+  const draftPrSequence = useRef(0);
+  const timers = useRef<Partial<Record<InstructionKey, number>>>({});
+  const feedback = useRef<Partial<Record<InstructionKey, number>>>({});
+  const branchFeedback = useRef<number | undefined>(undefined);
+  const draftPrFeedback = useRef<number | undefined>(undefined);
   const pending = useRef(new Map<InstructionKey, { value: string; promise: Promise<boolean> }>());
+  const pendingBranch = useRef<{ value: string; promise: Promise<boolean> } | null>(null);
+
   const flush = (key: InstructionKey, showState = true): Promise<boolean> => {
     window.clearTimeout(timers.current[key]); delete timers.current[key];
     const value = draft.current[key] ?? latest.current.preferences[key], before = pending.current.get(key);
@@ -42,59 +69,286 @@ export function GitSettings({ state }: { state: GitPreferencesState }) {
     pending.current.set(key, { value, promise });
     return promise;
   };
+
+  const flushBranch = (showState = true): Promise<boolean> => {
+    window.clearTimeout(branchFeedback.current);
+    const saved = latest.current.preferences["git-branch-prefix"] ?? "codex/";
+    const value = branchDraftRef.current ?? saved;
+    const before = pendingBranch.current;
+    if (before?.value === value) return before.promise;
+    if (!latest.current.instructionsReady) return Promise.resolve(false);
+    if (!before && value === saved) {
+      if (mounted.current && branchDraftRef.current !== null) {
+        branchDraftRef.current = null;
+        setBranchDraft(null);
+        setBranchStatus("idle");
+      }
+      return Promise.resolve(true);
+    }
+    const ticket = ++branchSequence.current;
+    if (showState && mounted.current) setBranchStatus("saving");
+    const promise = latest.current.save("git-branch-prefix", value).then(ok => {
+      if (!mounted.current || branchSequence.current !== ticket) return ok;
+      if (!ok) { setBranchStatus("error"); return false; }
+      if (branchDraftRef.current !== null && branchDraftRef.current !== value) {
+        setBranchStatus("idle");
+        return true;
+      }
+      branchDraftRef.current = null;
+      setBranchDraft(null);
+      setBranchStatus("saved");
+      branchFeedback.current = window.setTimeout(() => {
+        if (mounted.current && branchSequence.current === ticket) setBranchStatus("idle");
+      }, 3000);
+      return true;
+    }).finally(() => {
+      if (pendingBranch.current?.promise === promise) pendingBranch.current = null;
+    });
+    pendingBranch.current = { value, promise };
+    return promise;
+  };
+
   const change = (key: InstructionKey, value: string) => {
     draft.current = { ...draft.current, [key]: value }; setDrafts(draft.current);
     window.clearTimeout(timers.current[key]); window.clearTimeout(feedback.current[key]);
     setStatus(current => ({ ...current, [key]: "dirty" }));
     timers.current[key] = window.setTimeout(() => { void flush(key); }, 3000);
   };
+
   useEffect(() => {
     mounted.current = true;
     return () => {
       mounted.current = false;
+      window.clearTimeout(branchFeedback.current);
+      window.clearTimeout(draftPrFeedback.current);
+      if (branchDraftRef.current !== null) void flushBranch(false);
       for (const { key } of instructions) { window.clearTimeout(timers.current[key]); window.clearTimeout(feedback.current[key]); if (draft.current[key] !== null) void flush(key, false); }
     };
   }, []);
+
   useEffect(() => {
     if (!state.instructionsReady) return;
     for (const { key } of instructions) if (draft.current[key] !== null && !timers.current[key] && !pending.current.has(key) && status[key] !== "error") timers.current[key] = window.setTimeout(() => { void flush(key); }, 3000);
   }, [state.instructionsReady]);
-  return <div className="settings-scroll-container"><div className="card-section">
-    <h3>差异与提交</h3>
-    {state.error && <p role="alert" className="error-banner">{state.error}</p>}
-    <button type="button" className="secondary-btn" disabled={state.busy} onClick={async () => {
-      if (latest.current.instructionsReady && !(await Promise.all(instructions.map(item => flush(item.key)))).every(Boolean)) return;
-      await latest.current.reload();
-    }}>重新读取</button>
-    <fieldset disabled={state.busy || !state.ready} style={{ border: 0, padding: 0 }}>
-      <label className="settings-toggle-row">
-        <span className="settings-toggle-label"><span className="settings-toggle-title">禁用基于 Git 的差异</span><span className="settings-toggle-desc">Changes 仅显示本轮改动，停用未提交、已暂存、分支和提交历史差异。</span></span>
-        <input type="checkbox" checked={state.preferences["git-review-mode"] === "last-turn-only"} onChange={e => void state.save("git-review-mode", e.target.checked ? "last-turn-only" : "full")} />
-      </label>
-      <label className="settings-toggle-row">
-        <span className="settings-toggle-label"><span className="settings-toggle-title">始终强制推送</span><span className="settings-toggle-desc">执行推送时使用 --force-with-lease。</span></span>
-        <input type="checkbox" checked={state.preferences["git-always-force-push"]} onChange={e => void state.save("git-always-force-push", e.target.checked)} />
-      </label>
-      <label className="settings-toggle-row">
-        <span className="settings-toggle-label"><span className="settings-toggle-title">创建草稿 Pull Request</span><span className="settings-toggle-desc">新建 Pull Request 时默认选择草稿。</span></span>
-        <input type="checkbox" checked={state.preferences["git-create-pull-request-as-draft"]} onChange={e => void state.save("git-create-pull-request-as-draft", e.target.checked)} />
-      </label>
-    </fieldset>
-    {instructions.map(item => {
-      const value = drafts[item.key] ?? state.preferences[item.key];
-      const dirty = drafts[item.key] !== null && (value !== state.preferences[item.key] || pending.current.has(item.key));
-      return <section className="git-instructions" data-git-instruction={item.title} key={item.key}>
-        <div className="git-instructions-header"><div><h4>{item.title}</h4><p className="card-subtitle-desc">{item.subtitle}</p></div>
-          {(dirty || status[item.key] === "saving" || status[item.key] === "error") && <button type="button" className="secondary-btn-sm" disabled={!state.instructionsReady || status[item.key] === "saving"} onClick={() => void flush(item.key)}>{status[item.key] === "saving" ? "保存中…" : "保存"}</button>}
-          {!dirty && status[item.key] === "saved" && <span role="status">已保存</span>}
+
+  const savedBranchPrefix = state.preferences["git-branch-prefix"] ?? "codex/";
+  const branchValue = branchDraft ?? savedBranchPrefix;
+  const branchSaving = branchStatus === "saving";
+
+  return (
+    <div className="settings-scroll-container git-settings">
+      <div className="git-settings-top">
+        <p className="git-settings-overview">选择应用与你的 Git 代码仓库的交互方式</p>
+        {state.error && (
+          <div role="alert" className="error-banner git-settings-error-banner">
+            <span>{state.error}</span>
+            <button
+              type="button"
+              className="secondary-btn-sm"
+              disabled={state.busy}
+              onClick={async () => {
+                if (latest.current.instructionsReady) {
+                  const flushed = await Promise.all([
+                    branchDraftRef.current !== null ? flushBranch() : Promise.resolve(true),
+                    ...instructions.map(item => flush(item.key)),
+                  ]);
+                  if (!flushed.every(Boolean)) return;
+                }
+                await latest.current.reload();
+              }}
+            >
+              重新读取
+            </button>
+          </div>
+        )}
+      </div>
+
+      <div className="settings-general-card git-settings-card" role="group" aria-label="Git">
+        <div className="settings-general-row">
+          <div className="settings-general-copy">
+            <label htmlFor="git-review-mode">基于 Git 的审查</label>
+            <p id="git-review-mode-desc">关闭时，“更改”面板仅显示“最近一轮”，且不会在后台执行 Git 操作</p>
+          </div>
+          <div className="settings-general-control">
+            <input
+              id="git-review-mode"
+              type="checkbox"
+              role="switch"
+              className="git-switch"
+              aria-label="基于 Git 的审查"
+              aria-describedby="git-review-mode-desc"
+              disabled={state.busy || !state.ready}
+              checked={state.preferences["git-review-mode"] === "full"}
+              onChange={e => void state.save("git-review-mode", e.target.checked ? "full" : "last-turn-only")}
+            />
+          </div>
         </div>
-        <textarea aria-label={item.title} rows={6} placeholder={item.placeholder} value={value} disabled={!state.instructionsReady}
-          onChange={event => change(item.key, event.target.value)} onKeyDown={event => {
-            if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-            if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") { event.preventDefault(); void flush(item.key); }
-          }} />
-        {status[item.key] === "error" && <p role="alert">保存失败，草稿已保留，请重试。</p>}
-      </section>;
-    })}
-  </div></div>;
+
+        <div className="settings-general-row git-branch-prefix-row">
+          <div className="settings-general-copy">
+            <label htmlFor="git-branch-prefix">分支前缀</label>
+            <p id="git-branch-prefix-desc">ChatGPT 创建新分支时使用的前缀</p>
+            {branchStatus === "error" && <p role="alert">保存分支前缀失败，草稿已保留，请重试。</p>}
+          </div>
+          <div className="settings-general-control git-branch-prefix-control">
+            <div className="git-saved-anchor git-branch-prefix-field">
+              {branchStatus === "saved" && (
+                <>
+                  <span role="status" aria-label="分支前缀" className="git-sr-only">已保存分支前缀</span>
+                  <div aria-hidden="true" className="git-saved-tooltip">
+                    <CheckmarkIcon />
+                    <span>已保存</span>
+                  </div>
+                </>
+              )}
+              <input
+                id="git-branch-prefix"
+                type="text"
+                className="git-branch-prefix-input"
+                aria-label="分支前缀"
+                aria-describedby="git-branch-prefix-desc"
+                placeholder="codex/"
+                value={branchValue}
+                disabled={!state.instructionsReady || branchSaving}
+                onChange={event => {
+                  if (branchSaving) return;
+                  const next = event.target.value;
+                  const stored = next === savedBranchPrefix ? null : next;
+                  branchDraftRef.current = stored;
+                  setBranchDraft(stored);
+                  window.clearTimeout(branchFeedback.current);
+                  setBranchStatus("idle");
+                }}
+                onBlur={() => { void flushBranch(); }}
+                onKeyDown={event => {
+                  if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+                  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") {
+                    event.preventDefault();
+                    void flushBranch();
+                  }
+                }}
+              />
+            </div>
+          </div>
+        </div>
+
+        <div className="settings-general-row">
+          <div className="settings-general-copy">
+            <label htmlFor="git-always-force-push">始终强制推送</label>
+            <p id="git-always-force-push-desc">从 ChatGPT 推送时使用 --force-with-lease</p>
+          </div>
+          <div className="settings-general-control">
+            <input
+              id="git-always-force-push"
+              type="checkbox"
+              role="switch"
+              className="git-switch"
+              aria-label="始终强制推送"
+              aria-describedby="git-always-force-push-desc"
+              disabled={state.busy || !state.ready}
+              checked={state.preferences["git-always-force-push"]}
+              onChange={e => void state.save("git-always-force-push", e.target.checked)}
+            />
+          </div>
+        </div>
+
+        <div className="settings-general-row">
+          <div className="settings-general-copy">
+            <label htmlFor="git-create-pull-request-as-draft">创建草稿 Pull Request</label>
+            <p id="git-create-pull-request-as-draft-desc">从 ChatGPT 创建 PR 时默认使用草稿 Pull Request</p>
+          </div>
+          <div className="settings-general-control">
+            <div className="git-saved-anchor">
+              {draftPrSaved && (
+                <>
+                  <span role="status" aria-label="创建草稿 Pull Request" className="git-sr-only">已保存</span>
+                  <div aria-hidden="true" className="git-saved-tooltip">
+                    <CheckmarkIcon />
+                    <span>已保存</span>
+                  </div>
+                </>
+              )}
+              <input
+                id="git-create-pull-request-as-draft"
+                type="checkbox"
+                role="switch"
+                className="git-switch"
+                aria-label="创建草稿 Pull Request"
+                aria-describedby="git-create-pull-request-as-draft-desc"
+                disabled={state.busy || !state.ready || draftPrSaving}
+                checked={state.preferences["git-create-pull-request-as-draft"]}
+                onChange={async e => {
+                  if (draftPrSaving) return;
+                  const ticket = ++draftPrSequence.current;
+                  window.clearTimeout(draftPrFeedback.current);
+                  setDraftPrSaved(false);
+                  setDraftPrSaving(true);
+                  const ok = await state.save("git-create-pull-request-as-draft", e.target.checked);
+                  if (!mounted.current || draftPrSequence.current !== ticket) return;
+                  setDraftPrSaving(false);
+                  if (ok) {
+                    setDraftPrSaved(true);
+                    draftPrFeedback.current = window.setTimeout(() => {
+                      if (mounted.current && draftPrSequence.current === ticket) setDraftPrSaved(false);
+                    }, 3000);
+                  }
+                }}
+              />
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {instructions.map(item => {
+        const value = drafts[item.key] ?? state.preferences[item.key];
+        const dirty = drafts[item.key] !== null && (value !== state.preferences[item.key] || pending.current.has(item.key));
+        return (
+          <section className="git-instructions" data-git-instruction={item.title} key={item.key}>
+            <div className="git-instructions-header">
+              <div className="git-instructions-heading">
+                <h4>{item.title}</h4>
+                <p>{item.subtitle}</p>
+              </div>
+              <div className="git-instructions-actions">
+                {(dirty || status[item.key] === "saving" || status[item.key] === "error") && (
+                  <button
+                    type="button"
+                    className="secondary-btn-sm git-instructions-save"
+                    disabled={!state.instructionsReady || status[item.key] === "saving"}
+                    onClick={() => void flush(item.key)}
+                  >
+                    {status[item.key] === "saving" ? "保存中…" : "保存"}
+                  </button>
+                )}
+                {!dirty && status[item.key] === "saved" && (
+                  <span role="status" aria-live="polite" className="git-instructions-saved">
+                    <CheckmarkIcon />
+                    <span>已保存</span>
+                  </span>
+                )}
+              </div>
+            </div>
+            <textarea
+              aria-label={item.title}
+              rows={6}
+              placeholder={item.placeholder}
+              value={value}
+              disabled={!state.instructionsReady}
+              onChange={event => change(item.key, event.target.value)}
+              onKeyDown={event => {
+                if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+                if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") {
+                  event.preventDefault();
+                  void flush(item.key);
+                }
+              }}
+            />
+            {status[item.key] === "error" && (
+              <p role="alert" className="git-instructions-error">保存失败，草稿已保留，请重试。</p>
+            )}
+          </section>
+        );
+      })}
+    </div>
+  );
 }

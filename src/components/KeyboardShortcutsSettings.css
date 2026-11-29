@@ -1,16 +1,512 @@
-.keyboard-settings { display: flex; flex-direction: column; gap: 16px; }
-.keyboard-settings-toolbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.keyboard-settings-toolbar input { flex: 1; min-width: 160px; }
-.keyboard-settings-row { display: flex; justify-content: space-between; align-items: center; gap: 16px; min-height: 64px; border-bottom: 1px solid var(--border-subtle); padding: 12px 0; }
-.keyboard-settings-bindings { display: flex; flex-direction: column; gap: 6px; max-width: 100%; }
-.keyboard-settings-binding { display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
-.keyboard-settings-binding kbd { font-family: var(--font-sans); font-size: var(--text-sm); border: 1px solid var(--border-default); border-radius: 6px; padding: 4px 8px; color: var(--text-secondary); }
-.keyboard-settings-capture { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.keyboard-settings-capture [role="alert"] { flex-basis: 100%; color: var(--accent-red); font-size: var(--text-xs); }
-.keyboard-settings dialog { margin: auto; max-width: min(440px, calc(100vw - 32px)); padding: 24px; color: var(--text-primary); background: var(--bg-card); border: 1px solid var(--border-default); border-radius: 12px; }
-.keyboard-settings dialog p { margin: 12px 0 20px; }
-.keyboard-settings dialog::backdrop { background: rgba(0, 0, 0, .5); }
-@media (max-width: 640px) {
-  .keyboard-settings-row { flex-direction: column; align-items: stretch; gap: 8px; }
-  .keyboard-settings-binding { justify-content: flex-start; }
+.keyboard-settings {
+  container: keyboard-settings / inline-size;
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+}
+
+.keyboard-settings-page-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px 16px;
+  padding-bottom: 29px !important;
+  margin-bottom: 0 !important;
+  border-bottom: 0 !important;
+}
+
+.keyboard-settings-header-copy {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.keyboard-settings-page-header h1 {
+  margin: 0;
+  color: var(--settings-text-primary, var(--text-primary));
+  font-size: calc(28px * var(--font-ui-scale, 1));
+  line-height: 33.6px;
+  font-weight: 500;
+  letter-spacing: normal;
+}
+
+.keyboard-settings-overview {
+  margin: 4px 0 0;
+  color: var(--settings-subtitle-color, var(--text-secondary));
+  font-size: calc(14px * var(--font-ui-scale, 1));
+  font-weight: 430;
+  line-height: 24px;
+}
+
+.keyboard-reset-all-btn {
+  flex-shrink: 0;
+  height: var(--settings-control-height, 28px);
+  padding: 0 12px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: var(--settings-pill-btn-bg, var(--bg-pill));
+  color: var(--settings-text-primary, var(--text-primary));
+  font-size: calc(13px * var(--font-ui-scale, 1));
+  font-weight: 430;
+}
+
+.keyboard-reset-all-btn:hover:not(:disabled) {
+  background: var(--settings-pill-btn-hover-bg, var(--bg-pill-hover));
+}
+
+.keyboard-settings-sticky {
+  position: sticky;
+  top: -38px;
+  z-index: 5;
+  padding: 4px 0 16px;
+  background: var(--settings-canvas-bg, var(--bg-primary));
+}
+
+.keyboard-settings-search-box {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  min-height: 36px;
+  padding: 0 8px 0 14px;
+  border: 1px solid var(--settings-search-border, var(--border-default));
+  border-radius: 999px;
+  background: var(--settings-search-bg, var(--bg-primary));
+  color: var(--text-secondary);
+  box-sizing: border-box;
+}
+
+.keyboard-settings-search-box:focus-within {
+  border-color: var(--border-focus);
+}
+
+.keyboard-settings-search-icon {
+  flex-shrink: 0;
+  color: var(--text-tertiary);
+}
+
+.keyboard-settings-search-box input {
+  flex: 1 1 0;
+  min-width: 0;
+  border: 0;
+  padding: 6px 0;
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 14px;
+  line-height: 20px;
+  outline: none;
+}
+
+.keyboard-settings-search-box input::placeholder {
+  color: var(--text-tertiary);
+}
+
+.keyboard-settings-search-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.keyboard-settings-search-action:hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.keyboard-settings-keystroke-toggle[aria-pressed="true"] {
+  background: var(--bg-pill-active, var(--bg-active));
+  color: var(--text-primary);
+}
+
+.keyboard-settings-search-action:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.keyboard-settings-alert {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  margin-bottom: 16px;
+  border: 1px solid color-mix(in srgb, var(--accent-red) 35%, transparent);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--accent-red) 10%, transparent);
+  color: var(--accent-red);
+  font-size: 13px;
+}
+
+.keyboard-settings-card.settings-general-card {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.keyboard-settings-card > .settings-general-row {
+  min-height: 69px;
+  padding: var(--settings-row-padding-y, 14px) 0;
+  box-sizing: border-box;
+}
+
+.keyboard-number-control .general-preference-trigger {
+  height: var(--settings-control-height, 28px);
+  min-height: var(--settings-control-height, 28px);
+  padding: 0 12px;
+  border: 1px solid var(--settings-control-border, var(--border-default));
+  border-radius: var(--settings-control-radius, 10px);
+  background: var(--settings-control-bg, var(--bg-primary));
+  font-size: calc(13px * var(--font-ui-scale, 1));
+  box-sizing: border-box;
+}
+
+.keyboard-settings-card + .keyboard-settings-card,
+.keyboard-settings-status + .keyboard-settings-card {
+  margin-top: 0;
+  border-top: 1px solid var(--settings-divider, var(--border-subtle));
+}
+
+.keyboard-settings-status {
+  margin: 0 0 12px;
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+
+.keyboard-number-conflict {
+  display: block;
+  margin-top: 2px;
+  color: var(--text-secondary);
+}
+
+.keyboard-inline-error {
+  display: block;
+  margin-top: 2px;
+  color: var(--accent-red);
+}
+
+.keyboard-settings-rows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.keyboard-settings-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px 0;
+  min-height: 54px;
+  box-sizing: border-box;
+}
+
+.keyboard-settings-row + .keyboard-settings-row {
+  border-block-start: 1px solid var(--settings-divider, var(--border-subtle));
+}
+
+.keyboard-settings-row-main {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+}
+
+.keyboard-settings-meta {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.keyboard-settings-title {
+  color: var(--text-primary);
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 20px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.keyboard-settings-description {
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 16px;
+  overflow-wrap: anywhere;
+}
+
+.keyboard-settings-sidebar-hint {
+  display: block;
+  margin-top: 2px;
+}
+
+.keyboard-settings-bindings {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex: 0 0 auto;
+  width: min(384px, 52%);
+  max-width: 100%;
+}
+
+.keyboard-settings-binding {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 32px;
+}
+
+.keyboard-settings-binding-left {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.keyboard-settings-value {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  color: var(--text-secondary);
+  font-size: 14px;
+}
+
+.keyboard-settings-value kbd,
+.keyboard-dialog-kbd {
+  display: inline-flex;
+  align-items: center;
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  padding: 5px 8px;
+  border: 1px solid var(--settings-control-border, var(--border-subtle));
+  border-radius: 6px;
+  background: var(--settings-pill-btn-bg, var(--bg-pill));
+  color: var(--settings-text-primary, var(--text-primary));
+}
+
+.keyboard-unassigned {
+  color: var(--text-tertiary);
+  font-size: 13px;
+}
+
+.keyboard-settings-binding-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  flex-shrink: 0;
+  margin-inline-start: 8px;
+}
+
+.keyboard-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.keyboard-icon-btn:hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.keyboard-icon-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.keyboard-settings-capture {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  width: 100%;
+}
+
+.keyboard-settings-capture-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+}
+
+.keyboard-settings-capture-line input {
+  width: 144px;
+  max-width: 100%;
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--border-focus);
+  border-radius: 8px;
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 13px;
+  outline: none;
+}
+
+.keyboard-settings-capture-line input[aria-invalid="true"] {
+  border-color: var(--accent-red);
+}
+
+.keyboard-capture-cancel {
+  height: 28px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.keyboard-capture-cancel:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.keyboard-capture-conflict {
+  color: var(--accent-orange, #d97706);
+  font-size: 12px;
+  line-height: 16px;
+}
+
+.keyboard-row-error {
+  color: var(--accent-red);
+  font-size: 12px;
+  line-height: 16px;
+  text-align: end;
+}
+
+.keyboard-settings-empty {
+  margin: 0;
+  padding: 16px;
+  color: var(--text-secondary);
+  font-size: 14px;
+}
+
+.keyboard-confirm-dialog {
+  margin: auto;
+  width: min(420px, calc(100vw - 32px));
+  max-width: calc(100vw - 32px);
+  height: fit-content;
+  max-height: calc(100vh - 32px);
+  padding: 20px 24px;
+  box-sizing: border-box;
+}
+
+.keyboard-confirm-dialog::backdrop {
+  background: rgba(0, 0, 0, 0.5);
+}
+
+.keyboard-confirm-dialog h3 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.keyboard-confirm-dialog p {
+  margin: 8px 0 0;
+  font-size: 13px;
+  line-height: 19px;
+  color: var(--text-secondary);
+}
+
+.keyboard-reassign-dl {
+  margin: 10px 0 0;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 4px 16px;
+  font-size: 13px;
+  line-height: 19px;
+}
+
+.keyboard-reassign-dl dt {
+  color: var(--text-secondary);
+}
+
+.keyboard-reassign-dl dd {
+  margin: 0;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.keyboard-dialog-error {
+  margin-top: 10px !important;
+  color: var(--accent-red) !important;
+}
+
+.keyboard-dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 20px;
+}
+
+.keyboard-danger-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 32px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--accent-red, #dc2626);
+  color: #ffffff;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.keyboard-danger-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+@container keyboard-settings (max-width: 560px) {
+  .keyboard-settings-row-main {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+
+  .keyboard-settings-bindings {
+    width: 100%;
+  }
+
+  .keyboard-number-row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+
+  .keyboard-number-control {
+    justify-content: flex-start;
+    min-width: 0;
+    max-width: 100%;
+  }
 }

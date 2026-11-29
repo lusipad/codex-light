@@ -35,50 +35,73 @@ export const InboxView: React.FC<InboxViewProps> = ({
   });
 
   return (
-    <div className="full-route-view">
-      <div className="full-route-container">
-        <div className="full-route-header">
-          <div>
-            <h1 className="full-route-title">动态与收件箱</h1>
-            <p className="full-route-subtitle">
+    <div className="full-route-view" style={{ background: "var(--bg-main)", overflowX: "hidden" }}>
+      <div className="full-route-container" style={{ maxWidth: 768 }}>
+        <div className="full-route-header" style={{ flexWrap: "wrap", gap: "12px 16px" }}>
+          <div style={{ minWidth: 0 }}>
+            <h1
+              className="full-route-title"
+              style={{
+                fontSize: "calc(24px * var(--font-ui-scale, 1))",
+                fontWeight: 500,
+                lineHeight: "28.8px",
+              }}
+            >
+              动态与收件箱
+            </h1>
+            <p className="full-route-subtitle" style={{ fontSize: "calc(14px * var(--font-ui-scale, 1))", lineHeight: "22px" }}>
               查看计划任务运行报告、后台完成的会话以及待处理的审批提醒。
             </p>
           </div>
-          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-            <div className="effort-segmented-bar" style={{ minWidth: 320 }}>
-              <button
-                type="button"
-                className={`effort-segment-btn ${filter === "all" ? "active" : ""}`}
-                onClick={() => setFilter("all")}
-              >
-                全部 ({items.length})
-              </button>
-              <button
-                type="button"
-                className={`effort-segment-btn ${filter === "unread" ? "active" : ""}`}
-                onClick={() => setFilter("unread")}
-              >
-                未读 ({items.filter((i) => !i.read).length})
-              </button>
-              <button
-                type="button"
-                className={`effort-segment-btn ${filter === "automation" ? "active" : ""}`}
-                onClick={() => setFilter("automation")}
-              >
-                自动化
-              </button>
-              <button
-                type="button"
-                className={`effort-segment-btn ${filter === "approval" ? "active" : ""}`}
-                onClick={() => setFilter("approval")}
-              >
-                审批
-              </button>
+          <div style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: 8, maxWidth: "100%" }}>
+            <div
+              className="effort-segmented-bar"
+              style={{
+                display: "inline-flex",
+                flexWrap: "wrap",
+                gap: 2,
+                background: "var(--bg-pill)",
+                border: "1px solid var(--border-subtle)",
+                borderRadius: 10,
+                padding: 2,
+                margin: 0,
+              }}
+            >
+              {([
+                ["all", `全部 (${items.length})`],
+                ["unread", `未读 (${items.filter((i) => !i.read).length})`],
+                ["automation", "自动化"],
+                ["approval", "审批"],
+              ] as const).map(([key, label]) => {
+                const active = filter === key;
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    className={`effort-segment-btn ${active ? "active" : ""}`}
+                    style={{
+                      height: 26,
+                      padding: "0 10px",
+                      borderRadius: 8,
+                      fontSize: "calc(12.5px * var(--font-ui-scale, 1))",
+                      fontWeight: active ? 500 : 430,
+                      background: active ? "var(--bg-card)" : "transparent",
+                      color: active ? "var(--text-primary)" : "var(--text-secondary)",
+                      boxShadow: active ? "var(--shadow-sm)" : "none",
+                      whiteSpace: "nowrap",
+                    }}
+                    onClick={() => setFilter(key)}
+                  >
+                    {label}
+                  </button>
+                );
+              })}
             </div>
             {onNavigateScheduled && (
               <button
                 type="button"
                 className="secondary-pill-action-btn"
+                style={{ height: 28, padding: "0 12px", borderRadius: 10, background: "var(--bg-card)", borderColor: "var(--border-subtle)" }}
                 onClick={onNavigateScheduled}
                 title="查看已排期自动化任务列表"
               >
@@ -90,6 +113,7 @@ export const InboxView: React.FC<InboxViewProps> = ({
               <button
                 type="button"
                 className="secondary-pill-action-btn"
+                style={{ height: 28, padding: "0 12px", borderRadius: 10, background: "var(--bg-card)", borderColor: "var(--border-subtle)" }}
                 onClick={onMarkAllRead}
                 title="将所有通知标记为已读"
               >
@@ -101,6 +125,7 @@ export const InboxView: React.FC<InboxViewProps> = ({
               <button
                 type="button"
                 className="secondary-pill-action-btn"
+                style={{ height: 28, padding: "0 12px", borderRadius: 10, background: "var(--bg-card)", borderColor: "var(--border-subtle)" }}
                 onClick={onClearAll}
                 title="清空所有收件箱通知"
               >
@@ -112,23 +137,50 @@ export const InboxView: React.FC<InboxViewProps> = ({
         </div>
 
         {loadError && (
-          <div role="alert">
-            {loadError}
-            <button type="button" onClick={onRetryLoad}>重试读取通知</button>
+          <div
+            role="alert"
+            style={{
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: 12,
+              padding: "10px 14px",
+              borderRadius: 10,
+              border: "1px solid var(--border-subtle)",
+              color: "var(--accent-red)",
+            }}
+          >
+            <span>{loadError}</span>
+            <button
+              type="button"
+              className="secondary-pill-action-btn"
+              style={{ height: 28, padding: "0 12px", borderRadius: 10, background: "var(--bg-card)" }}
+              onClick={onRetryLoad}
+            >
+              重试读取通知
+            </button>
           </div>
         )}
         {visibleItems.length === 0 ? (
-          <div className="route-empty-state">
-            <BellIcon size={32} />
-            <h3>{filter === "unread" ? "没有未读通知" : "暂无相关通知"}</h3>
+          <div className="route-empty-state" style={{ borderTop: "1px solid var(--border-subtle)" }}>
+            <BellIcon size={28} />
+            <h3 style={{ fontWeight: 500 }}>{filter === "unread" ? "没有未读通知" : "暂无相关通知"}</h3>
             <p>当计划任务完成运行或后台会话需要你批准时，你会在此收到通知。</p>
           </div>
         ) : (
-          <div className="inbox-list">
+          <div className="inbox-list" style={{ gap: 0, borderTop: "1px solid var(--border-subtle)" }}>
             {visibleItems.map((item) => (
               <div
                 key={item.id}
                 className={`inbox-item-row ${!item.read ? "unread" : ""}`}
+                style={{
+                  background: "transparent",
+                  border: 0,
+                  borderBottom: "1px solid var(--border-subtle)",
+                  borderLeft: !item.read ? "2px solid var(--accent-blue)" : "2px solid transparent",
+                  borderRadius: 0,
+                  padding: "12px 10px",
+                }}
                 onClick={() => onSelectNotification(item)}
               >
                 <div className="inbox-item-icon">

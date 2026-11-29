@@ -10,6 +10,7 @@ export interface UsageSnapshot {
   mode: "chatgpt" | "signed-out" | "other";
   plan: string | null;
   source: "service" | "connection" | null;
+  unifiedMeter: boolean;
   groups: UsageGroup[];
   credits: UsageCredits | null;
   warning: string | null;
@@ -40,7 +41,7 @@ function credits(value: unknown, raw: boolean): UsageCredits | null {
   return { available: flag(entry[raw ? "has_credits" : "hasCredits"]), unlimited: flag(entry.unlimited), balance: text(entry.balance) };
 }
 
-export function normalizeServiceUsage(value: unknown): Pick<UsageSnapshot, "groups" | "credits" | "plan"> {
+export function normalizeServiceUsage(value: unknown): Pick<UsageSnapshot, "groups" | "credits" | "plan" | "unifiedMeter"> {
   if (value === null || typeof value !== "object" || Array.isArray(value)) throw Error("用量数据格式不可用，请重试。");
   const raw = object(value);
   const groups: UsageGroup[] = [];
@@ -49,7 +50,12 @@ export function normalizeServiceUsage(value: unknown): Pick<UsageSnapshot, "grou
     const entry = object(value), name = text(entry.limit_name);
     if (name && entry.rate_limit && typeof entry.rate_limit === "object") groups.push({ key: `additional-${index}`, name, windows: windows(entry.rate_limit, true) });
   });
-  return { groups, credits: credits(raw.credits, true), plan: text(raw.plan_type) };
+  return {
+    groups,
+    credits: credits(raw.credits, true),
+    plan: text(raw.plan_type),
+    unifiedMeter: raw.show_unified_usage_in_settings === true,
+  };
 }
 
 export function normalizeConnectionUsage(value: unknown): Pick<UsageSnapshot, "groups" | "credits"> {
@@ -75,7 +81,7 @@ export async function loadUsageSnapshot(signal: AbortSignal): Promise<UsageSnaps
   if (signal.aborted) throw Error("请求已取消");
   const base: UsageSnapshot = { mode: before.account?.type === "chatgpt" ? "chatgpt" : before.account ? "other" : "signed-out",
     plan: before.account?.type === "chatgpt" ? before.account.planType : null,
-    source: null, groups: [], credits: null, warning: null };
+    source: null, unifiedMeter: false, groups: [], credits: null, warning: null };
   if (base.mode !== "chatgpt") return base;
   const [service, connection] = await Promise.allSettled([
     (async () => { const identity = await serviceIdentity(signal); return readChatgptService("wham_usage", {}, identity, signal); })(),

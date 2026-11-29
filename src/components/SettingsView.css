@@ -1,59 +1,355 @@
-/* Official 48rem assumes a 16px root; ours is 13px. Keep this correction scoped. */
+/* 26.1120 Settings Shell Design System: pure-white canvas + 1px horizontal dividers */
+.settings-center-shell {
+  --settings-canvas-bg: var(--bg-primary, #212121);
+  --settings-sidebar-bg: var(--bg-primary, #212121);
+  --settings-sidebar-border: rgba(255, 255, 255, 0.08);
+  --settings-divider: rgba(255, 255, 255, 0.1);
+  --settings-text-primary: var(--text-primary, #ffffff);
+  --settings-subtitle-color: rgba(255, 255, 255, 0.65);
+  --settings-muted-text: rgba(255, 255, 255, 0.52);
+  --settings-nav-active-bg: rgba(255, 255, 255, 0.09);
+  --settings-nav-hover-bg: rgba(255, 255, 255, 0.05);
+  --settings-search-bg: rgba(255, 255, 255, 0.04);
+  --settings-search-border: rgba(255, 255, 255, 0.14);
+  --settings-search-focus-border: rgba(255, 255, 255, 0.24);
+  --settings-control-bg: rgba(255, 255, 255, 0.05);
+  --settings-control-hover-bg: rgba(255, 255, 255, 0.1);
+  --settings-control-border: rgba(255, 255, 255, 0.14);
+  --settings-control-height: 28px;
+  --settings-control-radius: 10px;
+  --settings-pill-btn-bg: rgba(255, 255, 255, 0.08);
+  --settings-pill-btn-hover-bg: rgba(255, 255, 255, 0.14);
+  --settings-segmented-active-bg: rgba(255, 255, 255, 0.16);
+  --settings-segmented-active-shadow: none;
+  --settings-switch-width: 32px;
+  --settings-switch-height: 20px;
+  --settings-switch-thumb: 16px;
+  --settings-switch-bg: rgba(255, 255, 255, 0.22);
+  --settings-switch-bg-hover: rgba(255, 255, 255, 0.3);
+  --settings-switch-checked: var(--accent-blue, #0285ff);
+  --settings-scrollbar-thumb: rgba(255, 255, 255, 0.16);
+  --settings-scrollbar-thumb-hover: rgba(255, 255, 255, 0.28);
+  --settings-content-max-width: 728px;
+  --settings-section-gap: 40px;
+  --settings-row-padding-y: 14px;
+  background: var(--settings-canvas-bg);
+}
+
+[data-theme="light"] .settings-center-shell {
+  --settings-canvas-bg: #ffffff;
+  --settings-sidebar-bg: #ffffff;
+  --settings-sidebar-border: rgba(26, 28, 31, 0.06);
+  --settings-divider: rgba(26, 28, 31, 0.08);
+  --settings-text-primary: rgb(26, 28, 31);
+  --settings-subtitle-color: rgba(26, 28, 31, 0.65);
+  --settings-muted-text: rgba(26, 28, 31, 0.494);
+  --settings-nav-active-bg: rgba(26, 28, 31, 0.055);
+  --settings-nav-hover-bg: rgba(26, 28, 31, 0.035);
+  --settings-search-bg: #ffffff;
+  --settings-search-border: rgba(26, 28, 31, 0.118);
+  --settings-search-focus-border: rgba(26, 28, 31, 0.18);
+  --settings-control-bg: rgba(255, 255, 255, 0.96);
+  --settings-control-hover-bg: rgba(26, 28, 31, 0.04);
+  --settings-control-border: rgba(26, 28, 31, 0.08);
+  --settings-pill-btn-bg: rgba(26, 28, 31, 0.05);
+  --settings-pill-btn-hover-bg: rgba(26, 28, 31, 0.09);
+  --settings-segmented-active-bg: #ffffff;
+  --settings-segmented-active-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+  --settings-switch-bg: rgba(26, 28, 31, 0.1);
+  --settings-switch-bg-hover: rgba(26, 28, 31, 0.16);
+  --settings-switch-checked: rgb(2, 133, 255);
+  --settings-scrollbar-thumb: rgba(26, 28, 31, 0.12);
+  --settings-scrollbar-thumb-hover: rgba(26, 28, 31, 0.24);
+}
+
+/* Content column width aligned to official 26.1120 (728px centered -> h1Left ~ 442px) */
 .settings-center-shell .settings-right-content > .panel-page-header,
 .settings-center-shell .settings-right-content > .settings-scroll-container {
   width: 100%;
-  max-width: 768px;
+  max-width: var(--settings-content-max-width);
   margin-inline: auto;
 }
 
+/* Left navigation sidebar */
 .settings-center-shell .settings-left-nav {
   position: relative;
   flex: 0 0 calc(var(--sidebar-width, 340px) - var(--nav-rail-width));
+  width: calc(var(--sidebar-width, 340px) - var(--nav-rail-width));
   min-height: 0;
+  padding: 11px 8px 12px;
+  border-right: 1px solid var(--settings-sidebar-border);
+  background: var(--settings-sidebar-bg);
   overflow: hidden;
 }
-.settings-left-nav > .sidebar-resize-handle { right: 0; }
-.settings-center-shell .settings-nav-title { margin: 0 8px 12px; font-size: 14px; font-weight: 500; }
-.settings-center-shell .settings-search-box { flex-shrink: 0; }
-.settings-center-shell .settings-search-box input { width: 0; min-width: 0; }
-.settings-center-shell .settings-search-box > button { display: flex; border: 0; padding: 0; background: transparent; color: inherit; }
-.settings-center-shell .settings-nav-groups { min-height: 0; flex: 1; overflow-y: auto; gap: 16px; padding-block: 4px 8px; }
-.settings-center-shell .settings-nav-item { gap: 8px; padding-inline: 8px; border-radius: 10px; font-weight: 400; }
-.settings-center-shell .settings-nav-item > svg { flex-shrink: 0; }
-.settings-center-shell .settings-nav-item > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.settings-center-shell .settings-search-empty { padding: 8px; margin: 0; color: var(--text-secondary); }
-.settings-center-shell .settings-right-content { min-width: 0; padding: 20px; scrollbar-gutter: stable; }
+
+.settings-left-nav > .sidebar-resize-handle {
+  right: 0;
+}
+
+.settings-center-shell .settings-nav-title {
+  margin: 0 8px 11px;
+  color: var(--settings-text-primary);
+  font-size: calc(18px * var(--font-ui-scale, 1));
+  font-weight: 600;
+  line-height: 24px;
+}
+
+/* Pill search box */
+.settings-center-shell .settings-search-box {
+  flex-shrink: 0;
+  height: 32px;
+  margin-bottom: 12px;
+  padding: 0 12px;
+  gap: 8px;
+  border: 1px solid var(--settings-search-border);
+  border-radius: 9999px;
+  background: var(--settings-search-bg);
+  color: var(--settings-muted-text);
+  transition: border-color 120ms ease;
+}
+
+.settings-center-shell .settings-search-box:focus-within {
+  border-color: var(--settings-search-focus-border);
+}
+
+.settings-center-shell .settings-search-box input {
+  width: 0;
+  min-width: 0;
+  font-size: calc(13px * var(--font-ui-scale, 1));
+  font-weight: 430;
+  line-height: 20px;
+}
+
+.settings-center-shell .settings-search-box input:focus-visible {
+  outline: none;
+}
+
+.settings-center-shell .settings-search-box input::placeholder {
+  color: var(--settings-muted-text);
+}
+
+.settings-center-shell .settings-search-box > button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  padding: 0;
+  border-radius: 9999px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.settings-center-shell .settings-search-box > button:focus-visible {
+  outline: 1.5px solid var(--settings-search-focus-border);
+  outline-offset: 2px;
+}
+
+/* Navigation groups & subtle overlay-like scrollbar */
+.settings-center-shell .settings-nav-groups {
+  min-height: 0;
+  flex: 1;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 2px 2px 12px 0;
+  scrollbar-width: thin;
+  scrollbar-color: var(--settings-scrollbar-thumb) transparent;
+}
+
+.settings-center-shell .settings-nav-groups::-webkit-scrollbar,
+.settings-center-shell .settings-right-content::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+.settings-center-shell .settings-right-content::-webkit-scrollbar {
+  width: 10px;
+}
+
+.settings-center-shell .settings-nav-groups::-webkit-scrollbar-track,
+.settings-center-shell .settings-right-content::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.settings-center-shell .settings-nav-groups::-webkit-scrollbar-thumb,
+.settings-center-shell .settings-right-content::-webkit-scrollbar-thumb {
+  border: 2px solid transparent;
+  border-radius: 999px;
+  background-clip: content-box;
+  background-color: var(--settings-scrollbar-thumb);
+}
+
+.settings-center-shell .settings-nav-groups::-webkit-scrollbar-thumb:hover,
+.settings-center-shell .settings-right-content::-webkit-scrollbar-thumb:hover {
+  background-color: var(--settings-scrollbar-thumb-hover);
+}
+
+.settings-center-shell .settings-nav-groups::-webkit-scrollbar-button,
+.settings-center-shell .settings-right-content::-webkit-scrollbar-button {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+.settings-center-shell .settings-nav-group {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.settings-center-shell .settings-nav-group-title {
+  padding: 0 8px 4px;
+  color: var(--settings-muted-text);
+  font-size: calc(14px * var(--font-ui-scale, 1));
+  font-weight: 500;
+  line-height: 21px;
+  text-transform: none;
+  letter-spacing: 0;
+}
+
+.settings-center-shell .settings-nav-item {
+  height: 30px;
+  gap: 8px;
+  padding: 5px 8px;
+  border-radius: 10px;
+  color: var(--settings-text-primary);
+  font-size: calc(13px * var(--font-ui-scale, 1));
+  font-weight: 400;
+  line-height: 18.5714px;
+}
+
+.settings-center-shell .settings-nav-item:hover {
+  background: var(--settings-nav-hover-bg);
+  color: var(--settings-text-primary);
+}
+
+.settings-center-shell .settings-nav-item.active {
+  background: var(--settings-nav-active-bg);
+  color: var(--settings-text-primary);
+  font-weight: 400;
+}
+
+.settings-center-shell .settings-nav-item > svg {
+  flex-shrink: 0;
+  color: var(--settings-text-primary);
+}
+
+.settings-center-shell .settings-nav-item > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Official 26.1120 Profile nav item: green circular badge + trailing external arrow */
+.settings-center-shell .settings-nav-profile-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #10a37f;
+  color: #ffffff;
+}
+
+.settings-center-shell .settings-nav-profile-badge > svg {
+  width: 12px;
+  height: 12px;
+  color: #ffffff;
+}
+
+.settings-center-shell .settings-nav-external-arrow {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  margin-inline-start: auto;
+  color: var(--settings-muted-text);
+  opacity: 0.7;
+}
+
+.settings-center-shell .settings-search-empty {
+  padding: 8px;
+  margin: 0;
+  color: var(--settings-subtitle-color);
+  font-size: calc(13px * var(--font-ui-scale, 1));
+}
+
+/* Right content pane: h1Top = 36px (titlebar) + 38px = 74px, h1Left ~ 441px */
+.settings-center-shell .settings-right-content {
+  min-width: 0;
+  padding: 38px 20px 48px;
+  border-radius: 10px 0 0 0;
+  background: var(--settings-canvas-bg);
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+  scrollbar-color: var(--settings-scrollbar-thumb) transparent;
+}
 
 .settings-center-shell .settings-right-content > .panel-page-header {
   border-bottom: 0;
-  padding-bottom: 0;
+  padding: 0;
+  margin: 0 auto 33px;
 }
 
 .settings-center-shell .panel-page-header h1 {
   margin: 0;
-  color: var(--text-primary);
-  font-size: calc(32px * var(--font-ui-scale, 1));
-  line-height: 1.1875;
-  font-weight: 600;
-  letter-spacing: -.025em;
+  color: var(--settings-text-primary);
+  font-size: calc(28px * var(--font-ui-scale, 1));
+  line-height: 33.6px;
+  font-weight: 500;
+  letter-spacing: normal;
+}
+
+.settings-center-shell .panel-page-header .card-subtitle-desc {
+  margin: 4px 0 0;
+  color: var(--settings-subtitle-color);
+  font-size: calc(14px * var(--font-ui-scale, 1));
+  font-weight: 430;
+  line-height: 24px;
+}
+
+.settings-center-shell .panel-page-header .card-subtitle-desc a {
+  color: var(--settings-switch-checked);
+  text-decoration: none;
+}
+
+.settings-center-shell .panel-page-header .card-subtitle-desc a:hover {
+  text-decoration: underline;
 }
 
 .settings-center-shell .settings-general-content,
 .settings-center-shell .settings-appearance-content {
-  gap: 40px;
+  gap: var(--settings-section-gap);
 }
 
-.settings-general-group {
+/* Shared 26.1120 flat section + 1px divider structure */
+.settings-general-group,
+.settings-flat-section {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 0;
 }
 
 .settings-center-shell .settings-general-group > h3,
-.settings-center-shell .settings-appearance-content > .card-section > h3 {
+.settings-center-shell .settings-flat-section > h3,
+.settings-center-shell .settings-flat-header,
+.settings-center-shell .settings-appearance-content > .card-section > h3,
+.settings-center-shell .settings-general-content > .card-section > h3 {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 46px;
   margin: 0;
-  font-size: 14px;
+  padding: 0 0 6px;
+  border-bottom: 1px solid var(--settings-divider);
+  color: var(--settings-text-primary);
+  font-size: calc(14px * var(--font-ui-scale, 1));
   font-weight: 500;
+  line-height: 21px;
 }
 
 .settings-center-shell .settings-general-content > .card-section,
@@ -63,6 +359,65 @@
   border-radius: 0;
   background: transparent;
   box-shadow: none;
+  gap: 0;
+}
+
+/* Experimental features flat rows inside general settings */
+.settings-center-shell .settings-general-content > .card-section > p[role="status"],
+.settings-center-shell .settings-general-content > .card-section > p {
+  margin: 12px 0 0;
+  color: var(--text-secondary);
+  font-size: calc(13px * var(--font-ui-scale, 1));
+  line-height: 18px;
+}
+
+.settings-center-shell .settings-general-content > .card-section > .settings-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  min-height: 69px;
+  padding: var(--settings-row-padding-y) 0;
+  border-bottom: 1px solid var(--settings-divider);
+}
+
+.settings-center-shell .settings-general-content > .card-section > .settings-row > div:first-child {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.settings-center-shell .settings-general-content > .card-section > .settings-row strong {
+  color: var(--text-primary);
+  font-size: calc(14px * var(--font-ui-scale, 1));
+  font-weight: 500;
+  line-height: 20px;
+}
+
+.settings-center-shell .settings-general-content > .card-section > .settings-row .card-subtitle-desc {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: calc(13px * var(--font-ui-scale, 1));
+  font-weight: 400;
+  line-height: 18px;
+}
+
+.settings-center-shell .settings-general-content > .card-section > .secondary-btn {
+  align-self: flex-start;
+  height: var(--settings-control-height);
+  margin-top: 14px;
+  padding: 0 12px;
+  border: 1px solid var(--settings-control-border);
+  border-radius: var(--settings-control-radius);
+  background: var(--settings-control-bg);
+  color: var(--text-primary);
+  font-size: calc(13px * var(--font-ui-scale, 1));
+  font-weight: 400;
+}
+
+.settings-center-shell .settings-general-content > .card-section > .secondary-btn:not(:disabled):hover {
+  background: var(--settings-control-hover-bg);
 }
 
 .settings-general-group > .form-field {
@@ -70,7 +425,8 @@
   grid-template-columns: minmax(0, 1fr) minmax(160px, auto);
   align-items: center;
   gap: 4px 24px;
-  padding-block: 12px;
+  padding-block: var(--settings-row-padding-y);
+  border-bottom: 1px solid var(--settings-divider);
 }
 
 .settings-general-group > .form-field > label,
@@ -95,40 +451,82 @@
   grid-row: 1 / span 2;
   justify-self: end;
   display: inline-flex;
+  align-items: center;
 }
 
 .terminal-location-options {
   gap: 2px;
 }
 
-.bottom-panel-launcher-setting .switch-control {
-  width: 32px;
-  height: 20px;
+/* Unified 32x20px switch control across all settings pages */
+.settings-center-shell .switch-control {
+  position: relative;
+  display: inline-block;
+  width: var(--settings-switch-width);
+  height: var(--settings-switch-height);
+  flex-shrink: 0;
 }
 
-.bottom-panel-launcher-setting input:not(:checked) + .switch-slider {
-  background: color-mix(in srgb, var(--text-primary) 10%, transparent);
+.settings-center-shell .switch-control input {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  width: var(--settings-switch-width);
+  height: var(--settings-switch-height);
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
 }
 
-.bottom-panel-launcher-setting .switch-slider::before {
+.settings-center-shell .switch-control input:disabled {
+  cursor: default;
+}
+
+.settings-center-shell .switch-slider {
+  border-radius: 9999px;
+  background: var(--settings-switch-bg);
+  transition: background-color 150ms ease-out;
+}
+
+.settings-center-shell .switch-control:hover input:not(:disabled):not(:checked) + .switch-slider {
+  background: var(--settings-switch-bg-hover);
+}
+
+.settings-center-shell .switch-slider::before {
   top: 2px;
   left: 2px;
+  bottom: auto;
+  width: var(--settings-switch-thumb);
+  height: var(--settings-switch-thumb);
+  background: #ffffff;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.18);
+  transition: transform 150ms ease-out;
 }
 
-.bottom-panel-launcher-setting input:checked + .switch-slider::before {
+.settings-center-shell .switch-control input:checked + .switch-slider {
+  background: var(--settings-switch-checked);
+}
+
+.settings-center-shell .switch-control input:checked + .switch-slider::before {
   transform: translateX(12px);
 }
 
-.bottom-panel-launcher-setting input:focus-visible + .switch-slider {
+.settings-center-shell .switch-control input:disabled + .switch-slider {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.settings-center-shell .switch-control input:focus-visible + .switch-slider {
   outline: 2px solid var(--border-focus);
   outline-offset: 3px;
 }
 
 .terminal-location-options > button {
-  min-height: 28px;
+  min-height: 24px;
+  height: 24px;
   padding: 0 10px;
   border: 0;
-  border-radius: 6px;
+  border-radius: 999px;
   color: var(--text-secondary);
   background: transparent;
   cursor: pointer;
@@ -137,14 +535,97 @@
 .terminal-location-options > button:hover,
 .terminal-location-options > button[aria-pressed="true"] {
   color: var(--text-primary);
-  background: var(--bg-hover);
+  background: var(--settings-segmented-active-bg);
 }
 
 .terminal-location-options > button[aria-disabled="true"] {
   cursor: default;
 }
 
+/* Full access confirmation modal */
+.settings-confirm-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: rgba(0, 0, 0, 0.45);
+}
+
+.settings-confirm-dialog {
+  width: 100%;
+  max-width: 440px;
+  padding: 20px 24px;
+  border: 1px solid var(--settings-control-border, var(--border-default));
+  border-radius: 16px;
+  background: var(--settings-canvas-bg, var(--bg-primary));
+  color: var(--text-primary);
+  box-shadow: var(--shadow-lg);
+}
+
+.settings-confirm-dialog h4 {
+  margin: 0 0 8px;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 22px;
+  color: var(--text-primary);
+}
+
+.settings-confirm-dialog p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--text-secondary);
+}
+
+.settings-confirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 20px;
+}
+
+.settings-confirm-cancel,
+.settings-confirm-submit {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 32px;
+  padding: 0 14px;
+  border-radius: 999px;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.settings-confirm-cancel {
+  border: 1px solid var(--settings-control-border, var(--border-default));
+  background: var(--settings-control-bg, transparent);
+  color: var(--text-primary);
+}
+
+.settings-confirm-cancel:hover {
+  background: var(--settings-control-hover-bg, var(--bg-hover));
+}
+
+.settings-confirm-submit {
+  border: 0;
+  background: var(--settings-switch-checked, #0285ff);
+  color: #ffffff;
+}
+
+.settings-confirm-submit:hover {
+  filter: brightness(0.95);
+}
+
 @media (max-width: 680px) {
+  .settings-center-shell .settings-right-content {
+    padding: 24px 16px 36px;
+  }
+
   .settings-general-group > .form-field {
     grid-template-columns: minmax(0, 1fr);
   }

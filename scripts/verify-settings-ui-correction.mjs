@@ -90,6 +90,10 @@ test('New sections begin at the top without resetting scroll for a blocked chang
 });
 test('General keeps real external-open and Enter consumers without debug/reset cards', () => {
   const page = mount('general-settings'); assert.ok(page.child('GeneralOpenPreferences'));
+  assert.ok(page.child('GeneralPermissionsSection'), '26.1120 renders Permissions section at top of General');
+  assert.equal(page.child('GeneralPermissionsSection').props.cwd, 'D:/isolated');
+  assert.equal(page.child('GeneralPermissionsSection').props.accountIdentity, 'isolated-account');
+  assert.equal(content(page.by(n => n.props.className === 'card-subtitle-desc')), '设置应用语言和其他偏好');
   assert.equal(content(page.by(n => n.props.id === 'general-preferences-heading')), '常规');
   assert.equal(page.all().filter(n => n.props.className === 'settings-general-card').length, 2);
   const rowOrder = page.all().filter(n => ['show-context-window-usage', 'composer-enter-behavior', 'follow-up-mode'].includes(n.props.id));
@@ -104,9 +108,10 @@ test('General keeps real external-open and Enter consumers without debug/reset c
   assert.deepEqual(page.calls, [], 'confirmed same selection must not repeat the write');
   buttons[0].props.onClick();
   assert.deepEqual(page.calls.at(-1), ['follow-up', 'queue']);
-  assert.equal(page.child('NotificationSettings')?.props.state, page.props.notificationState, 'local notification group belongs in General');
-  assert.equal(mount('notifications').child('NotificationSettings'), undefined, 'account notification route cannot reuse local preferences');
-  assert.ok(mount('notifications').child('AccountNotificationSettings'), 'account notification route delegates its own remote settings');
+  assert.equal(page.child('NotificationSettings'), undefined, '26.1120 moved local desktop notifications out of General');
+  const notificationsPage = mount('notifications');
+  assert.equal(notificationsPage.child('NotificationSettings')?.props.state, notificationsPage.props.notificationState, '26.1120 renders local desktop notifications inside Notifications');
+  assert.ok(notificationsPage.child('AccountNotificationSettings'), 'notifications route also renders account notification settings');
   const remote = mount('notifications');
   assert.equal(remote.child('AccountNotificationSettings').props.connected, true);
   remote.props.appServerStatus = { ...remote.props.appServerStatus, connected: false }; remote.render();
@@ -147,15 +152,18 @@ test('Search has official semantics, scoped find, clear and empty-result feedbac
   page.by(n => n.props['aria-label'] === '清除设置搜索').props.onClick(); page.render();
   assert.equal(page.by(n => n.props.role === 'searchbox').props.value, ''); assert.equal(focused, 2);
   search.props.onChange({ target: { value: '提示音' } }); page.render();
-  assert.deepEqual(page.all().filter(n => n.props['data-settings-panel-slug']).map(n => n.props['data-settings-panel-slug']), ['general-settings'], 'local sound search leads to its actual General group');
+  assert.deepEqual(page.all().filter(n => n.props['data-settings-panel-slug']).map(n => n.props['data-settings-panel-slug']), ['notifications'], 'local sound search leads to Notifications');
 });
 test('Navigation uses current official Chinese and preserves all routes plus aliases', () => {
   const page = mount('appearance');
   const groupTitles = page.all().filter(n => n.props.className === 'settings-nav-group-title').map(content);
-  assert.deepEqual(groupTitles, ['个人', '集成', '编码']);
-  for (const label of ['常规', '通知', '导入', '外观', '个性化', '虚拟宠物', '语音', 'Git', '环境', '连接', '云端偏好设置', 'Codex 云端']) {
+  assert.deepEqual(groupTitles, ['个人资料', '账户', '应用', '数据与隐私', '集成', '编码']);
+  for (const label of ['个人资料', '账户', '使用情况和计费', '常规', '外观', '通知', '语音', '配置', '个性化', '虚拟宠物', '键盘快捷键', '导入', '已归档的聊天', '存储空间', 'Git', '环境', '连接', '云端偏好设置', 'Codex 云端']) {
     assert.ok(page.by(n => n.type === 'button' && content(n) === label), label);
   }
+  const profileButton = page.by(n => n.props['data-settings-panel-slug'] === 'profile');
+  assert.ok(nodes(profileButton).some(n => n.props.className === 'settings-nav-profile-badge'), 'profile nav item has green badge slot');
+  assert.ok(nodes(profileButton).some(n => n.props.className === 'settings-nav-external-arrow'), 'profile nav item has external arrow indicator');
   assert.equal(page.all().filter(n => /settings-nav-item/.test(n.props.className ?? '')).length, slugs.length);
   const search = page.by(n => n.type === 'input'); search.props.onChange({ target: { value: 'git' } }); page.render();
   assert.ok(page.all().filter(n => /settings-nav-item/.test(n.props.className ?? '')).length < slugs.length);
@@ -176,14 +184,76 @@ test('Dedicated state, service scopes and navigation guards survive wrapper corr
   assert.equal(profile.calls.length, 0);
 });
 test('Grouped navigation arrows activate adjacent visible buttons without wrapping', () => {
-  const page = mount('general-settings'); const nav = page.by(n => n.props.className === 'settings-nav-groups');
+  const page = mount('profile'); const nav = page.by(n => n.props.className === 'settings-nav-groups');
   const sequence = page.all().filter(n => /settings-nav-item/.test(n.props.className ?? ''));
   const activated = []; const buttons = sequence.map((node, index) => ({ focus: () => activated.push(['focus', index]), click: () => node.props.onClick() }));
   let prevented = 0;
   const event = (key, index) => ({ key, nativeEvent: {}, preventDefault: () => prevented++, target: { closest: () => buttons[index] }, currentTarget: { querySelectorAll: () => buttons } });
-  nav.props.onKeyDown(event('ArrowDown', 0)); page.render(); assert.ok(page.child('AccountNotificationSettings')); assert.deepEqual(activated, [['focus', 1]]);
-  nav.props.onKeyDown(event('ArrowUp', 0)); page.render(); assert.equal(page.child('NotificationSettings'), undefined); assert.equal(activated.length, 1);
-  nav.props.onKeyDown(event('Tab', 0)); assert.equal(prevented, 2);
+  nav.props.onKeyDown(event('ArrowDown', 0)); page.render(); assert.ok(page.child('AccountSettings')); assert.deepEqual(activated, [['focus', 1]]);
+  nav.props.onKeyDown(event('ArrowUp', 0)); page.render(); assert.equal(activated.length, 1);
+  nav.props.onKeyDown(event('ArrowUp', 1)); page.render(); assert.equal(page.child('AccountSettings'), undefined); assert.ok(page.child('ProfileSettings')); assert.deepEqual(activated, [['focus', 1], ['focus', 0]]);
+  const appearanceIdx = sequence.findIndex(n => n.props['data-settings-panel-slug'] === 'appearance');
+  nav.props.onKeyDown(event('ArrowDown', appearanceIdx)); page.render(); assert.ok(page.child('NotificationSettings')); assert.ok(page.child('AccountNotificationSettings'));
+  nav.props.onKeyDown(event('Tab', 0)); assert.equal(prevented, 4);
+});
+test('GeneralPermissionsSection binds Full access to real sandbox_mode with confirmation modal', () => {
+  const openSource = fs.readFileSync('src/components/GeneralOpenPreferences.tsx', 'utf8');
+  const openCode = ts.transpileModule(openSource, { compilerOptions: {
+    target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.React, esModuleInterop: true,
+  } }).outputText;
+  const hooks = [], changes = []; let cursor = 0, tree, updated = 0, reloaded = 0;
+  const react = { Fragment: 'fragment', createElement: (type, props, ...items) => ({ type, props: props ?? {}, children: items.flat(Infinity) }),
+    useState(initial) { const i = cursor++; if (!(i in hooks)) hooks[i] = typeof initial === 'function' ? initial() : initial;
+      return [hooks[i], value => { hooks[i] = typeof value === 'function' ? value(hooks[i]) : value; }]; },
+    useRef(value) { return hooks[cursor++] ??= { current: value }; },
+    useEffect() {},
+  };
+  let sandboxValue = 'workspace-write', lockedReason = null, loadError = null, allowFull = true;
+  const agentConfig = () => ({
+    fields: [{ key: 'sandbox_mode', value: sandboxValue, disabled: Boolean(lockedReason), lockedReason,
+      options: allowFull ? [{ value: 'read-only', label: '只读' }, { value: 'workspace-write', label: '工作空间写入' }, { value: 'danger-full-access', label: '完整访问权限' }]
+        : [{ value: 'read-only', label: '只读' }, { value: 'workspace-write', label: '工作空间写入' }] }],
+    loading: false, pendingKey: null, errors: loadError ? { _load: loadError } : {},
+    async change(key, value) { changes.push([key, value]); sandboxValue = value; return true; },
+    reload() { reloaded++; },
+  });
+  const mod = { exports: {} };
+  vm.runInNewContext(openCode, { exports: mod.exports, require(name) {
+    if (name === 'react') return react;
+    if (name === '../agentConfiguration') return { useAgentConfiguration: agentConfig };
+    if (name === '../bridge') return { isTauriRuntime: () => false, tauriInvoke: async () => null };
+    return {};
+  } });
+  const render = () => { cursor = 0; tree = mod.exports.GeneralPermissionsSection({ cwd: 'D:/isolated', accountIdentity: 'u1', onConfigUpdated: () => { updated++; } }); return tree; };
+  const all = () => nodes(tree);
+  render();
+  const def = all().find(n => n.props.id === 'general-default-permissions');
+  assert.equal(def.props.checked, true); assert.equal(def.props.disabled, true);
+  const full = () => all().find(n => n.props.id === 'general-full-access');
+  assert.equal(full().props.checked, false); assert.equal(full().props.disabled, false);
+  // Toggling ON opens confirmation dialog without writing yet.
+  full().props.onChange({ target: { checked: true } }); render();
+  assert.equal(changes.length, 0);
+  assert.ok(all().find(n => n.props.role === 'dialog' && content(n).includes('要启用完整访问权限吗？')));
+  // Cancel closes without writing.
+  all().find(n => n.type === 'button' && content(n) === '取消').props.onClick(); render();
+  assert.equal(all().find(n => n.props.role === 'dialog'), undefined); assert.equal(changes.length, 0);
+  // Re-open and confirm writes danger-full-access.
+  full().props.onChange({ target: { checked: true } }); render();
+  all().find(n => n.type === 'button' && content(n) === '确认').props.onClick(); render();
+  assert.deepEqual(changes.at(-1), ['sandbox_mode', 'danger-full-access']);
+  assert.equal(full().props.checked, true);
+  // Toggling OFF writes workspace-write directly.
+  full().props.onChange({ target: { checked: false } }); render();
+  assert.deepEqual(changes.at(-1), ['sandbox_mode', 'workspace-write']);
+  assert.equal(full().props.checked, false);
+  // Restricted requirements disable full-access toggle.
+  allowFull = false; render();
+  assert.equal(full().props.disabled, true);
+  // Load error shows retry button.
+  allowFull = true; loadError = '读取失败'; render();
+  const retry = all().find(n => n.type === 'button' && content(n) === '重试');
+  assert.ok(retry); retry.props.onClick(); assert.equal(reloaded, 1);
 });
 let failed = 0;
 for (const [name, run] of cases) { try { run(); console.log(`PASS ${name}`); } catch (error) { failed++; console.error(`FAIL ${name}: ${error.message}`); } }

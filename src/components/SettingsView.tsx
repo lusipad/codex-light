@@ -35,14 +35,14 @@ import { AppearanceSettings } from "./AppearanceSettings";
 import { KeyboardShortcutsSettings } from "./KeyboardShortcutsSettings";
 import type { KeyboardPreferencesState } from "../keyboardPreferences";
 import type { AppearanceState } from "../appearancePreferences";
-import { GeneralOpenPreferences, type BottomPanelLauncherPreference } from "./GeneralOpenPreferences";
+import { GeneralOpenPreferences, GeneralPermissionsSection, type BottomPanelLauncherPreference } from "./GeneralOpenPreferences";
 import { GeneralPreferenceSelect } from "./GeneralPreferenceSelect";
 import { SidebarResizeHandle } from "./SidebarResizeHandle";
 import { SettingsNavIcon } from "./SettingsNavIcon";
 import "./SettingsView.css";
 import type { ComposerEnterBehavior, FollowUpMode } from "../composerPreferences";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Search, X, Settings } from "lucide-react";
+import { ArrowUpRight, Search, X, Settings } from "lucide-react";
 import { isTauriRuntime, tauriInvoke } from "../bridge";
 import { AccountSettings } from "./AccountSettings";
 import { UsageSettings } from "./UsageSettings";
@@ -58,22 +58,37 @@ const SETTINGS_NAV_GROUPS: Array<{
   items: Array<{ slug: SettingsSectionSlug; label: string; keywords: string }>;
 }> = [
   {
-    groupTitle: "个人",
+    groupTitle: "个人资料",
     items: [
-      { slug: "general-settings", label: "常规", keywords: "general editor notification sleep desktop toast sound 本地通知 轮次完成 权限 问题 Dot 提示音" },
-      { slug: "notifications", label: "通知", keywords: "notifications account ChatGPT 账户通知" },
-      { slug: "import", label: "导入", keywords: "import cursor vscode windsurf claude 导入" },
       { slug: "profile", label: "个人资料", keywords: "profile avatar username bio 个人 资料" },
-      { slug: "appearance", label: "外观", keywords: "appearance theme font color" },
+    ],
+  },
+  {
+    groupTitle: "账户",
+    items: [
       { slug: "account", label: "账户", keywords: "account login logout email 账户 登录 退出 邮箱" },
-      { slug: "archived-chats", label: "已归档的聊天", keywords: "archived chats history restore 归档" },
-      { slug: "voice", label: "语音", keywords: "voice dictation microphone 语音 听写" },
-      { slug: "storage", label: "存储", keywords: "storage disk cache worktree 存储 磁盘" },
-      { slug: "agent", label: "配置", keywords: "agent model provider reasoning approval sandbox verbosity web_search instructions 模型 推理 审批 沙盒 指令" },
-      { slug: "personalization", label: "个性化", keywords: "personalization tone instructions" },
-      { slug: "pets", label: "虚拟宠物", keywords: "pets companion mini widget 宠物" },
-      { slug: "keyboard-shortcuts", label: "键盘快捷键", keywords: "shortcuts keybindings hotkeys" },
       { slug: "usage", label: "使用情况和计费", keywords: "usage plan billing rate limit quota credits 用量 计划 额度 计费" },
+    ],
+  },
+  {
+    groupTitle: "应用",
+    items: [
+      { slug: "general-settings", label: "常规", keywords: "general editor permissions full access default permissions sandbox shell open target 常规 权限 完整访问权限 默认权限 编辑器" },
+      { slug: "appearance", label: "外观", keywords: "appearance theme font color 外观 主题 字体 颜色" },
+      { slug: "notifications", label: "通知", keywords: "notifications account ChatGPT 账户通知 desktop toast sound 本地通知 桌面通知 轮次完成 权限 问题 Dot 提示音" },
+      { slug: "voice", label: "语音", keywords: "voice dictation microphone 语音 听写" },
+      { slug: "agent", label: "配置", keywords: "agent model provider reasoning approval sandbox verbosity web_search instructions 模型 推理 审批 沙盒 指令" },
+      { slug: "personalization", label: "个性化", keywords: "personalization tone instructions 个性化" },
+      { slug: "pets", label: "虚拟宠物", keywords: "pets companion mini widget 宠物 智能伙伴" },
+      { slug: "keyboard-shortcuts", label: "键盘快捷键", keywords: "shortcuts keybindings hotkeys 快捷键" },
+    ],
+  },
+  {
+    groupTitle: "数据与隐私",
+    items: [
+      { slug: "import", label: "导入", keywords: "import cursor vscode windsurf claude 导入" },
+      { slug: "archived-chats", label: "已归档的聊天", keywords: "archived chats history restore 归档" },
+      { slug: "storage", label: "存储空间", keywords: "storage disk cache worktree 存储 存储空间 磁盘" },
     ],
   },
   {
@@ -89,7 +104,7 @@ const SETTINGS_NAV_GROUPS: Array<{
     groupTitle: "编码",
     items: [
       { slug: "hooks-settings", label: "钩子", keywords: "hooks hooks.json preToolUse postToolUse stop 运行 实时 生命周期 挂钩" },
-      { slug: "connections", label: "连接", keywords: "connections mcp servers" },
+      { slug: "connections", label: "连接", keywords: "connections mcp servers 连接" },
       { slug: "cloud-settings", label: "云端偏好设置", keywords: "cloud preferences environments diff branch 云端" },
       { slug: "codex-cloud", label: "Codex 云端", keywords: "cloud environments personal vault 云端 环境 保险库" },
       { slug: "code-review", label: "代码审查", keywords: "code review pr mr diff severity 审查 评审" },
@@ -259,7 +274,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   }, [navSearch]);
 
   return (
-    <div className="settings-center-shell" onKeyDown={event => {
+    <div className="settings-center-shell" data-settings-panel="true" onKeyDown={event => {
       if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
       if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "f") {
         event.preventDefault();
@@ -268,12 +283,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         searchInputRef.current?.select();
       }
     }}>
-      {/* Settings navigation uses the current official grouping for existing routes. */}
+      {/* Settings navigation uses the official 26.1120 6-group hierarchy for existing routes. */}
       <aside className="settings-left-nav" aria-label="设置">
         <SidebarResizeHandle contextual onError={onNotify} />
         <h2 className="settings-nav-title">设置</h2>
         <div className="settings-search-box">
-          <Search size={13} />
+          <Search size={14} aria-hidden="true" />
           <input
             type="text"
             role="searchbox"
@@ -316,7 +331,22 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   aria-current={activeSection === item.slug ? "page" : undefined}
                   onClick={() => setActiveSection(item.slug)}
                 >
-                  <SettingsNavIcon slug={item.slug} active={activeSection === item.slug} fallback={Settings} /><span>{item.label}</span>
+                  {item.slug === "profile" ? (
+                    <>
+                      <span className="settings-nav-profile-badge">
+                        <SettingsNavIcon slug={item.slug} active={activeSection === item.slug} fallback={Settings} />
+                      </span>
+                      <span>{item.label}</span>
+                      <span className="settings-nav-external-arrow" aria-hidden="true">
+                        <ArrowUpRight size={13} />
+                      </span>
+                    </>
+                  ) : (
+                    <>
+                      <SettingsNavIcon slug={item.slug} active={activeSection === item.slug} fallback={Settings} />
+                      <span>{item.label}</span>
+                    </>
+                  )}
                 </button>
               ))}
             </div>
@@ -327,13 +357,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
       {/* Right Content Pane */}
       <div className="settings-right-content" ref={contentRef}>
-        {activeSection !== "codex-cloud" && activeSection !== "plugins-settings" && activeSection !== "appshots" && <div className="panel-page-header">
+        {activeSection !== "codex-cloud" && activeSection !== "plugins-settings" && activeSection !== "appshots" && activeSection !== "keyboard-shortcuts" && <div className="panel-page-header">
           <div>
             <h1>
               {activeSection === "storage" ? "存储空间" : SETTINGS_NAV_GROUPS.flatMap((g) => g.items).find(
                 (i) => i.slug === activeSection
               )?.label || "设置"}
             </h1>
+            {activeSection === "general-settings" && <p className="card-subtitle-desc">设置应用语言和其他偏好</p>}
+            {activeSection === "notifications" && <p className="card-subtitle-desc">选择要接收的通知及接收方式</p>}
             {activeSection === "agent" && <p className="card-subtitle-desc">
               配置新聊天的权限、网页访问和智能体回复{" "}
               <a href="https://developers.openai.com/codex/config-basic" target="_blank" rel="noreferrer"
@@ -350,6 +382,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
         {activeSection === "general-settings" && (
           <div className="settings-scroll-container settings-general-content">
+            <GeneralPermissionsSection
+              cwd={activeWorkspaceRoot || undefined}
+              accountIdentity={accountIdentity}
+              onConfigUpdated={onConfigUpdated}
+            />
             <section className="settings-general-group" aria-labelledby="general-preferences-heading">
               <h3 id="general-preferences-heading">常规</h3>
               <div className="settings-general-card">
@@ -412,7 +449,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </div>
             </section>
             <ExperimentalFeatures connected={appServerStatus.connected} />
-            <NotificationSettings state={notificationState} />
           </div>
         )}
 
@@ -446,17 +482,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
         {/* SECTION: NOTIFICATIONS */}
         {activeSection === "notifications" && (
-          <div className="settings-scroll-container">
+          <div className="settings-scroll-container settings-general-content">
+            <NotificationSettings state={notificationState} />
             <AccountNotificationSettings scope={JSON.stringify([connectionIdentity, accountIdentity])} connected={appServerStatus.connected} onManageTasks={() => onNavigateRoute?.("scheduled")} />
           </div>
         )}
 
         {/* SECTION: KEYBOARD SHORTCUTS */}
-        {activeSection === "keyboard-shortcuts" && (
-          <div className="settings-scroll-container">
-            <KeyboardShortcutsSettings state={keyboardState} />
-          </div>
-        )}
+        {activeSection === "keyboard-shortcuts" && <KeyboardShortcutsSettings state={keyboardState} />}
 
         {/* MCP settings use scoped protocol writes, independent from scalar settings. */}
         {activeSection === "connections" && <div className="settings-scroll-container">

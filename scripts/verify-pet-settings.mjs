@@ -123,34 +123,94 @@ miniProps.species = "missing"; renderMini();
 assert.match(JSON.stringify(miniTree), /宠物不可用/);
 console.log("PASS PT04: production Mini size/version, on-demand cleanup, IME, send single-flight, failed draft retention, acknowledged cleanup, unmount isolation and missing-resource state");
 
-slots = []; let settingsTree, patches = [];
+slots = []; let settingsTree, patches = [], loads = 0, toggled = [];
 const settings = {};
+const GeneralPreferenceSelect = props => ({ type: "GeneralPreferenceSelect", props, children: [] });
+const PetSprite = props => ({ type: "PetSprite", props, children: [] });
 vm.runInNewContext(compile("src/components/PetsSettings.tsx"), { exports: settings,
-  require: name => name === "react" ? react : name === "../types" ? { PET_SPECIES_LIST: [] }
-    : name === "../bridge" ? { tauriInvoke: async () => { throw Error("folder failed"); } } : { PetSprite: "PetSprite" },
+  require: name => {
+    if (name === "react") return react;
+    if (name.endsWith(".css")) return {};
+    if (name === "./GeneralPreferenceSelect") return { GeneralPreferenceSelect };
+    if (name === "./PetSprite") return { PetSprite };
+    if (name === "../types") return { PET_SPECIES_LIST: [{ id: "codex", name: "Codex", emoji: "✨", desc: "本地表情回退" }, { id: "rocky", name: "Rocky", emoji: "🪨", desc: "本地表情回退" }] };
+    if (name === "../bridge") return { tauriInvoke: async () => { throw Error("folder failed"); } };
+    throw Error(`unexpected import ${name}`);
+  },
 });
-const settingsState = { preferences: stored, pets: [], ready: true, busy: false, error: null,
-  save: async patch => { patches.push(patch); return true; }, load: async () => {} };
-const renderSettings = () => { cursor = 0; effects = []; settingsTree = settings.PetsSettings({ state: settingsState, visible: false, onSetVisible: () => {} }); };
-renderSettings(); const range = nodes(settingsTree).find(node => node.type === "input");
+const settingsState = {
+  preferences: stored,
+  pets: [{ id: "custom:one", displayName: "One", description: "Custom pet", spriteVersionNumber: 2, spritesheetDataUrl: "data:image/webp;base64,x" }],
+  ready: true, busy: false, error: null,
+  save: async patch => { patches.push(patch); return true; },
+  load: async () => { loads++; },
+};
+let petVisible = false;
+const renderSettings = () => {
+  cursor = 0; effects = [];
+  settingsTree = settings.PetsSettings({ state: settingsState, visible: petVisible, onSetVisible: next => toggled.push(next) });
+};
+const buttonText = node => node.children.map(c => typeof c === "string" ? c : c && typeof c === "object" && Array.isArray(c.children) ? buttonText(c) : "").join("");
+renderSettings();
+const serialized = JSON.stringify(settingsTree);
+assert.match(serialized, /选择一个智能伙伴，在应用中陪伴你/);
+assert.match(serialized, /选择智能伙伴/);
+assert.match(serialized, /自定义智能伙伴/);
+assert.match(serialized, /外观/);
+
+// Visibility select uses GeneralPreferenceSelect with official options
+const visibilitySelect = nodes(settingsTree).find(node => node.props?.id === "pet-visibility");
+assert.equal(visibilitySelect.type, GeneralPreferenceSelect);
+assert.deepEqual(Array.from(visibilitySelect.props.options, o => o.value), ["always-visible", "on-demand"]);
+await visibilitySelect.props.onChange("on-demand");
+assert.equal(patches.at(-1).petVisibility, "on-demand");
+
+// Wake/Tuck Mini toggle & refresh button
+await nodes(settingsTree).find(node => node.type === "button" && buttonText(node) === "唤醒 Mini").props.onClick();
+assert.deepEqual(toggled, [true]);
+petVisible = true; renderSettings();
+await nodes(settingsTree).find(node => node.type === "button" && buttonText(node) === "收起 Mini").props.onClick();
+assert.deepEqual(toggled, [true, false]);
+await nodes(settingsTree).find(node => node.type === "button" && node.props["aria-label"] === "刷新").props.onClick();
+assert.equal(loads, 1);
+
+// Select custom pet & already-selected disabled state
+const selectButtons = nodes(settingsTree).filter(node => node.type === "button" && ["选择", "已选"].includes(buttonText(node)));
+assert.equal(selectButtons.length, 3);
+assert.equal(selectButtons[1].props["aria-pressed"], true);
+assert.equal(selectButtons[1].props.disabled, true);
+await selectButtons[0].props.onClick();
+assert.equal(patches.at(-1).selectedAvatarId, "custom:one");
+
+// Slider range, keyboard/pointer commit, reset (including unsaved draft when stored === 112), and folder error
+const range = nodes(settingsTree).find(node => node.type === "input");
 assert.equal(range.props.min, 80); assert.equal(range.props.max, 224);
 await range.props.onKeyUp({ currentTarget: { value: "180" } });
 assert.equal(patches.at(-1).petSize, 180);
 await range.props.onPointerUp({ currentTarget: { value: "200" } });
 assert.equal(patches.at(-1).petSize, 200);
-const buttonText = node => node.children.join("");
 settingsState.preferences = { ...stored, petSize: 112 };
 renderSettings();
 nodes(settingsTree).find(node => node.type === "input").props.onChange({ target: { value: "201" } });
 renderSettings();
 assert.equal(nodes(settingsTree).find(node => node.type === "input").props.value, 201);
-await nodes(settingsTree).find(node => node.type === "button" && buttonText(node) === "重置大小").props.onClick();
+await nodes(settingsTree).find(node => node.type === "button" && buttonText(node) === "重置").props.onClick();
 assert.equal(patches.at(-1).petSize, 112);
 renderSettings();
 assert.equal(nodes(settingsTree).find(node => node.type === "input").props.value, 112, "reset also clears unsaved draft when persisted size already equals default");
-await nodes(settingsTree).find(node => node.type === "button" && buttonText(node) === "打开本地宠物目录").props.onClick();
+await nodes(settingsTree).find(node => node.type === "button" && buttonText(node) === "打开文件夹").props.onClick();
 renderSettings(); assert.match(JSON.stringify(settingsTree), /folder failed/);
+
+// Error state keeps Retry button enabled even when ready=false
+settingsState.ready = false;
+settingsState.error = "读取失败";
+renderSettings();
+const retryBtn = nodes(settingsTree).find(node => node.type === "button" && buttonText(node) === "重试");
+assert.ok(retryBtn && !retryBtn.props.disabled);
+await retryBtn.props.onClick();
+assert.equal(loads, 2);
+
 const view = fs.readFileSync("src/components/SettingsView.tsx", "utf8");
 assert.ok(view.includes('<PetsSettings state={petPreferencesState}'));
 assert.ok(!view.includes("setPetScale") && !view.includes("setPetVisibility"));
-console.log("PASS PT03 actual settings slider keyboard/pointer/reset writes, folder failure and shared state wiring");
+console.log("PASS PT03 actual settings 26.1120 layout, selection, visibility, slider keyboard/pointer/reset writes, folder failure, error recovery and shared state wiring");

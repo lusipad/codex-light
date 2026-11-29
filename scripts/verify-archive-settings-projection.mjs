@@ -184,7 +184,7 @@ const trigger = () => nodes(menuTree, n => n.type === "button" && n.props["aria-
 assert.ok(menuTree.props.className.includes("general-preference-select"), "AS10: trigger inherits real shared select styles");
 trigger().props.onClick(); menuTree = menuRender();
 const radios = nodes(menuTree, n => n.props?.role === "menuitemradio");
-assert.deepEqual(radios.map(text), ["全部聊天", "本地", "云端", "更新时间", "创建时间", "按字母顺序"]);
+assert.deepEqual(radios.map(text), ["全部聊天", "本地", "云端", "更新时间", "创建时间", "字母顺序"]);
 assert.equal(radios.filter(n => n.props["aria-checked"]).length, 2);
 assert.deepEqual(nodes(menuTree, n => n.props?.role === "group").map(n => n.props["aria-label"]), ["类型", "排序方式"]);
 let focused = -1, returned = 0;
@@ -202,4 +202,9 @@ nodes(menuTree, n => n.props?.role === "menuitemradio").at(-1).props.onClick();
 assert.deepEqual(selection, [["sort", "alphabetical"]]); assert.equal(returned, 2);
 const css = fs.readFileSync("src/components/ArchiveView.css", "utf8");
 assert.match(css, /\.archive-filter-menu \[role=menuitemradio\]\s*\{/, "AS10: nested group radios receive button styles");
+assert.match(css, /container-type:\s*inline-size/, "AS15: archive settings uses container query for narrow panes");
+assert.equal(text(nodes(tree, n => n.props?.className === "archive-settings-overview")[0]), "查找已归档的聊天，并恢复你想继续使用的聊天");
+const localRowActions = nodes(tree, n => n.props?.className === "archive-row" && n.props?.children !== undefined);
+const firstLocalButtons = nodes(nodes(tree, n => n.props?.className === "archive-row")[0], n => n.type === "button");
+assert.deepEqual(firstLocalButtons.map(text), ["取消归档", "删除"], "AS15: settings local rows show unarchive then delete");
 console.log("PASS AS01–AS14: settings sort/group/filter, Unicode search, scoped states, source descriptions and standalone isolation");

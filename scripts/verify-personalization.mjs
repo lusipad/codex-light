@@ -8,6 +8,7 @@ let invoke, slots = [], cursor = 0, effects = [], scheduled = [], rerender = fal
 const calls = [], listeners = new Map(), hostListeners = new Map(), frames = [];
 let focus = "", guard = null;
 const react = {
+  Fragment: "fragment",
   createElement: (type, props, ...children) => ({ type, props: props || {}, children: children.flat(Infinity) }),
   useState(initial) {
     const index = cursor++;
@@ -74,7 +75,8 @@ function button(label) {
   const result = nodes(tree).find(node => node.type === "button" && text(node) === label);
   assert.ok(result, `button ${label}`); return result;
 }
-const entry = () => nodes(tree).find(node => node.props.className === "personalization-entry-row");
+const entry = () => nodes(tree).find(node => node.props["aria-label"] === "编辑 Codex 自定义指令");
+const entryRow = () => nodes(tree).find(node => node.props.className === "personalization-entry-row");
 const editor = () => nodes(tree).find(node => node.type === "textarea");
 const edit = value => { editor().props.onChange({ target: { value } }); render(); };
 const settle = async () => { for (let i = 0; i < 14; i++) await Promise.resolve(); };
@@ -92,8 +94,12 @@ entry().props.onClick(); render();
 assert.equal(editor(), undefined, "pending memory mutation prevents switching to the file editor");
 assert.equal(guard(() => assert.fail("navigation must not run")), false, "memory busy protection reaches the global parent guard");
 memory.props.onNavigationGuardChange(null);
-assert.equal(editor(), undefined); assert.ok(entry()); assert.ok(text(entry()).includes("Codex 指令"));
-assert.ok(text(entry()).includes("编辑所选机器上的 AGENTS.md 文件。代码仓库的说明也可能适用。"));
+assert.equal(editor(), undefined); assert.ok(entry()); assert.ok(text(entryRow()).includes("Codex 指令"));
+assert.ok(text(entryRow()).includes("适用于所选计算机。编辑其 AGENTS.md 文件，为 Codex 设置说明。代码仓库中的说明也可能适用。"));
+assert.equal(text(entry()), "编辑");
+const allNodes = nodes(tree);
+assert.ok(allNodes.indexOf(memory) < allNodes.findIndex(node => node.props.id === "personalization-codex-local-instructions"), "26.1120 places Codex memory above Custom instructions");
+assert.ok(text(tree).includes("自定义指令"));
 assert.equal(nodes(tree).filter(node => node.type === "a")[0].props.href, "https://developers.openai.com/codex/guides/agents-md/#create-global-guidance");
 const link = () => nodes(tree).find(node => node.type === "a");
 let preventedLink = 0;
@@ -115,6 +121,8 @@ assert.equal(editor().props.value, "draft\r\n  "); assert.equal(nativeDialog.ope
 invoke = async () => persisted;
 let navigated = 0;
 assert.equal(guard(() => { navigated++; }), false); render(); assert.equal(nativeDialog.opened, true);
+assert.ok(text(nodes(tree).find(node => node.type === "dialog")).includes("放弃更改？"));
+assert.ok(text(nodes(tree).find(node => node.type === "dialog")).includes("你有未保存的更改。如果现在退出，更改将会丢失。"));
 button("继续编辑").props.onClick(); render(); assert.equal(navigated, 0); assert.equal(editor().props.value, "draft\r\n  ");
 let reentry;
 assert.equal(guard(() => { reentry = guard(() => {}); navigated++; }), false); render();

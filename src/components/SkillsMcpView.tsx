@@ -2371,27 +2371,33 @@ export const SkillsMcpView: React.FC<SkillsMcpViewProps> = ({
       {managedDetail}
       {(!manageOnly && (subTab !== "plugins" || detailKey === null) || manageOnly && detailKey === null) && <div className="panel-page-header">
         <div>
-          <h2>{manageOnly ? "插件" : subTab === "skills" ? "技能" : "插件"}</h2>
+          {manageOnly ? <h1>插件</h1> : <h2>{subTab === "skills" ? "技能" : "插件"}</h2>}
           <p className="subtitle">
             {manageOnly ? "管理插件、技能和 MCP" : subTab === "skills" ? "通过任务专用技能扩展 Codex" : "连接插件，让 Codex 在你的各类工具中协同工作"}
           </p>
         </div>
         <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-          {!manageOnly && <input
-            ref={directorySearchRef}
-            id={!manageOnly && subTab === "plugins" ? "plugins-store-page-search" : undefined}
-            autoFocus={!manageOnly && subTab === "plugins"}
-            type="text"
-            className="hub-search-input"
-            aria-label={manageOnly ? "搜索插件、技能或 MCP" : subTab === "skills" ? "搜索技能" : "搜索插件"}
-            placeholder={manageOnly ? "搜索插件、技能或 MCP..." : subTab === "skills" ? "搜索技能" : "搜索插件"}
-            value={searchQuery}
-            onChange={(e) => {
-              if (!manageOnly && subTab === "plugins") updateDirectoryUrl(pluginDirectoryBrowseUrl(directoryBase(), { search: e.target.value }), !!searchQuery);
-              setSearchQuery(e.target.value); setSkillSearchIndex(0);
-            }}
-            onKeyDown={handleSkillSearchKey}
-          />}
+          {!manageOnly && <label className="pm-dir-search">
+            <svg className="pm-dir-search-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <circle cx="11" cy="11" r="8" />
+              <path d="m21 21-4.3-4.3" />
+            </svg>
+            <input
+              ref={directorySearchRef}
+              id={!manageOnly && subTab === "plugins" ? "plugins-store-page-search" : undefined}
+              autoFocus={!manageOnly && subTab === "plugins"}
+              type="text"
+              className="hub-search-input"
+              aria-label={manageOnly ? "搜索插件、技能或 MCP" : subTab === "skills" ? "搜索技能" : "搜索插件"}
+              placeholder={manageOnly ? "搜索插件、技能或 MCP..." : subTab === "skills" ? "搜索技能" : "搜索插件"}
+              value={searchQuery}
+              onChange={(e) => {
+                if (!manageOnly && subTab === "plugins") updateDirectoryUrl(pluginDirectoryBrowseUrl(directoryBase(), { search: e.target.value }), !!searchQuery);
+                setSearchQuery(e.target.value); setSkillSearchIndex(0);
+              }}
+              onKeyDown={handleSkillSearchKey}
+            />
+          </label>}
           {!manageOnly && subTab === "plugins" && onManagePlugins && (
             <button type="button" className="secondary-btn" onClick={onManagePlugins}>管理</button>
           )}

@@ -1,6 +1,4 @@
-/* FileExplorer.css — resource-manager controls for the Files tab.
-   Scoped to the `fe-` classes added by DiffDrawer so the existing
-   changes/summary/browser tabs are untouched. */
+/* FileExplorer.css — 26.1120 aligned resource-manager controls for the Files tab. */
 
 .fe-path-actions {
   display: flex;
@@ -10,7 +8,7 @@
 }
 
 .fe-live-dot {
-  color: var(--accent-green);
+  color: var(--wb-diff-add-fg, var(--accent-green));
   font-size: calc(8px * var(--font-ui-scale, 1));
   line-height: 1;
   animation: fe-live-pulse 2s ease-in-out infinite;
@@ -30,24 +28,24 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 22px;
-  height: 22px;
+  width: 24px;
+  height: 24px;
   padding: 0;
   border: none;
-  border-radius: 5px;
+  border-radius: 6px;
   background: transparent;
-  color: var(--text-tertiary);
+  color: var(--wb-text-secondary, var(--text-tertiary));
   cursor: pointer;
-  transition: background 0.12s ease, color 0.12s ease;
+  transition: background-color 120ms ease, color 120ms ease;
 }
 
 .fe-icon-btn:hover:not(:disabled) {
-  background: var(--bg-hover);
-  color: var(--text-primary);
+  background: var(--wb-hover, var(--bg-hover));
+  color: var(--wb-text-primary, var(--text-primary));
 }
 
 .fe-icon-btn:disabled {
-  opacity: 0.45;
+  opacity: 0.4;
   cursor: default;
 }
 
@@ -56,62 +54,64 @@
   align-items: center;
   flex-wrap: wrap;
   gap: 6px;
-  padding: 6px 10px;
-  border-bottom: 1px solid var(--border-subtle);
-  background: var(--bg-primary);
+  padding: 6px 10px 8px;
+  background: var(--wb-bg, var(--bg-primary));
 }
 
 .fe-toolbar-btn {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  padding: 4px 8px;
-  border: 1px solid var(--border-subtle);
-  border-radius: 6px;
-  background: var(--bg-pill);
-  color: var(--text-secondary);
+  height: 26px;
+  padding: 0 9px;
+  border: 1px solid var(--wb-divider, var(--border-subtle));
+  border-radius: 8px;
+  background: var(--wb-active, var(--bg-pill));
+  color: var(--wb-text-primary, var(--text-secondary));
   font-size: calc(11.5px * var(--font-ui-scale, 1));
   font-family: inherit;
-  line-height: 1.2;
+  font-weight: 500;
+  line-height: 1;
   cursor: pointer;
-  transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
 }
 
 .fe-toolbar-btn:hover:not(:disabled) {
-  background: var(--bg-pill-hover);
-  border-color: var(--border-default);
-  color: var(--text-primary);
+  background: var(--wb-pill-hover, var(--bg-pill-hover));
+  border-color: var(--wb-border-input, var(--border-default));
+  color: var(--wb-text-primary, var(--text-primary));
 }
 
 .fe-toolbar-btn:disabled {
-  opacity: 0.45;
+  opacity: 0.4;
   cursor: default;
 }
 
 .fe-toolbar-btn.primary {
-  background: var(--accent-blue);
+  background: var(--wb-accent, var(--accent-blue));
   border-color: transparent;
   color: #ffffff;
 }
 
 .fe-toolbar-btn.primary:hover:not(:disabled) {
-  filter: brightness(1.1);
+  filter: brightness(1.08);
   color: #ffffff;
 }
 
 .fe-toolbar-hint {
   margin-left: auto;
   font-size: calc(11px * var(--font-ui-scale, 1));
-  color: var(--text-tertiary);
+  color: var(--wb-text-tertiary, var(--text-tertiary));
 }
 
 .fe-inline-form {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 6px;
   padding: 7px 10px;
-  border-bottom: 1px solid var(--border-subtle);
-  background: var(--bg-secondary);
+  border-bottom: 1px solid var(--wb-divider, var(--border-subtle));
+  background: var(--wb-surface-subtle, var(--bg-secondary));
   animation: fe-fade-in 0.12s ease;
 }
 
@@ -125,66 +125,67 @@
 }
 
 .fe-inline-label {
-  max-width: 42%;
+  max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: calc(11.5px * var(--font-ui-scale, 1));
-  color: var(--text-secondary);
+  color: var(--wb-text-secondary, var(--text-secondary));
 }
 
 .fe-inline-input {
-  flex: 1;
-  min-width: 110px;
-  height: 24px;
-  padding: 0 8px;
-  border: 1px solid var(--border-default);
-  border-radius: 5px;
+  flex: 1 1 110px;
+  min-width: 0;
+  height: 28px;
+  padding: 0 9px;
+  border: 1px solid var(--wb-border-input, var(--border-default));
+  border-radius: 8px;
   outline: none;
-  background: var(--bg-primary);
-  color: var(--text-primary);
+  background: var(--wb-bg, var(--bg-primary));
+  color: var(--wb-text-primary, var(--text-primary));
   font-family: var(--font-mono);
   font-size: var(--text-xs);
 }
 
 .fe-inline-input:focus {
-  border-color: var(--accent-blue);
+  border-color: var(--wb-border-focus, var(--accent-blue));
 }
 
-.fe-file-row {
+aside.diff-drawer .fe-file-row {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 5px 8px;
-  border-radius: 6px;
+  min-height: 28px;
+  padding: 4px 8px;
+  border-radius: 8px;
   cursor: pointer;
-  transition: background 0.12s ease;
+  transition: background-color 120ms ease;
 }
 
-.fe-file-row:hover {
-  background: var(--bg-hover);
+aside.diff-drawer .fe-file-row:hover {
+  background: var(--wb-hover, var(--bg-hover));
 }
 
-.fe-file-row.active {
-  background: var(--bg-pill);
+aside.diff-drawer .fe-file-row.active {
+  background: var(--wb-active, var(--bg-pill));
 }
 
-.fe-file-row.fe-renaming {
-  outline: 1px dashed var(--accent-blue);
+aside.diff-drawer .fe-file-row.fe-renaming {
+  outline: 1px dashed var(--wb-accent, var(--accent-blue));
   outline-offset: -1px;
 }
 
-.fe-file-row .diff-file-path {
+aside.diff-drawer .fe-file-row .diff-file-path {
   flex: 1 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: calc(12.5px * var(--font-ui-scale, 1));
-  color: var(--text-primary);
+  font-size: var(--text-xs);
+  color: var(--wb-text-primary, var(--text-primary));
 }
 
-.fe-file-row .file-size-tag {
+aside.diff-drawer .fe-file-row .file-size-tag {
   flex-shrink: 0;
 }
 
@@ -192,10 +193,10 @@
   display: flex;
   align-items: center;
   gap: 2px;
-  margin-left: 6px;
+  margin-left: 4px;
   flex-shrink: 0;
   opacity: 0;
-  transition: opacity 0.12s ease;
+  transition: opacity 120ms ease;
 }
 
 .fe-file-row:hover .fe-row-actions,
@@ -207,35 +208,34 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 20px;
-  height: 20px;
+  min-width: 22px;
+  height: 22px;
   padding: 0 4px;
   border: none;
-  border-radius: 4px;
+  border-radius: 6px;
   background: transparent;
-  color: var(--text-tertiary);
+  color: var(--wb-text-secondary, var(--text-tertiary));
   font-size: calc(11.5px * var(--font-ui-scale, 1));
   font-family: inherit;
   line-height: 1;
   cursor: pointer;
-  transition: background 0.12s ease, color 0.12s ease;
+  transition: background-color 120ms ease, color 120ms ease;
 }
 
 .fe-row-btn:hover:not(:disabled) {
-  background: var(--bg-pill-hover);
-  color: var(--text-primary);
+  background: var(--wb-pill-hover, var(--bg-pill-hover));
+  color: var(--wb-text-primary, var(--text-primary));
 }
 
 .fe-row-btn:disabled {
-  opacity: 0.45;
+  opacity: 0.4;
   cursor: default;
 }
 
 .fe-row-btn.danger:hover:not(:disabled) {
-  background: rgba(239, 68, 68, 0.18);
-  color: var(--accent-red);
+  background: var(--wb-diff-del-bg, rgba(239, 68, 68, 0.14));
+  color: var(--wb-diff-del-fg, var(--accent-red));
 }
-
 
 .fe-dir-error {
   display: flex;
@@ -243,6 +243,6 @@
   align-items: center;
   justify-content: center;
   padding: 24px 16px;
-  color: var(--text-secondary);
+  color: var(--wb-text-secondary, var(--text-secondary));
   text-align: center;
 }

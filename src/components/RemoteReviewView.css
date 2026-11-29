@@ -1,10 +1,159 @@
-.remote-review-view { overflow: auto; min-height: 0; }
-.remote-review-url-form { display: flex; align-items: flex-end; gap: 12px; flex-wrap: wrap; }
-.remote-review-url-form .form-field { flex: 1 1 280px; margin: 0; min-width: 0; }
-.remote-review-summary h3 { margin: 8px 0; overflow-wrap: anywhere; }
-.remote-review-summary p, .remote-review-revision { color: var(--text-secondary); overflow-wrap: anywhere; }
-.remote-review-diff { overflow: auto; max-width: 100%; font-family: var(--font-mono); font-size: var(--text-sm); tab-size: 4; }
-.remote-review-comparison-header { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
-.remote-review-comparison-header h3 { margin-right: auto; }
-.remote-review-comparison-header .form-field { margin: 0; min-width: 0; max-width: 100%; }
-.remote-review-comparison-header select { max-width: 100%; }
+/* Remote Pull Request Review — 26.1120 clean flat canvas & 1px dividers */
+.remote-review-view {
+  overflow-x: hidden;
+  min-height: 0;
+}
+
+.remote-review-view .review-header-left {
+  align-items: center;
+}
+
+.remote-review-view .review-back-btn {
+  margin-top: 0;
+}
+
+.remote-review-url-form {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding-bottom: 18px;
+  border-bottom: 1px solid var(--review-divider);
+}
+
+.remote-review-url-form .form-field {
+  flex: 1 1 280px;
+  margin: 0;
+  min-width: 0;
+}
+
+.remote-review-url-form .form-field > span {
+  font-size: calc(13px * var(--font-ui-scale, 1));
+  font-weight: 500;
+  color: var(--text-primary);
+}
+
+.remote-review-url-form .form-field input[type="text"] {
+  height: 36px;
+  padding: 0 14px;
+  border-radius: 9999px;
+  background: var(--review-input-bg);
+  border: 1px solid var(--review-control-border);
+  color: var(--text-primary);
+  font-size: calc(13px * var(--font-ui-scale, 1));
+}
+
+.remote-review-url-form .primary-btn {
+  height: 36px;
+  border-radius: 9999px;
+  padding: 0 18px;
+  flex-shrink: 0;
+}
+
+.remote-review-view > p[role="status"] {
+  margin: 0;
+  padding: 64px 12px;
+  text-align: center;
+  font-size: calc(14px * var(--font-ui-scale, 1));
+  color: var(--review-muted);
+}
+
+.remote-review-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--review-divider);
+}
+
+.remote-review-summary h3 {
+  margin: 4px 0;
+  font-size: calc(18px * var(--font-ui-scale, 1));
+  font-weight: 500;
+  line-height: 24px;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.remote-review-summary p,
+.remote-review-revision {
+  margin: 0;
+  font-size: calc(13px * var(--font-ui-scale, 1));
+  line-height: 20px;
+  color: var(--review-subtitle);
+  overflow-wrap: anywhere;
+}
+
+/* Flat 1px-divider sections inside RemoteReviewView (replaces heavy card-section) */
+.remote-review-view .card-section {
+  background: transparent;
+  border: 0;
+  border-top: 1px solid var(--review-divider);
+  border-radius: 0;
+  padding: 18px 0 0;
+  gap: 12px;
+}
+
+.remote-review-view .card-section h3 {
+  font-size: calc(14px * var(--font-ui-scale, 1));
+  font-weight: 500;
+  line-height: 21px;
+  color: var(--text-primary);
+}
+
+.remote-review-view .card-section p[role="status"] {
+  margin: 0;
+  font-size: calc(13px * var(--font-ui-scale, 1));
+  color: var(--review-muted);
+}
+
+.remote-review-view .card-section ul {
+  margin: 0;
+  padding-inline-start: 18px;
+  color: var(--review-subtitle);
+  font-size: calc(13px * var(--font-ui-scale, 1));
+  line-height: 20px;
+}
+
+.remote-review-diff {
+  overflow: auto;
+  max-width: 100%;
+  margin: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--review-divider);
+  border-radius: 10px;
+  background: var(--review-code-bg);
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: calc(12px * var(--font-ui-scale, 1));
+  line-height: 1.55;
+  tab-size: 4;
+}
+
+.remote-review-comparison-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.remote-review-comparison-header h3 {
+  margin-right: auto;
+}
+
+.remote-review-comparison-header .form-field {
+  margin: 0;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.remote-review-view .remote-review-comparison-header .form-field select {
+  max-width: 100%;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 10px;
+  border: 1px solid var(--review-divider);
+  background: var(--review-control-bg);
+  color: var(--text-primary);
+  font-size: calc(13px * var(--font-ui-scale, 1));
+}

@@ -19,6 +19,7 @@ const reactHooks = [], effects = [];
 let cursor = 0, invoke, state, bindingListener;
 let listenerDisposed = false;
 const react = {
+  Fragment: "fragment",
   useState(initial) { const i = cursor++; if (!(i in reactHooks)) reactHooks[i] = initial; return [reactHooks[i], value => reactHooks[i] = typeof value === "function" ? value(reactHooks[i]) : value]; },
   useRef(initial) { const i = cursor++; return reactHooks[i] ??= { current: initial }; },
   useCallback(fn) { cursor++; return fn; },
@@ -188,28 +189,61 @@ invoke = normalInvoke;
 // Execute the production JSX callbacks; this is a component replay, not browser or native UI evidence.
 function mountSettings() {
   const hooks = [], effects = [], dom = new Map(), timers = new Map();
-  let cursor = 0, tree, active, timerId = 0;
-  const children = node => node && typeof node === "object" ? [node, ...node.children.flatMap(children)] : [];
-  const text = node => node && typeof node === "object" ? node.children.map(text).join("") : typeof node === "string" ? node : "";
+  let cursor = 0, tree, active, timerId = 0, nextId = 0;
+  const children = node => node && typeof node === "object" ? [node, ...(node.children ?? []).flatMap(children)] : [];
+  const text = node => node && typeof node === "object" ? (node.children ?? []).map(text).join("") : typeof node === "string" ? node : "";
   const react = {
-    createElement: (type, props, ...children) => ({ type, props: props ?? {}, children: children.flat(Infinity) }),
+    Fragment: "fragment",
+    createElement: (type, props, ...items) => typeof type === "function"
+      ? type({ ...(props ?? {}), children: items.length <= 1 ? items[0] : items })
+      : { type, props: props ?? {}, children: items.flat(Infinity) },
+    useId() { const i = cursor++; return hooks[i] ??= `id-${++nextId}`; },
     useState(initial) { const i = cursor++; if (!(i in hooks)) hooks[i] = initial; return [hooks[i], v => hooks[i] = typeof v === "function" ? v(hooks[i]) : v]; },
     useRef(initial) { const i = cursor++; return hooks[i] ??= { current: initial }; },
     useEffect(fn, deps) { const i = cursor++, previous = hooks[i]; if (!previous || deps.some((d, j) => d !== previous.deps[j])) { previous?.cleanup?.(); hooks[i] = { deps }; effects.push(() => hooks[i].cleanup = fn()); } },
+    useLayoutEffect(fn, deps) { const i = cursor++, previous = hooks[i]; if (!previous || deps.some((d, j) => d !== previous.deps[j])) { previous?.cleanup?.(); hooks[i] = { deps }; effects.push(() => hooks[i].cleanup = fn()); } },
   };
+  const lucide = new Proxy({}, { get: (_, name) => props => react.createElement("i", { "data-lucide": String(name), ...props }) });
+  const selectModule = load("src/components/GeneralPreferenceSelect.tsx", {
+    react,
+    "react-dom": { createPortal: node => node },
+    "lucide-react": lucide,
+  }, {
+    document: { addEventListener() {}, removeEventListener() {} },
+    window: { innerWidth: 1280, innerHeight: 800, addEventListener() {}, removeEventListener() {} },
+  });
   const state = { bindings: [], busy: false, error: null, capturing: { current: false }, primaryNumberShortcutTarget: "tabs", writes: [], captures: [],
     async saveNumberTarget(value) { this.primaryNumberShortcutTarget = value; return true; },
     async save(next) { this.writes.push(plain(next)); this.bindings = plain(next); return true; },
+    async resetAll() {
+      if (this.primaryNumberShortcutTarget !== "tabs") await this.saveNumberTarget("tabs");
+      return this.save([]);
+    },
     async setCapturing(value) { this.captures.push(value); this.capturing.current = value; return true; }, reload() {},
   };
-  const component = load("src/components/KeyboardShortcutsSettings.tsx", { react, "../shortcuts": shortcut, "../keyboardPreferences": preferences }, {
+  const component = load("src/components/KeyboardShortcutsSettings.tsx", {
+    react,
+    "lucide-react": lucide,
+    "../shortcuts": shortcut,
+    "../keyboardPreferences": preferences,
+    "./GeneralPreferenceSelect": selectModule,
+  }, {
     document: { get activeElement() { return active; } },
     setTimeout(fn, ms) { assert.equal(ms, 1000); timers.set(++timerId, fn); return timerId; },
     clearTimeout(id) { timers.delete(id); },
   }).KeyboardShortcutsSettings;
   const element = node => {
     const id = node.domId ?? node.props["aria-label"] ?? node.props.ref ?? node;
-    if (!dom.has(id)) dom.set(id, { opened: false, isConnected: false, focus() { if (this.isConnected && !this.disabled) active = this; }, showModal() { this.opened = true; }, close() { this.opened = false; } });
+    if (!dom.has(id)) dom.set(id, {
+      opened: false,
+      isConnected: false,
+      contains() { return false; },
+      getBoundingClientRect: () => ({ top: 100, bottom: 132, right: 600 }),
+      querySelectorAll: () => [],
+      focus() { if (this.isConnected && !this.disabled) active = this; },
+      showModal() { this.opened = true; },
+      close() { this.opened = false; },
+    });
     return dom.get(id);
   };
   const render = () => {
@@ -221,13 +255,14 @@ function mountSettings() {
       const target = element(node); target.isConnected = true; target.disabled = !!node.props.disabled;
       if (typeof node.props.ref === "function") node.props.ref(target);
       else if (node.props.ref) node.props.ref.current = target;
-      node.children.forEach((child, index) => attach(child, `${path}/${child?.props?.key ?? index}`));
+      (node.children ?? []).forEach((child, index) => attach(child, `${path}/${child?.props?.key ?? index}`));
     };
     attach(tree, "root");
     for (const effect of effects.splice(0)) effect();
     return tree;
   };
   const find = fn => children(render()).find(fn);
+  const findAll = fn => children(render()).filter(fn);
   const button = label => find(node => node.type === "button" && (node.props["aria-label"] === label || text(node) === label));
   const press = (node, key, options = {}) => {
     const nativeEvent = event(key, options);
@@ -237,68 +272,117 @@ function mountSettings() {
   const click = async (node, options = {}) => {
     await node.props.onClick({ currentTarget: element(node), ...options }); await flush(); render();
   };
+  const submit = async dialog => {
+    const form = children(dialog).find(node => node.type === "form");
+    await form.props.onSubmit({ preventDefault() {} });
+    await flush();
+    render();
+  };
   render();
-  return { state, find, button, press, click, render, timers, element, get active() { return active; },
+  return { state, find, findAll, children, button, press, click, submit, render, text, timers, element, get active() { return active; },
     unmount: () => { for (const hook of hooks) hook?.cleanup?.(); for (const value of dom.values()) value.isConnected = false; active = null; } };
 }
 const page = mountSettings();
+assert.equal(page.button("全部重置为默认值"), undefined, "reset-all header button stays hidden when unmodified");
+const svgs = page.findAll(node => node.type === "svg");
+assert.ok(svgs.some(svg => svg.props.viewBox === "0 0 24 24" && svg.props.width === "16"), "official keystroke search glyph");
+assert.ok(svgs.some(svg => svg.props.viewBox === "0 0 16 16" && page.children(svg).some(child => String(child.props?.d).startsWith("M9.41506"))), "official edit glyph");
+const rowLabels = page.findAll(node => node.props.className === "keyboard-settings-title").map(node => page.text(node));
+assert.equal(rowLabels[0], "新聊天", "newTask is first per official OvVq priority");
+assert.ok(rowLabels.indexOf("归档聊天") < rowLabels.indexOf("分叉聊天"), "thread priority items precede alphabetical tail");
+assert.ok(rowLabels.indexOf("显示/隐藏侧边栏") > rowLabels.indexOf("转到最近聊天 1"), "panels follow navigation");
+assert.ok(rowLabels.indexOf("设置") > rowLabels.indexOf("运行环境操作 1"), "app follows workspace");
+assert.ok(!page.text(page.render()).includes("{appName}"), "settings description substitutes appName");
+assert.ok(page.text(page.render()).includes("Ctrl+B 用于加粗文本"), "toggleSidebar shows bold hint when Ctrl+B is active");
 const search = () => page.find(node => node.type === "input" && node.props.type === "search");
 search().props.onChange({ target: { value: "newTask" } }); page.render();
-assert.ok(page.button("更改 新聊天 的按键组合"));
-assert.equal(page.button("更改 设置 的按键组合"), undefined);
-search().props.onChange({ target: { value: "" } }); page.render();
+assert.ok(page.button("更改“新聊天”的快捷键"));
+assert.equal(page.button("更改“设置”的快捷键"), undefined);
+page.press(search(), "Escape");
+assert.equal(search().props.value, "", "Escape clears non-empty text search");
 await page.click(page.button("使用快捷键搜索"));
 page.press(search(), "n", { ctrlKey: true });
 assert.equal(search().props.value, "Ctrl+N");
-assert.ok(page.button("更改 新聊天 的按键组合"));
+assert.ok(page.button("更改“新聊天”的快捷键"));
 page.press(search(), "Escape"); assert.equal(page.state.capturing.current, false);
-await page.click(page.button("更改 新聊天 的按键组合"));
+await page.click(page.button("更改“新聊天”的快捷键"));
 const captureInput = () => page.find(node => node.type === "input" && node.props["aria-label"] === "为 新聊天 录入快捷键");
 page.press(captureInput(), "x", { ctrlKey: true, altKey: true, isComposing: true });
 assert.equal(page.state.writes.length, 0);
-page.press(captureInput(), "k", { ctrlKey: true });
-assert.ok(page.find(node => node.props.role === "alert"), "conflict shown inline without writing");
+page.press(captureInput(), "n", { ctrlKey: true }); await flush(); page.render();
+assert.equal(page.state.writes.length, 0, "re-entering same key cancels without redundant write");
+await page.click(page.button("更改“新聊天”的快捷键"));
+page.press(captureInput(), "f", { ctrlKey: true });
+assert.ok(page.find(node => node.props.role === "alert" && page.text(node).includes("已被 查找 使用")), "fixed find conflict stays inline without reassign dialog");
 assert.equal(page.state.writes.length, 0);
 page.press(captureInput(), "Escape"); await flush(); page.render();
-assert.equal(page.active, page.element(page.button("更改 新聊天 的按键组合")), "cancel returns focus to the enabled edit trigger");
-await page.click(page.button("更改 新聊天 的按键组合"));
+assert.equal(page.active, page.element(page.button("更改“新聊天”的快捷键")), "cancel returns focus to the enabled edit trigger");
+await page.click(page.button("更改“新聊天”的快捷键"));
+page.press(captureInput(), "k", { ctrlKey: true }); await flush(); page.render();
+const reassignDialog = page.find(node => node.type === "dialog" && page.text(node).includes("重新分配"));
+assert.ok(reassignDialog, "single-owner conflict opens Reassign confirmation dialog");
+assert.ok(page.text(reassignDialog).includes("打开命令菜单") && page.text(reassignDialog).includes("新聊天"));
+await page.click(page.findAll(node => node.type === "button" && page.text(node) === "取消").at(-1));
+assert.equal(page.state.writes.length, 0, "cancelling reassign makes zero writes");
+assert.equal(page.active, page.element(page.button("更改“新聊天”的快捷键")), "cancelling reassign restores focus");
+await page.click(page.button("更改“新聊天”的快捷键"));
+page.press(captureInput(), "k", { ctrlKey: true }); await flush(); page.render();
+await page.submit(page.find(node => node.type === "dialog" && page.text(node).includes("重新分配")));
+assert.ok(shortcut.effectiveBindings("new-chat", page.state.bindings).includes("Ctrl+K"));
+assert.deepEqual(plain(shortcut.effectiveBindings("command-palette", page.state.bindings)), ["CmdOrCtrl+Shift+P"]);
+await page.click(page.button("为“分叉聊天”设置快捷键"));
+const forkInput = () => page.find(node => node.type === "input" && node.props["aria-label"] === "为 分叉聊天 录入快捷键");
+page.press(forkInput(), "n", { ctrlKey: true }); await flush(); page.render();
+assert.ok(shortcut.effectiveBindings("fork-thread", page.state.bindings).includes("Ctrl+N"));
+await page.click(page.button("重置“新聊天”的快捷键"));
+assert.ok(page.find(node => node.props.role === "alert" && page.text(node).includes("已由 分叉聊天 使用")), "per-row reset blocks overwriting custom binding owned by another command");
+assert.ok(shortcut.effectiveBindings("new-chat", page.state.bindings).includes("Ctrl+K"));
+await page.click(page.button("更改“新聊天”的快捷键"));
 const originalSave = page.state.save; page.state.save = async () => false;
 page.press(captureInput(), "y", { altKey: true }); await flush(); page.render();
 assert.ok(captureInput(), "failed save retains capture for correction");
 assert.equal(page.state.capturing.current, true);
 page.state.save = originalSave;
 page.press(captureInput(), "Escape"); await flush(); page.render();
-await page.click(page.button("更改 新聊天 的按键组合"));
+await page.click(page.button("更改“新聊天”的快捷键"));
 page.press(captureInput(), "g"); assert.equal(page.timers.size, 1);
 page.press(captureInput(), "h"); await flush(); page.render();
 assert.equal(page.timers.size, 0, "second stroke clears capture timer");
 assert.ok(shortcut.effectiveBindings("new-chat", page.state.bindings).includes("G H"));
 assert.equal(page.state.capturing.current, false);
-assert.equal(page.active, page.element(page.button("更改 新聊天 的按键组合")), "saving a changed key returns focus to the newly mounted edit button");
+assert.equal(page.active, page.element(page.button("更改“新聊天”的快捷键")), "saving a changed key returns focus to the newly mounted edit button");
+assert.ok(page.button("全部重置为默认值"), "reset-all button becomes visible once customized");
+await page.click(page.button("数字快捷键"));
+await page.click(page.find(node => node.props.role === "menuitemradio" && page.text(node) === "Ctrl+ 1-9 选择聊天"));
+assert.equal(page.state.primaryNumberShortcutTarget, "sidebar");
+assert.ok(page.text(page.render()).includes("使用 Ctrl+ 1–9 切换聊天，使用 Alt+ 1–9 切换标签页"));
+await page.click(page.button("更改“分叉聊天”的快捷键"));
+page.press(forkInput(), "1", { altKey: true }); await flush(); page.render();
+await page.submit(page.find(node => node.type === "dialog" && page.text(node).includes("重新分配")));
+assert.ok(page.text(page.render()).includes("部分数字快捷键已分配给其他操作"), "warns when default number shortcut is reassigned");
 await page.click(page.button("全部重置为默认值"));
-await page.click(page.button("取消"));
+await page.click(page.findAll(node => node.type === "button" && page.text(node) === "取消").at(-1));
 assert.notEqual(page.state.bindings.length, 0, "reset cancellation leaves bindings intact");
 await page.click(page.button("全部重置为默认值"));
-await page.click(page.button("全部重置"));
+await page.submit(page.find(node => node.type === "dialog" && page.text(node).includes("重置所有键盘快捷键")));
 assert.deepEqual(page.state.bindings, []);
-const numberSelect = page.find(node => node.type === "select" && node.props["aria-label"] === "主要编号快捷键用于");
-await numberSelect.props.onChange({ target: { value: "sidebar" } }); page.render();
-assert.equal(page.state.primaryNumberShortcutTarget, "sidebar");
+assert.equal(page.state.primaryNumberShortcutTarget, "tabs", "reset all restores primaryNumberShortcutTarget to tabs");
+assert.equal(page.button("全部重置为默认值"), undefined, "reset-all button hides again after reset");
 search().props.onChange({ target: { value: "当前编辑器中的消息" } }); page.render();
-assert.ok(page.button("更改 发送消息 的按键组合"), "search includes official command descriptions");
+assert.ok(page.button("为“发送消息”设置快捷键"), "search includes official command descriptions");
 search().props.onChange({ target: { value: "" } }); page.render();
-await page.click(page.button("更改 打开命令菜单 的按键组合"));
+await page.click(page.button("更改“打开命令菜单”的快捷键"));
 const hostInput = page.find(node => node.type === "input" && node.props["aria-label"] === "为 打开命令菜单 录入快捷键");
 page.press(hostInput, "g"); await flush(); page.render();
 assert.equal(page.timers.size, 0, "host commands record one stroke without sequence timer");
 assert.deepEqual(plain(shortcut.effectiveBindings("command-palette", page.state.bindings)), ["G", "CmdOrCtrl+Shift+P"]);
 page.unmount(); await flush(); assert.equal(page.state.capturing.current, false);
 const departing = mountSettings();
-await departing.click(departing.button("更改 新聊天 的按键组合"));
+await departing.click(departing.button("更改“新聊天”的快捷键"));
 let releaseCapture;
 const releaseGate = new Promise(resolve => releaseCapture = resolve);
 departing.state.setCapturing = async value => { if (!value) await releaseGate; return true; };
 const departingInput = departing.find(node => node.type === "input" && node.props["aria-label"] === "为 新聊天 录入快捷键");
 departing.press(departingInput, "Escape"); departing.unmount(); releaseCapture(); await flush();
 assert.equal(departing.active, null, "delayed capture release after unmount cannot steal focus");
-console.log("PASS KB08-KB10: production settings search, key search, IME, conflict, sequence capture, cancellation and confirmed reset (L2; browser/native unverified)");
+console.log("PASS KB08-KB11: production settings order, official glyphs, search, number target conflict, reassign dialog, IME, sequence capture, cancellation and confirmed reset-all (L2; browser/native unverified)");

@@ -1,0 +1,41 @@
+/* 26.1120 Voice settings: pure-white/dark canvas + 1px horizontal dividers */
+.settings-scroll-container.voice-settings {
+  gap: var(--settings-section-gap, 40px);
+  min-width: 0;
+}
+
+.voice-overview {
+  margin: -29px 0 -7px;
+  color: var(--settings-subtitle-color, var(--text-secondary));
+  font-size: calc(14px * var(--font-ui-scale, 1));
+  font-weight: 430;
+  line-height: 24px;
+}
+
+.voice-settings .settings-general-group {
+  gap: 0;
+}
+
+.voice-section-heading {
+  display: flex;
+  align-items: center;
+  min-height: 46px;
+  margin: 0;
+  padding: 0 0 6px;
+  border-bottom: 1px solid var(--settings-divider, var(--border-subtle));
+  color: var(--settings-text-primary, var(--text-primary));
+  font-size: calc(14px * var(--font-ui-scale, 1));
+  line-height: 21px;
+  font-weight: 500;
+}
+
+.voice-row-title {
+  color: var(--settings-text-primary, var(--text-primary));
+  font-size: calc(14px * var(--font-ui-scale, 1));
+  line-height: 20px;
+  font-weight: 500;
+}
+
+.voice-host-boundary-row .settings-general-copy {
+  gap: 4px;
+}

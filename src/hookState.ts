@@ -40,7 +40,7 @@ export async function writeHookState(cwds: string[], selected: HookInfo[], chang
   checkCurrent();
   const updated = await listHooks(cwds);
   checkCurrent();
-  if (result.status === "okOverridden") throw Error("其他配置层覆盖了此次修改，请检查组织或项目配置。");
+  if (result.status === "okOverridden") throw Error("另一个配置层覆盖了这些 Hook 设置，必须先修改该层配置，批准才能生效");
   for (const target of targets) {
     const hook = updated.hooks.find(item => item.id === target.id && item.cwd === target.cwd);
     if (!hook || hook.currentHash !== target.currentHash ||

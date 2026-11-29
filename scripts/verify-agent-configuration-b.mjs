@@ -41,12 +41,19 @@ assert.equal(keyField(fixture({}, { approval_policy: "on-failure" }), "approval_
 assert.equal(keyField(base, "approval_policy").options.some(option => option.value === "on-failure" || option.value === "untrusted"), false);
 const managed = fixture(); managed.snapshot.origins.approval_policy = { name: { type: "mdm" }, version: "m" };
 assert.equal(keyField(managed, "approval_policy").disabled, true);
+const managedSub = fixture(); managedSub.snapshot.origins["approval_policy.approvalPolicy"] = { name: { type: "enterpriseManaged" }, version: "m2" };
+assert.equal(keyField(managedSub, "approval_policy").disabled, true);
+assert.equal(keyField(managedSub, "approval_policy").lockedReason, "该值由管理员策略管理。");
 base.requirements = { allowedApprovalPolicies: ["never"], allowedSandboxModes: ["read-only"], allowedWebSearchModes: ["live"] };
 assert.deepEqual(Array.from(keyField(base, "approval_policy").options, option => option.value), ["never"]);
 assert.deepEqual(Array.from(keyField(base, "web_search").options, option => option.value), ["disabled", "live"]);
+const restricted = fixture();
+restricted.requirements = { allowedApprovalPolicies: [], allowedSandboxModes: [] };
+assert.equal(keyField(restricted, "approval_policy").lockedReason, "批准策略受此次安装的限制。");
+assert.equal(keyField(restricted, "sandbox_mode").lockedReason, "沙盒模式受此次安装的限制。");
 for (const version of [null, "unknown", "0.141.9", "0.142.0-alpha.5", "00.142.0", "codex-cli 0.166.0"]) assert.equal(supportsIndexedSearch(version), false, String(version));
 for (const version of ["0.0.0", "0.142.0-alpha.6", "0.142.0-alpha.10", "0.142.0", "0.166.0-alpha.5.1"]) assert.equal(supportsIndexedSearch(version), true, version);
-console.log("PASS AC-B01/B02/B03: scope inheritance, managed and complex policy locks, real options and indexed version boundary");
+console.log("PASS AC-B01/B02/B03: scope inheritance, managed/enterpriseManaged and complex policy locks, restricted messages, real options and indexed version boundary");
 
 const tick = async () => { for (let i = 0; i < 8; i++) await Promise.resolve(); };
 const deferred = () => { let resolve, reject; const promise = new Promise((yes, no) => { resolve = yes; reject = no; }); return { promise, resolve, reject }; };

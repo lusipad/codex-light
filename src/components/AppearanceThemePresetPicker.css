@@ -5,14 +5,18 @@
   width: 176px;
   max-width: 100%;
   min-width: 0;
-  min-height: 32px;
-  padding: 4px 10px;
-  border: 1px solid var(--border-default);
-  border-radius: 999px;
-  background: var(--bg-secondary);
+  height: var(--settings-control-height, 28px);
+  min-height: var(--settings-control-height, 28px);
+  box-sizing: border-box;
+  padding: 0 12px 0 3px;
+  border: 1px solid var(--settings-control-border, var(--border-default));
+  border-radius: 9999px;
+  background: var(--settings-control-bg, var(--bg-primary));
   color: var(--text-primary);
   font: inherit;
+  font-size: calc(13px * var(--font-ui-scale, 1));
   text-align: start;
+  cursor: pointer;
 }
 
 .appearance-preset-badge {
@@ -33,7 +37,7 @@
 .appearance-preset-trigger .appearance-preset-badge { width: 20px; height: 20px; }
 .appearance-preset-trigger > svg, .appearance-preset-menu > button > svg { flex-shrink: 0; color: var(--text-tertiary); }
 .appearance-preset-trigger[aria-disabled="true"] { opacity: .55; }
-.appearance-preset-trigger:not([aria-disabled="true"]):hover { background: var(--bg-hover); }
+.appearance-preset-trigger:not([aria-disabled="true"]):hover { background: var(--settings-control-hover-bg, var(--bg-hover)); }
 .appearance-preset-label { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 
 .appearance-preset-menu {

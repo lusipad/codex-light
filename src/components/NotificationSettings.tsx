@@ -115,16 +115,16 @@ export const NotificationSettings: React.FC<{ state: NotificationState }> = ({ s
     }
   };
   return <section className="notification-settings" aria-labelledby="local-notifications-heading">
-    <h3 id="local-notifications-heading">通知</h3>
+    <h3 id="local-notifications-heading">桌面通知</h3>
     <div className="notification-settings-card">
-    {permissionBlocked && <div className="notification-permission-banner">
-      <div><strong>通知已关闭</strong><p>在 Windows 设置中开启通知，即可使用下方选项</p></div>
-      <button ref={systemControl} type="button" disabled={openingSettings} onClick={async () => {
+    {permissionBlocked && <div className="notification-setting-row notification-permission-banner">
+      <div><span className="notification-permission-title">通知已关闭</span><p>在 Windows 设置中开启通知，即可使用下方选项</p></div>
+      <div className="notification-setting-control"><button ref={systemControl} type="button" className="notification-permission-button" disabled={openingSettings} onClick={async () => {
         setSystemError(null); setOpeningSettings(true);
         try { await tauriInvoke("notification_settings_open"); await refreshPermission.current?.(); }
         catch (error) { if (alive.current) setSystemError(`无法打开 Windows 设置：${String(error)}`); }
         finally { if (alive.current) setOpeningSettings(false); }
-      }}>打开 Windows 设置</button>
+      }}>打开 Windows 设置</button></div>
     </div>}
     <div className="notification-setting-row">
       <div><label htmlFor="notification-turn-mode">轮次完成通知</label><p>设置 ChatGPT 完成后何时提醒你</p></div>
@@ -133,9 +133,9 @@ export const NotificationSettings: React.FC<{ state: NotificationState }> = ({ s
         options={[{ value: "off", label: "从不" }, { value: "unfocused", label: "仅在未聚焦时" }, { value: "always", label: "始终" }]}
         onChange={value => void state.save("notifications-turn-mode", value as "off" | "unfocused" | "always")} /></div>
     </div>
-    {([["notifications-permissions-enabled", "启用权限通知", "在需要通知权限时显示提醒"],
-      ["notifications-questions-enabled", "启用问题通知", "在需要回答问题才能继续时显示通知"],
-      ["notifications-dot-enabled", "启用 Dot 通知", "当你的 Dot 发来消息时显示提醒"]] as const).map(([key, label, description]) =>
+    {([["notifications-permissions-enabled", "启用权限通知", "当对话串需要你批准时显示提醒"],
+      ["notifications-questions-enabled", "启用问题通知", "当对话串中有人提问时显示提醒"],
+      ["notifications-dot-enabled", "启用 Dot 通知", "当 Dot 向你发送消息或需要你提供意见时显示提醒"]] as const).map(([key, label, description]) =>
       <div className="notification-setting-row" key={key}>
         <div><label htmlFor={key}>{label}</label><p>{description}</p></div>
         <div className="notification-setting-control"><input id={key} type="checkbox" role="switch" disabled={disabled} checked={state.preferences[key]}
@@ -151,9 +151,9 @@ export const NotificationSettings: React.FC<{ state: NotificationState }> = ({ s
             !["default", "classic", "none"].includes(sound) ? [{ value: sound, label: sound }] : []),
           { value: "import", label: "选择自定义提示音…" }]} /></div>
     </div>
-    {soundError && <p role="alert">{soundError}</p>}
-    {systemError && <p role="alert">{systemError}</p>}
-    {state.error && <div role="alert">{state.error}<button type="button" disabled={state.busy} onClick={state.reload}>重新读取</button></div>}
     </div>
+    {soundError && <p className="notification-settings-alert" role="alert">{soundError}</p>}
+    {systemError && <p className="notification-settings-alert" role="alert">{systemError}</p>}
+    {state.error && <div className="notification-settings-alert" role="alert"><span>{state.error}</span><button type="button" className="notification-permission-button" disabled={state.busy} onClick={state.reload}>重新读取</button></div>}
   </section>;
 };

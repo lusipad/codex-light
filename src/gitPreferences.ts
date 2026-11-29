@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { tauriInvoke } from "./bridge";
 
 export const GIT_DEFAULTS = {
+  "git-branch-prefix": "codex/",
   "git-review-mode": "full" as "full" | "last-turn-only",
   "git-always-force-push": false,
   "git-create-pull-request-as-draft": true,
@@ -11,9 +12,12 @@ export const GIT_DEFAULTS = {
 export type GitPreferences = typeof GIT_DEFAULTS;
 export type GitKey = keyof GitPreferences;
 
+const isTextGitKey = (key: GitKey): key is "git-branch-prefix" | "git-commit-instructions" | "git-pr-instructions" =>
+  key === "git-branch-prefix" || key === "git-commit-instructions" || key === "git-pr-instructions";
+
 export function normalizeGitPreference<K extends GitKey>(key: K, value: unknown): GitPreferences[K] {
   if (key === "git-review-mode") return (value === "last-turn-only" ? value : "full") as GitPreferences[K];
-  if (key === "git-commit-instructions" || key === "git-pr-instructions") return (typeof value === "string" ? value : "") as GitPreferences[K];
+  if (isTextGitKey(key)) return (typeof value === "string" ? value : GIT_DEFAULTS[key]) as GitPreferences[K];
   return (typeof value === "boolean" ? value : GIT_DEFAULTS[key]) as GitPreferences[K];
 }
 
@@ -49,8 +53,8 @@ export function useGitPreferences() {
   const save = <K extends GitKey>(key: K, value: GitPreferences[K]): Promise<boolean> => {
     const previous = pending.current.get(key);
     if (previous?.value === value) return previous.promise;
-    const instruction = key === "git-commit-instructions" || key === "git-pr-instructions";
-    if ((!readyRef.current && !(instruction && instructionsLoaded.current && !loading.current)) || normalizeGitPreference(key, value) !== value) return Promise.resolve(false);
+    const textField = isTextGitKey(key);
+    if ((!readyRef.current && !(textField && instructionsLoaded.current && !loading.current)) || normalizeGitPreference(key, value) !== value) return Promise.resolve(false);
     const version = generation.current;
     if (mounted.current) {
       setBusy(true);

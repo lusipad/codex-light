@@ -1,3 +1,20 @@
+.composer-inline-pill.model-effort-pill {
+  gap: 5px;
+  padding: 0 8px;
+  font-size: var(--text-sm);
+  border-radius: 999px;
+}
+
+.model-selector-name {
+  color: var(--text-primary);
+  font-weight: 500;
+}
+
+.model-selector-effort {
+  color: var(--text-tertiary);
+  font-weight: 400;
+}
+
 .composer-popover-menu.model-selector-popover {
   width: 271px;
   min-width: 271px;

@@ -8,6 +8,7 @@ const compile = source => ts.transpileModule(source, { compilerOptions: {
 } }).outputText;
 let slots = [], cursor = 0, effects = [], invoke, readMetadata, readBytes, timer, state;
 const react = {
+  Fragment: "fragment",
   createElement: (type, props, ...children) => ({ type, props: props || {}, children: children.flat(Infinity) }),
   useState: initial => { const i = cursor++; if (!(i in slots)) slots[i] = initial; return [slots[i], value => { slots[i] = typeof value === "function" ? value(slots[i]) : value; }]; },
   useRef: initial => { const i = cursor++; return slots[i] ??= { current: initial }; },
@@ -129,22 +130,51 @@ slots = []; cursor = 0; effects = [];
 const component = {};
 vm.runInNewContext(compile(fs.readFileSync("src/components/ImportSettings.tsx", "utf8")), {
   exports: component, window: { confirm: () => false },
-  require: name => name === "react" ? react : { importChoiceId: exports.importChoiceId },
+  require: name => name === "react" ? react : name.endsWith(".css") ? {} : exports,
 });
-let startCount = 0, selection;
-const tree = component.ImportSettings({ cwd: "repo", state: {
-  ...state, phase: "choosing", uncertain: false, choices: [{ provider: "cursor", item }], selected: ["selected"],
+assert.equal(exports.formatImportItemType("AGENTS_MD"), "说明");
+assert.equal(exports.formatImportItemType("MCP_SERVER_CONFIG"), "MCP 服务器");
+assert.equal(exports.formatImportItemType("UNKNOWN_TYPE"), "UNKNOWN_TYPE");
+let startCount = 0, detectCalls = 0, selection = ["selected"];
+const cursorChoice = { provider: "cursor", item };
+const claudeChoice = { provider: "claude-code", item: { itemType: "SKILLS", description: "Skills", cwd: null, details: null } };
+const renderUi = (override = {}) => component.ImportSettings({ cwd: "repo", state: {
+  ...state, phase: "choosing", uncertain: false, error: null, choices: [cursorChoice], selected: selection, reports: [],
+  detect: (...args) => { detectCalls++; return args; },
   start: () => { startCount++; }, setSelected: value => { selection = value; },
+  ...override,
 } });
+let tree = renderUi();
 const nodes = node => node && typeof node === "object" ? [node, ...node.children.flatMap(nodes)] : [];
-const text = node => node && typeof node === "object" ? node.children.map(text).join(" ") : typeof node === "string" ? node : "";
+const text = node => node && typeof node === "object" ? node.children.map(text).join(" ") : typeof node === "string" || typeof node === "number" ? String(node) : "";
+assert.match(text(tree), /将其他 AI 应用的设置、项目和聊天导入 Codex/);
+assert.match(text(tree), /Cursor\s*·\s*说明/);
+assert.doesNotMatch(text(tree), /保持导入同步|Claude Cowork/);
 nodes(tree).find(node => node.type === "button" && text(node).startsWith("导入所选")).props.onClick();
 assert.equal(startCount, 0);
 nodes(tree).find(node => node.type === "button" && text(node) === "取消选择").props.onClick();
 assert.equal(selection.length, 0);
+tree = renderUi({ choices: [claudeChoice, cursorChoice], selected: [] });
+nodes(tree).find(node => node.type === "button" && text(node).trim() === "全选").props.onClick();
+assert.equal(selection.length, 1);
+assert.equal(selection[0], exports.importChoiceId(claudeChoice));
+const emptyTree = renderUi({ phase: "choosing", choices: [], selected: [] });
+assert.match(text(emptyTree), /未找到可导入的设置/);
+nodes(emptyTree).find(node => node.type === "button" && text(node).trim() === "再次检查").props.onClick();
+assert.equal(detectCalls, 1);
+const errorTree = renderUi({ phase: "choosing", choices: [], selected: [], error: "detect failed" });
+nodes(errorTree).find(node => node.type === "button" && text(node).trim() === "重试").props.onClick();
+assert.equal(detectCalls, 2);
+const reportTree = renderUi({
+  phase: "finished", choices: [], selected: [],
+  reports: [{ provider: "claude-code", importId: "imp-1", successes: [{ itemType: "AGENTS_MD", target: "repo/AGENTS.md", readback: "已读取目标文件（55 字节）" }], failures: [] }],
+});
+assert.match(text(reportTree), /导入历史/);
+assert.match(text(reportTree), /已从\s+Claude Code\s+导入/);
+assert.match(text(reportTree), /已读取目标文件（55 字节）/);
 const app = fs.readFileSync("src/App.tsx", "utf8"), parent = fs.readFileSync("src/components/SettingsView.tsx", "utf8");
 assert.ok(app.includes("const externalImportsState = useExternalImports("));
 assert.ok(parent.includes("<ImportSettings state={externalImportsState} cwd={activeWorkspaceRoot} />"));
 assert.ok(!parent.includes('[Cursor Rules (${res.path})]'));
 assert.ok(!parent.includes('value: { customPersonaPrompt: merged }'));
-console.log("PASS IM02/IM07 UI: cancelled confirmation/selection never writes; real shared pipeline replaces destructive legacy preference overwrite");
+console.log("PASS IM02/IM07 UI: cancelled confirmation/selection never writes; 26.1120 official grouping/labels/empty/retry/history aligned without fake autosync");

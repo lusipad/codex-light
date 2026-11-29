@@ -43,8 +43,8 @@ const core = load("src/publicProfileSettings.ts", { "./accountProfile": client, 
 const navigationModule = load("src/navigationContinuation.ts", {});
 const { ProfileSettings } = load("src/components/ProfileSettings.tsx", { "../navigationContinuation": navigationModule, "../publicProfileSettings": core, "../bridge": bridge });
 assert.deepEqual(JSON.parse(JSON.stringify(core.publicProfileEdits({ displayName: "A", bio: "old" }, { displayName: " A ", bio: "  " }))), { bio: "" });
-const nodes = node => node && typeof node === "object" ? [node, ...(node.children || []).flatMap(nodes)] : [];
-const text = node => typeof node === "string" ? node : (node?.children || []).map(text).join("");
+const nodes = node => node && typeof node === "object" ? [node, ...(typeof node.type === "function" && node.type.name.endsWith("Icon") ? nodes(node.type(node.props)) : []), ...(node.children || []).flatMap(nodes)] : [];
+const text = node => typeof node === "string" || typeof node === "number" ? String(node) : (node?.children || []).map(text).join("");
 const props = { accountIdentity: "account-a", connectionIdentity: "connected:one", onNavigationGuardChange: value => { guard = value; } };
 let guard, tree, focused = "";
 const modals = new Map();
@@ -58,7 +58,7 @@ function render() {
         let dialog = modals.get(node.props.className);
         if (!dialog) { dialog = { opened: false, showModal() { this.opened = true; }, close() { this.opened = false; } }; modals.set(node.props.className, dialog); }
         node.props.ref.current = dialog;
-      } else if (node.props.ref) node.props.ref.current = { focus() { focused = node.props.id || text(node); } };
+      } else if (node.props.ref) node.props.ref.current = { focus() { focused = node.props.id || node.props["aria-label"] || text(node); } };
     }
     scheduled.splice(0).forEach(effect => effect());
   } while (changed);
@@ -67,7 +67,7 @@ function render() {
 const settle = async () => { for (let i = 0; i < 18; i++) await Promise.resolve(); };
 const tick = async () => { await settle(); render(); };
 const dialog = kind => nodes(tree).find(node => node.type === "dialog" && node.props.className.includes(kind));
-const button = (label, kind) => { const found = nodes(kind ? dialog(kind) : tree).find(node => node.type === "button" && text(node) === label); assert.ok(found, `button ${label}`); return found; };
+const button = (label, kind) => { const found = nodes(kind ? dialog(kind) : tree).find(node => node.type === "button" && (text(node) === label || node.props["aria-label"] === label)); assert.ok(found, `button ${label}`); return found; };
 const input = id => nodes(tree).find(node => node.props.id === `public-profile-${id}`);
 const edit = (key, value) => { input(key === "displayName" ? "name" : "bio").props.onChange({ target: { value } }); render(); };
 const profileFields = { displayName: "公开显示名称", bio: "公开简介", username: "real_user", profileUrl: "https://example.invalid/u/real_user", pictureUrl: null, canEdit: null, canEditUsername: true };
@@ -83,9 +83,12 @@ render(); await tick();
 assert.ok(text(tree).includes("公开显示名称")); assert.ok(!text(tree).includes("账户姓名不得当显示名称"));
 assert.equal(nodes(tree).filter(node => node.type === "img").length, 0, "account picture is not a public picture fallback");
 assert.equal(button("编辑个人资料").props.disabled, false, "own page can_edit is sufficient without is_self or viewer_access gate");
+assert.equal(text(button("编辑个人资料")), "编辑");
+assert.ok(nodes(button("编辑个人资料")).some(node => node.type === "svg" && node.props.viewBox === "0 0 16 16"));
 assert.equal(nodes(tree).find(node => node.type === "a").props.href, profileFields.profileUrl);
 button("编辑个人资料").props.onClick(); render(); assert.equal(focused, "public-profile-name");
 assert.equal(input("name").props.maxLength, 64); assert.equal(input("bio").props.maxLength, 140);
+assert.ok(text(dialog("edit-dialog")).includes("4/140 个字符"));
 assert.equal(input("name").props.value, profileFields.displayName);
 button("保存", "edit-dialog").props.onClick(); await tick(); assert.equal(writes.length, 0, "unchanged save closes without a write");
 button("编辑个人资料").props.onClick(); render(); edit("bio", "中文\r\n简介\u2028第二行");

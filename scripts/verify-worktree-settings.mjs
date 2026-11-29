@@ -37,6 +37,21 @@ assert.equal(input().props.value, "");
 assert.equal(input().props["aria-label"], "工作树根目录");
 assert.ok(nodes(section()).includes(input()), "root is the first row of creation and cleanup");
 assert.equal(nodes(tree).some(node => node.type === "button" && text(node) === "保存"), false);
+const rendered = text(tree);
+for (const expectedCopy of [
+  "管理项目的独立工作副本",
+  "创建与清理",
+  "留空以使用默认位置",
+  "创建工作树前获取远程更新",
+  "创建工作树前，检查远程仓库是否有更新的提交",
+  "自动删除旧工作树",
+  "先保存一份恢复快照",
+  "保留的工作树数量",
+  "删除工作树前询问",
+  "适用于你手动删除的工作树",
+]) {
+  assert.ok(rendered.includes(expectedCopy), `missing official copy: ${expectedCopy}`);
+}
 input().props.onBlur();
 assert.equal(requests.filter(([command]) => command === "desktop_state_set").length, 0);
 input().props.onChange({ target: { value: "  D:/isolated/trees  " } }); render();

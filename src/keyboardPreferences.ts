@@ -5,7 +5,103 @@ import { SHORTCUTS, SHORTCUT_COMMAND_IDS, commandId, defaultBindings, effectiveB
 export type NumberShortcutTarget = "tabs" | "sidebar";
 export type BindingUpdate = { type: "set" | "append" | "remove"; accelerator: string } |
   { type: "replace"; accelerator: string; previousAccelerator: string } | { type: "clear" | "reset" };
+export interface BindingConflictDetail { title: string; reassignableAccelerator?: string }
 export const configurableShortcuts = SHORTCUTS.filter(shortcut => SHORTCUT_COMMAND_IDS[shortcut.id] && shortcut.id !== "find-in-chat");
+
+const UNIFIED_SEARCH_GROUP_ORDER = ["thread", "navigation", "panels", "workspace", "skills", "configure", "app"] as const;
+const UNIFIED_SEARCH_GROUPS: Record<string, (typeof UNIFIED_SEARCH_GROUP_ORDER)[number]> = {
+  newTask: "thread",
+  newProjectlessTask: "thread",
+  openThreadInNewWindow: "thread",
+  archiveThread: "thread",
+  deleteChat: "thread",
+  markThreadUnread: "thread",
+  toggleThreadPin: "thread",
+  copyLastCodeBlock: "thread",
+  openSideChat: "thread",
+  previousTab: "navigation",
+  previousThread: "navigation",
+  nextTab: "navigation",
+  nextThread: "navigation",
+  recentThread1: "navigation",
+  recentThread2: "navigation",
+  recentThread3: "navigation",
+  recentThread4: "navigation",
+  recentThread5: "navigation",
+  recentThread6: "navigation",
+  toggleSidebar: "panels",
+  toggleFileTreePanel: "panels",
+  toggleBottomPanel: "panels",
+  toggleTerminal: "panels",
+  openReviewTab: "panels",
+  toggleSidePanel: "panels",
+  "git.commit": "workspace",
+  "git.createPullRequest": "workspace",
+  "git.createDraftPullRequest": "workspace",
+  "git.createBranch": "workspace",
+  environmentAction1: "workspace",
+  environmentAction2: "workspace",
+  environmentAction3: "workspace",
+  environmentAction4: "workspace",
+  environmentAction5: "workspace",
+  environmentAction6: "workspace",
+  environmentAction7: "workspace",
+  environmentAction8: "workspace",
+  environmentAction9: "workspace",
+  settings: "app",
+};
+const PRIORITY_COMMAND_ORDER = ["newTask", "temporaryChat", "archiveThread", "newProjectlessTask", "openSideChat"];
+
+export function sortConfigurableShortcuts<T extends { id: string; kind?: string }>(list: readonly T[] = configurableShortcuts as unknown as readonly T[]): T[] {
+  const groupRank = (item: T) => {
+    if (item.kind !== "webview") return UNIFIED_SEARCH_GROUP_ORDER.length;
+    const group = UNIFIED_SEARCH_GROUPS[commandId(item.id)];
+    return group ? UNIFIED_SEARCH_GROUP_ORDER.indexOf(group) : UNIFIED_SEARCH_GROUP_ORDER.length;
+  };
+  const priorityRank = (item: T) => {
+    const index = PRIORITY_COMMAND_ORDER.indexOf(commandId(item.id));
+    return index === -1 ? PRIORITY_COMMAND_ORDER.length : index;
+  };
+  return [...list].sort((left, right) => {
+    const groupDelta = groupRank(left) - groupRank(right);
+    if (groupDelta !== 0) return groupDelta;
+    const priorityDelta = priorityRank(left) - priorityRank(right);
+    if (priorityDelta !== 0) return priorityDelta;
+    return commandId(left.id).localeCompare(commandId(right.id));
+  });
+}
+
+export function customResetIndex(id: string, bindings: KeyBinding[], target: NumberShortcutTarget = "tabs"): number | null {
+  const command = commandId(id);
+  const migrated = migrateKeyBindings(bindings);
+  const hasCustom = migrated.some(binding => binding.command === command && (binding.version == null || binding.version === 1));
+  if (!hasCustom) return null;
+  const effective = effectiveBindings(id, bindings, target);
+  const defaults = defaultBindings(id, target);
+  const mismatch = effective.findIndex((key, index) => key !== defaults[index]);
+  return mismatch === -1 ? 0 : mismatch;
+}
+
+export function hasNumberShortcutConflict(bindings: KeyBinding[], target: NumberShortcutTarget = "tabs"): boolean {
+  const migrated = migrateKeyBindings(bindings);
+  for (let slot = 1; slot <= 9; slot += 1) {
+    for (const id of [`focus-tab-${slot}`, `sidebar-thread-${slot}`]) {
+      const command = commandId(id);
+      const custom = migrated.filter(binding => binding.command === command && (binding.version == null || binding.version === 1));
+      if (custom.some(binding => binding.key != null)) continue;
+      if (effectiveBindings(id, bindings, target).length > 0) continue;
+      const defaults = defaultBindings(id, target);
+      const stolenByOther = defaults.some(defaultKey =>
+        migrated.some(binding =>
+          (binding.version == null || binding.version === 1)
+          && binding.command !== command
+          && binding.key != null
+          && normalizeAccelerator(binding.key.split(/\s+/)[0]) === normalizeAccelerator(defaultKey)));
+      if (stolenByOther) return true;
+    }
+  }
+  return false;
+}
 const nativeCommands = ["new-chat", "open-settings", "toggle-sidebar", "toggle-terminal", "toggle-bottom-panel", "toggle-changes",
   "command-palette", "file-search", "zoom-in", "zoom-out", "zoom-reset"];
 export function nativeAccelerators(bindings: KeyBinding[], suspended = false, target: NumberShortcutTarget = "tabs"): Record<string, string | null> {
@@ -72,18 +168,46 @@ export function updateKeyBindings(bindings: KeyBinding[], id: string, update: Bi
   return [...next, ...(updated.length ? updated : [{ command, key: null, ...version }])];
 }
 
-export function bindingConflict(id: string, accelerator: string, bindings: KeyBinding[], target: NumberShortcutTarget = "tabs"): string | null {
+export function resolveBindingConflict(
+  id: string,
+  accelerator: string,
+  bindings: KeyBinding[],
+  target: NumberShortcutTarget = "tabs",
+  options: { customBindingsOnly?: boolean } = {},
+): BindingConflictDetail | null {
   const normalized = normalizeAccelerator(accelerator);
-  if (["ctrl+f", "f3", "shift+f3"].includes(normalized)) return "查找";
+  const fixedFind: Record<string, string> = { "ctrl+f": "查找", "ctrl+g": "查找下一个", f3: "查找下一个", "shift+f3": "查找上一个" };
+  if (fixedFind[normalized]) return { title: fixedFind[normalized] };
   const reserved: Record<string, string> = { "ctrl+o": "打开工作区", "ctrl+q": "退出", "ctrl+r": "重新加载", f11: "全屏", f12: "开发者工具",
     "ctrl+c": "复制", "ctrl+v": "粘贴", "ctrl+x": "剪切", "ctrl+a": "全选", "ctrl+z": "撤销", "ctrl+y": "重做" };
   const first = normalized.split(" ")[0];
-  if (reserved[first]) return reserved[first];
-  return SHORTCUTS.find(shortcut => shortcut.id !== id && !shortcutSharesBinding(id, shortcut.id, accelerator) &&
-    effectiveBindings(shortcut.id, bindings, target).some(key => {
+  if (reserved[first]) return { title: reserved[first] };
+  const migrated = migrateKeyBindings(bindings);
+  const isCurrentVersion = (binding: KeyBinding) => binding.version == null || binding.version === 1;
+  let candidate: BindingConflictDetail | null = null;
+  for (const shortcut of configurableShortcuts) {
+    if (shortcut.id === id) continue;
+    const otherCommand = commandId(shortcut.id);
+    if (options.customBindingsOnly && !migrated.some(binding => binding.command === otherCommand && isCurrentVersion(binding))) continue;
+    if (shortcutSharesBinding(id, shortcut.id, accelerator)) continue;
+    const matches = effectiveBindings(shortcut.id, bindings, target).filter(key => {
       const other = normalizeAccelerator(key);
       return other === normalized || other.startsWith(`${normalized} `) || normalized.startsWith(`${other} `);
-    }))?.label ?? null;
+    });
+    if (!matches.length) continue;
+    if (candidate !== null) return { title: candidate.title };
+    const sequenceAllowed = shortcutAllowsSequence(id) || !/\s/.test(accelerator.trim());
+    const uncustomSubmit = otherCommand === "composer.submit" && !migrated.some(binding => binding.command === "composer.submit" && isCurrentVersion(binding));
+    if (matches.length !== 1 || normalizeAccelerator(matches[0]) !== normalized || uncustomSubmit || !sequenceAllowed) {
+      return { title: shortcut.label };
+    }
+    candidate = { title: shortcut.label, reassignableAccelerator: accelerator };
+  }
+  return candidate;
+}
+
+export function bindingConflict(id: string, accelerator: string, bindings: KeyBinding[], target: NumberShortcutTarget = "tabs"): string | null {
+  return resolveBindingConflict(id, accelerator, bindings, target)?.title ?? null;
 }
 
 interface BindingRead { bindings: KeyBinding[]; warning?: string | null; revision: string }
@@ -203,6 +327,46 @@ export function useKeyboardPreferences() {
       return false;
     } finally { finishPending(); }
   };
-  return { bindings, primaryNumberShortcutTarget, busy, error, capturing, save, saveNumberTarget, setCapturing, reload };
+  const resetAll = async (): Promise<boolean> => {
+    if (pending.current || revision.current === null) return false;
+    pending.current = true; setBusy(true); setError(null);
+    let wroteTarget = false;
+    let wroteBindings = false;
+    try {
+      if (target.current !== "tabs") {
+        await tauriInvoke("keyboard_number_target_write", { value: "tabs" });
+        wroteTarget = true;
+        const number = await tauriInvoke<{ value: NumberShortcutTarget }>("keyboard_number_target_read");
+        target.current = number.value;
+        if (alive.current) setNumberTarget(number.value);
+        if (number.value !== "tabs") throw Error("编号目标读回不一致");
+      }
+      if (current.current.length > 0 || revision.current !== "missing") {
+        const saved = await tauriInvoke<BindingRead>("keyboard_bindings_write", { bindings: [], expectedRevision: revision.current });
+        wroteBindings = true;
+        apply(saved);
+        const result = await tauriInvoke<BindingRead>("keyboard_bindings_read");
+        apply(result);
+        if (result.warning || result.revision !== saved.revision) throw Error(result.warning || "重置后文件已再次变化，请重新读取");
+      }
+      try { await sync(); } catch (reason) { throw Error(`菜单同步失败，请重新读取重试：${String(reason)}`); }
+      return true;
+    } catch (reason) {
+      if (!wroteBindings) {
+        try {
+          const result = await tauriInvoke<BindingRead>("keyboard_bindings_read");
+          apply(result);
+          await sync();
+        } catch {
+          // keep original failure
+        }
+      }
+      if (alive.current) {
+        setError(`${wroteTarget || wroteBindings ? "重置键盘快捷键未完全同步" : "重置键盘快捷键失败"}：${String(reason)}`);
+      }
+      return false;
+    } finally { finishPending(); }
+  };
+  return { bindings, primaryNumberShortcutTarget, busy, error, capturing, save, saveNumberTarget, resetAll, setCapturing, reload };
 }
 export type KeyboardPreferencesState = ReturnType<typeof useKeyboardPreferences>;

@@ -1,5 +1,4 @@
 import React, { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Check, ChevronDown, ListFilter, Cloud, Folder, LoaderCircle, Trash2 } from "lucide-react";
 import { callAppServer } from "../bridge";
 import { ArchiveDeleteResult, SidebarProjectMembership, ThreadSummary, WorkspaceRootItem } from "../types";
 import { accountRead } from "../config";
@@ -14,6 +13,93 @@ import { GeneralPreferenceSelect } from "./GeneralPreferenceSelect";
 import { ThreadActionsMenu } from "./ThreadActionsMenu";
 import "./RenameThreadDialog.css";
 import "./ArchiveView.css";
+
+function ArchiveFilterSvg() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <path d="M10 11.4746C10.2899 11.4746 10.5254 11.7101 10.5254 12C10.5254 12.2899 10.2899 12.5254 10 12.5254H6C5.71005 12.5254 5.47461 12.2899 5.47461 12C5.47461 11.7101 5.71005 11.4746 6 11.4746H10Z" fill="currentColor" />
+      <path d="M12 7.47461C12.2899 7.47461 12.5254 7.71005 12.5254 8C12.5254 8.28995 12.2899 8.52539 12 8.52539H4C3.71005 8.52539 3.47461 8.28995 3.47461 8C3.47461 7.71005 3.71005 7.47461 4 7.47461H12Z" fill="currentColor" />
+      <path d="M14 3.47461C14.2899 3.47461 14.5254 3.71005 14.5254 4C14.5254 4.28995 14.2899 4.52539 14 4.52539H2C1.71005 4.52539 1.47461 4.28995 1.47461 4C1.47461 3.71005 1.71005 3.47461 2 3.47461H14Z" fill="currentColor" />
+    </svg>
+  );
+}
+
+function ArchiveChevronDownSvg() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 20 21" fill="none" aria-hidden="true">
+      <path d="M15.2793 7.71101C15.539 7.45131 15.961 7.45131 16.2207 7.71101C16.4804 7.97071 16.4804 8.39272 16.2207 8.65242L10.4707 14.4024C10.211 14.6621 9.78902 14.6621 9.52932 14.4024L3.77932 8.65242L3.69436 8.54792C3.52385 8.28979 3.55205 7.93828 3.77932 7.71101C4.00659 7.48374 4.3581 7.45554 4.61623 7.62605L4.72073 7.71101L10 12.9903L15.2793 7.71101Z" fill="currentColor" stroke="currentColor" strokeWidth="0.6" />
+    </svg>
+  );
+}
+
+function ArchiveCheckSvg() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <path d="M12.7216 2.99666C12.8863 2.75824 13.2125 2.69837 13.4511 2.86287C13.6895 3.0274 13.75 3.35377 13.5858 3.59236L7.20011 12.8472C6.97922 13.1685 6.52057 13.2111 6.24405 12.9361L2.45987 9.18123C2.25451 8.97704 2.25305 8.64475 2.45694 8.43904C2.66115 8.23343 2.99433 8.23205 3.20011 8.43611L6.62296 11.8326L12.7216 2.99666Z" fill="currentColor" />
+    </svg>
+  );
+}
+
+function ArchiveFolderSvg() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <path fillRule="evenodd" clipRule="evenodd" d="M5.59668 2.19995C5.95191 2.20003 6.29915 2.30563 6.59473 2.50269L7.92285 3.38745C8.06511 3.48229 8.23235 3.53288 8.40332 3.53296H12.2002C13.452 3.53306 14.4668 4.54876 14.4668 5.80054V11.4666C14.4668 12.7551 13.4222 13.8003 12.1338 13.8005H3.86621C2.57776 13.8003 1.5332 12.7551 1.5332 11.4666V4.53296C1.53345 3.24466 2.57791 2.2002 3.86621 2.19995H5.59668ZM13.5332 7.80054H2.4668V11.4666C2.4668 12.2396 3.09322 12.8667 3.86621 12.8669H12.1338C12.9068 12.8667 13.5332 12.2396 13.5332 11.4666V7.80054ZM2.4668 6.86694H13.5332V5.80054C13.5332 5.06422 12.9365 4.46666 12.2002 4.46655H8.40332C8.04816 4.46648 7.70081 4.36177 7.40527 4.16479L6.07715 3.27905C5.93489 3.18421 5.76765 3.13362 5.59668 3.13354H3.86621C3.09338 3.13379 2.46704 3.76012 2.4668 4.53296V6.86694Z" fill="currentColor" />
+    </svg>
+  );
+}
+
+function ArchiveTrashSvg() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <path d="M6.66724 6.80762C6.95696 6.80788 7.19263 7.04322 7.19263 7.33301V10.6729C7.19256 10.9626 6.95692 11.197 6.66724 11.1973C6.37733 11.1973 6.14192 10.9627 6.14185 10.6729V7.33301C6.14185 7.04306 6.37729 6.80762 6.66724 6.80762Z" fill="currentColor" />
+      <path d="M9.33325 6.80762C9.6232 6.80762 9.85864 7.04306 9.85864 7.33301V10.6729C9.85857 10.9627 9.62316 11.1973 9.33325 11.1973C9.04335 11.1973 8.80793 10.9627 8.80786 10.6729V7.33301C8.80786 7.04306 9.0433 6.80762 9.33325 6.80762Z" fill="currentColor" />
+      <path d="M8.00024 1.25391C9.66003 1.25407 11.0236 2.52186 11.177 4.1416H13.6663C13.9562 4.1416 14.1917 4.37704 14.1917 4.66699C14.1914 4.95672 13.956 5.19238 13.6663 5.19238H13.1692L12.6995 12.1787C12.6105 13.5045 11.5096 14.5349 10.1809 14.5352H5.8313C4.50407 14.535 3.40273 13.5068 3.31177 12.1826L2.83228 5.19238H2.33325C2.04347 5.19238 1.80813 4.95672 1.80786 4.66699C1.80786 4.37704 2.0433 4.1416 2.33325 4.1416H4.82251C4.976 2.52175 6.34031 1.25391 8.00024 1.25391ZM4.35962 12.1104C4.41275 12.8838 5.05604 13.4842 5.8313 13.4844H10.1809C10.957 13.4841 11.6006 12.8828 11.6526 12.1084L12.1165 5.19238H3.88403L4.35962 12.1104ZM8.00024 2.30469C6.92101 2.30469 6.03114 3.10331 5.88306 4.1416H10.1174C9.96932 3.10342 9.07933 2.30485 8.00024 2.30469Z" fillRule="evenodd" clipRule="evenodd" fill="currentColor" />
+    </svg>
+  );
+}
+
+function ArchiveEllipsisSvg() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <path d="M3.33362 6.80811C3.99161 6.80828 4.52502 7.34246 4.52502 8.00049C4.52485 8.65837 3.9915 9.19172 3.33362 9.19189C2.67559 9.19189 2.14141 8.65848 2.14124 8.00049C2.14124 7.34235 2.67548 6.80811 3.33362 6.80811Z" fill="currentColor" />
+      <path d="M8.00061 6.80811C8.65849 6.80841 9.19202 7.34254 9.19202 8.00049C9.19184 8.65829 8.65838 9.19159 8.00061 9.19189C7.34258 9.19189 6.8084 8.65848 6.80823 8.00049C6.80823 7.34235 7.34247 6.80811 8.00061 6.80811Z" fill="currentColor" />
+      <path d="M12.6666 6.80811C13.3246 6.80828 13.858 7.34246 13.858 8.00049C13.8579 8.65837 13.3245 9.19172 12.6666 9.19189C12.0088 9.1917 11.4744 8.65836 11.4742 8.00049C11.4742 7.34247 12.0087 6.8083 12.6666 6.80811Z" fill="currentColor" />
+    </svg>
+  );
+}
+
+function ArchiveCloudSvg({ ariaLabel, className }: { ariaLabel: string; className?: string }) {
+  return (
+    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" role="img" aria-label={ariaLabel} className={className}>
+      <path d="M0.808105 8.66699C0.808105 6.82089 2.10457 5.27853 3.83643 4.89844C4.52497 3.27937 6.12852 2.1416 8.00049 2.1416C10.3351 2.14177 12.2547 3.91029 12.4976 6.18066C14.0242 6.41972 15.1919 7.74044 15.1919 9.33398C15.1917 11.0964 13.7629 12.5252 12.0005 12.5254H4.6665C2.53575 12.5252 0.808105 10.7978 0.808105 8.66699ZM1.85889 8.66699C1.85889 10.2179 3.11565 11.4754 4.6665 11.4756H12.0005C13.183 11.4754 14.1419 10.5165 14.1421 9.33398C14.1421 8.19633 13.2542 7.26537 12.1343 7.19629C11.7804 7.17434 11.4872 6.88876 11.4722 6.52148C11.3961 4.67009 9.87078 3.19255 8.00049 3.19238C6.51003 3.19238 5.23698 4.13104 4.74365 5.45117C4.65518 5.6874 4.44719 5.85562 4.20166 5.89648C2.87209 6.11777 1.85889 7.27473 1.85889 8.66699Z" fill="currentColor" />
+    </svg>
+  );
+}
+
+function ArchiveSpinnerSvg({ className }: { className?: string }) {
+  return (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
+      <path opacity="0.3" d="M18 12C18 8.68629 15.3137 6 12 6C8.68629 6 6 8.68629 6 12C6 15.3137 8.68629 18 12 18C15.3137 18 18 15.3137 18 12ZM20 12C20 16.4183 16.4183 20 12 20C7.58172 20 4 16.4183 4 12C4 7.58172 7.58172 4 12 4C16.4183 4 20 7.58172 20 12Z" fill="currentColor" />
+      <path d="M12 4C16.4183 4 20 7.58172 20 12C20 16.4183 16.4183 20 12 20C7.58172 20 4 16.4183 4 12H6C6 15.3137 8.68629 18 12 18C15.3137 18 18 15.3137 18 12C18 8.68629 15.3137 6 12 6V4Z" fill="currentColor" />
+    </svg>
+  );
+}
+
+function ArchiveSearchSvg({ className }: { className?: string }) {
+  return (
+    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" className={className} aria-hidden="true">
+      <path fillRule="evenodd" clipRule="evenodd" d="M7.33057 1.98535C10.2484 1.98535 12.6136 4.3508 12.6138 7.26855C12.6138 8.58031 12.1346 9.77942 11.3433 10.7031L13.9897 13.3496C14.1655 13.5253 14.1655 13.8106 13.9897 13.9863C13.814 14.1621 13.5288 14.1621 13.353 13.9863L10.7017 11.335C9.78678 12.0942 8.61243 12.5518 7.33057 12.5518C4.41281 12.5516 2.04736 10.1864 2.04736 7.26855C2.04754 4.35091 4.41292 1.98553 7.33057 1.98535ZM7.33057 2.88574C4.90998 2.88592 2.94793 4.84796 2.94775 7.26855C2.94775 9.68929 4.90987 11.6522 7.33057 11.6523C9.75141 11.6523 11.7144 9.6894 11.7144 7.26855C11.7142 4.84786 9.75131 2.88574 7.33057 2.88574Z" fill="currentColor" />
+    </svg>
+  );
+}
+
+function ArchiveClearSvg() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <path fillRule="evenodd" clipRule="evenodd" d="M8 1.25C11.7279 1.25 14.75 4.27208 14.75 8C14.75 11.7279 11.7279 14.75 8 14.75C4.27208 14.75 1.25 11.7279 1.25 8C1.25 4.27208 4.27208 1.25 8 1.25ZM10.5332 5.46582C10.2403 5.17333 9.76544 5.17317 9.47266 5.46582L8 6.93848L6.52734 5.46582C6.23456 5.17317 5.75968 5.17333 5.4668 5.46582C5.1739 5.75871 5.1739 6.23445 5.4668 6.52734L6.93848 7.99902L5.46582 9.47363C5.17319 9.76655 5.17302 10.2414 5.46582 10.5342C5.75864 10.8269 6.23349 10.8268 6.52637 10.5342L8 9.06055L9.47363 10.5342C9.76651 10.8268 10.2414 10.8269 10.5342 10.5342C10.827 10.2414 10.8268 9.76655 10.5342 9.47363L9.06055 7.99902L10.5332 6.52734C10.8261 6.23445 10.8261 5.75871 10.5332 5.46582Z" fill="currentColor" />
+    </svg>
+  );
+}
 
 export interface ArchiveViewProps {
   refreshToken?: number | string | null;
@@ -157,7 +243,7 @@ function ArchiveFilterMenu({ kindFilter, sortKey, onKindFilterChange, onSortKeyC
     return () => { document.removeEventListener("pointerdown", outside); window.removeEventListener("resize", update); window.removeEventListener("scroll", update, true); };
   }, [open]);
   const kinds: { value: ArchiveKindFilter; label: string }[] = [{ value: "all", label: "全部聊天" }, { value: "local", label: "本地" }, { value: "cloud", label: "云端" }];
-  const sorts: { value: ArchiveSortKey; label: string }[] = [{ value: "updated", label: "更新时间" }, { value: "created", label: "创建时间" }, { value: "alphabetical", label: "按字母顺序" }];
+  const sorts: { value: ArchiveSortKey; label: string }[] = [{ value: "updated", label: "更新时间" }, { value: "created", label: "创建时间" }, { value: "alphabetical", label: "字母顺序" }];
   const blur = (event: React.FocusEvent<HTMLElement>) => {
     if (!triggerRef.current?.contains(event.relatedTarget) && !menuRef.current?.contains(event.relatedTarget)) setOpen(false);
   };
@@ -168,7 +254,7 @@ function ArchiveFilterMenu({ kindFilter, sortKey, onKindFilterChange, onSortKeyC
       onKeyDown={event => {
         if (event.nativeEvent.isComposing || event.keyCode === 229) return;
         if (event.key === "ArrowDown" || event.key === "ArrowUp") { event.preventDefault(); initialFocus.current = event.key === "ArrowUp" ? 5 : 0; setOpen(true); }
-      }}><ListFilter size={14} aria-hidden="true" /><span>{kinds.find(item => item.value === kindFilter)?.label}</span><ChevronDown size={12} aria-hidden="true" /></button>
+      }}><ArchiveFilterSvg /><span>{kinds.find(item => item.value === kindFilter)?.label}</span><ArchiveChevronDownSvg /></button>
     {open && createPortal(<div id="archive-kind-menu" role="menu" aria-label="筛选已归档聊天" ref={menuRef}
       className="general-preference-menu archive-filter-menu" style={position} onBlur={blur}
       onKeyDown={event => {
@@ -183,11 +269,11 @@ function ArchiveFilterMenu({ kindFilter, sortKey, onKindFilterChange, onSortKeyC
       }}>
       <div role="group" aria-label="类型"><div className="archive-menu-label">类型</div>
         {kinds.map(item => <button key={item.value} type="button" role="menuitemradio" tabIndex={-1} aria-checked={kindFilter === item.value}
-          onClick={() => { close(); onKindFilterChange(item.value); }}><span>{item.label}</span>{kindFilter === item.value && <Check size={14} aria-hidden="true" />}</button>)}
+          onClick={() => { close(); onKindFilterChange(item.value); }}><span>{item.label}</span>{kindFilter === item.value && <ArchiveCheckSvg />}</button>)}
       </div><div role="separator" className="archive-menu-separator" />
       <div role="group" aria-label="排序方式"><div className="archive-menu-label">排序方式</div>
         {sorts.map(item => <button key={item.value} type="button" role="menuitemradio" tabIndex={-1} aria-checked={sortKey === item.value}
-          onClick={() => { close(); onSortKeyChange(item.value); }}><span>{item.label}</span>{sortKey === item.value && <Check size={14} aria-hidden="true" />}</button>)}
+          onClick={() => { close(); onSortKeyChange(item.value); }}><span>{item.label}</span>{sortKey === item.value && <ArchiveCheckSvg />}</button>)}
       </div>
     </div>, document.body)}
   </div>;
@@ -233,8 +319,8 @@ function ArchiveDeleteDialog({ all, project, onDecision, fallbackRef }: {
     }}>
     <form onSubmit={event => { event.preventDefault(); if (!composingRef.current) decide(true); }}>
       <header>
-        <h2 id="archive-delete-title">{project ? `删除“${project.label}”的已归档聊天？` : all ? "删除所有已归档本地聊天？" : "删除已归档的聊天？"}</h2>
-        <p id="archive-delete-description">{project ? `这将永久删除此项目中列出的 ${project.threadIds.length} 个本地归档聊天` : all ? "这将永久删除所有本地已归档聊天记录" : "这将永久删除已归档的聊天"}</p>
+        <h2 id="archive-delete-title">{project ? `要删除 ${project.threadIds.length} 个本地聊天吗？` : all ? "删除所有已归档本地聊天？" : "删除已归档的聊天？"}</h2>
+        <p id="archive-delete-description">{project ? `此操作将永久删除所选电脑上此项目中的 ${project.threadIds.length} 个已归档的本地聊天及其附带的所有侧边聊天` : all ? "此操作会永久删除所选电脑上所有本地已归档的聊天及其关联的所有侧边聊天。" : "此操作将永久删除该已归档聊天及其关联的侧边聊天"}</p>
       </header>
       <footer>
         <button ref={cancelRef} type="button" onClick={() => decide(false)}>取消</button>
@@ -296,7 +382,7 @@ function CloudArchiveDeleteDialog({ title, busy, blocked, unknown, onConfirm, on
       {unknown && <p role="status">删除结果尚未确认，请刷新查看。 <button type="button" onClick={onRefresh}>刷新列表</button></p>}
       <footer><button ref={cancelRef} type="button" disabled={busy} onClick={dismiss}>取消</button>
         <button type="submit" className="archive-action danger archive-recovery-button" disabled={busy || blocked} aria-busy={busy}>
-          {busy && <LoaderCircle size={13} className="archive-recovery-spinner" aria-hidden="true" />}删除聊天
+          {busy && <ArchiveSpinnerSvg className="archive-recovery-spinner" />}删除聊天
         </button></footer>
     </form>
   </dialog>;
@@ -731,16 +817,22 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
   return (
     <div className={`archive-view${settings ? " archive-settings" : ""}`} ref={viewRef} tabIndex={-1}>
       <header className="archive-header">
-        {!settings && <div>
-          <h2 className="archive-title">归档</h2>
-          <p className="archive-subtitle">
-            归档的会话不会出现在侧边栏；可随时恢复或在需要时彻底删除。
-          </p>
-        </div>}
+        {settings ? (
+          <p className="archive-settings-overview">查找已归档的聊天，并恢复你想继续使用的聊天</p>
+        ) : (
+          <div>
+            <h2 className="archive-title">归档</h2>
+            <p className="archive-subtitle">
+              归档的会话不会出现在侧边栏；可随时恢复或在需要时彻底删除。
+            </p>
+          </div>
+        )}
         <div className="archive-header-actions">
           {canDeleteAll && (
             <button type="button" className="archive-action danger" disabled={busyId !== null} aria-label="删除所有本地已归档聊天"
-              onClick={() => { if (!mutationPendingRef.current) setDeleteTarget("all"); }}>全部删除</button>
+              onClick={() => { if (!mutationPendingRef.current) setDeleteTarget("all"); }}>
+              {settings ? <ArchiveTrashSvg /> : null}全部删除
+            </button>
           )}
           {!settings && <input
             className="archive-search"
@@ -763,7 +855,36 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
 
       {settings && <>
         {hasEntries && <div className="archive-settings-toolbar">
-          <input className="archive-search" type="search" aria-label="搜索已归档的聊天" placeholder="搜索已归档的聊天" value={search} onChange={event => setSearch(event.target.value)} />
+          <div className="archive-search-box">
+            <ArchiveSearchSvg className="archive-search-icon" />
+            <input
+              id="archived-tasks-search"
+              className="archive-search"
+              type="search"
+              aria-label="搜索已归档的聊天"
+              placeholder="搜索已归档的聊天"
+              value={search}
+              onChange={event => setSearch(event.target.value)}
+              onKeyDown={event => {
+                if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+                if (event.key === "Escape" && search) {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  setSearch("");
+                }
+              }}
+            />
+            {search.length > 0 && (
+              <button
+                type="button"
+                className="archive-search-clear"
+                aria-label="清除搜索"
+                onClick={() => setSearch("")}
+              >
+                <ArchiveClearSvg />
+              </button>
+            )}
+          </div>
           <div className="archive-settings-filters">
             <ArchiveFilterMenu kindFilter={kindFilter} sortKey={sortKey} onKindFilterChange={setKindFilter} onSortKeyChange={setSortKey} />
             <GeneralPreferenceSelect id="archive-project-filter" label="按项目筛选已归档的聊天" value={activeProjectFilter} options={projectOptions} onChange={setProjectFilter} />
@@ -829,7 +950,10 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
       )}
 
       {settings && localSourceVisible && loading && displayedCount === 0 && (
-        <div className="archive-empty" role="status">正在加载已归档的聊天…</div>
+        <div className="archive-empty archive-loading-row" role="status">
+          <ArchiveSpinnerSvg className="archive-loading-spinner" />
+          <span>正在加载已归档的聊天…</span>
+        </div>
       )}
       {emptyReady && displayedCount === 0 && (
         <div className="archive-empty">
@@ -841,9 +965,9 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
         const groupLocalIds = settings && onDeleteProject && group.label ? localArchiveIds(group.threads) : [];
         return (
         <section key={group.id} className="archive-group">
-          {settings && activeProjectFilter === "all" && <header className="archive-group-header"><Folder size={14} aria-hidden="true" /><h3>{group.label || "无项目"}</h3><span>{group.threads.length} 个聊天</span>
-            {groupLocalIds.length > 0 && <ThreadActionsMenu triggerAriaLabel={`${group.label} 项目操作`} buttonClassName="archive-action"
-              items={[{ id: "delete-project", label: "删除项目聊天", danger: true, disabled: loading || !!error || busyId !== null }]}
+          {settings && activeProjectFilter === "all" && <header className="archive-group-header"><ArchiveFolderSvg /><h3>{group.label || "无项目"}</h3><span>{group.threads.length} 个聊天</span>
+            {groupLocalIds.length > 0 && <ThreadActionsMenu triggerAriaLabel={`${group.label} 项目操作`} label={<ArchiveEllipsisSvg />} buttonClassName="archive-action archive-group-menu-trigger"
+              items={[{ id: "delete-project", label: `删除 ${groupLocalIds.length} 个本地聊天`, icon: <ArchiveTrashSvg />, danger: true, disabled: loading || !!error || busyId !== null }]}
               onSelect={() => {
                 if (!mutationPendingRef.current && !loading && !error) setDeleteTarget({ projectId: group.id, label: group.label, threadIds: groupLocalIds });
               }} />}
@@ -851,7 +975,7 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
         <div className="archive-list">
           {group.threads.map((thread) => (
             <div key={settings ? `${thread.archiveSource || "local"}:${thread.id}` : thread.id} className={`archive-row${thread.archiveSource ? " archive-cloud-row" : ""}${thread.archiveSource === "chatgpt-conversation" ? " archive-conversation-row" : ""}`} >
-              {thread.archiveSource && <Cloud size={14} aria-label={thread.archiveSource === "cloud-task" ? "云端任务" : thread.archiveSource === "durable" ? "云端聊天" : "ChatGPT 会话"} className="archive-cloud-icon" />}
+              {thread.archiveSource && <ArchiveCloudSvg ariaLabel={thread.archiveSource === "cloud-task" ? "云端任务" : thread.archiveSource === "durable" ? "云端聊天" : "ChatGPT 会话"} className="archive-cloud-icon" />}
               <div className="archive-row-main">
                 <span className="archive-row-title" title={thread.archiveSource === "chatgpt-conversation" ? "应用内 ChatGPT 会话页面尚未实现" : undefined}>
                   {settings ? archiveTitle(thread) : thread.name || thread.preview || thread.id}
@@ -883,12 +1007,20 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
                   disabled={!cloudReader(thread.archiveSource)?.identity || cloudReader(thread.archiveSource)?.status !== "ready"
                     || typeof cloudReader(thread.archiveSource)?.canUnarchive !== "function" || !cloudReader(thread.archiveSource)?.canUnarchive(thread.id, cloudReader(thread.archiveSource)!.identity!)
                     || ["pending", "unknown", "accepted"].includes(cloudRecoveries[`${thread.archiveSource}:${thread.id}`]?.status)}
-                  onClick={event => void recoverCloud(thread, thread.archiveSource === "cloud-task" ? cloudArchive : thread.archiveSource === "durable" ? durableArchive : conversationArchive, event?.currentTarget)}>{cloudRecoveries[`${thread.archiveSource}:${thread.id}`]?.status === "pending" && cloudRecoveries[`${thread.archiveSource}:${thread.id}`]?.kind !== "delete" && <LoaderCircle size={13} className="archive-recovery-spinner" aria-hidden="true" />}取消归档</button>{thread.archiveSource !== "durable" && <button type="button" className="archive-action danger archive-recovery-button" aria-label={`删除已归档的聊天 ${archiveTitle(thread)}`}
+                  onClick={event => void recoverCloud(thread, thread.archiveSource === "cloud-task" ? cloudArchive : thread.archiveSource === "durable" ? durableArchive : conversationArchive, event?.currentTarget)}>{cloudRecoveries[`${thread.archiveSource}:${thread.id}`]?.status === "pending" && cloudRecoveries[`${thread.archiveSource}:${thread.id}`]?.kind !== "delete" && <ArchiveSpinnerSvg className="archive-recovery-spinner" />}取消归档</button>{thread.archiveSource !== "durable" && <button type="button" className="archive-action danger archive-recovery-button" aria-label={`删除已归档的聊天 ${archiveTitle(thread)}`}
                   aria-busy={cloudRecoveries[`${thread.archiveSource}:${thread.id}`]?.status === "pending" && cloudRecoveries[`${thread.archiveSource}:${thread.id}`]?.kind === "delete"}
                   disabled={!cloudReader(thread.archiveSource)?.identity || !cloudReader(thread.archiveSource)?.canUnarchive?.(thread.id, cloudReader(thread.archiveSource)!.identity!)
                     || ["pending", "unknown", "accepted"].includes(cloudRecoveries[`${thread.archiveSource}:${thread.id}`]?.status)}
                   onClick={() => requestCloudDelete(thread, thread.archiveSource === "cloud-task" ? cloudArchive : conversationArchive)}>
-                  {cloudRecoveries[`${thread.archiveSource}:${thread.id}`]?.status === "pending" && cloudRecoveries[`${thread.archiveSource}:${thread.id}`]?.kind === "delete" && <LoaderCircle size={13} className="archive-recovery-spinner" aria-hidden="true" />}删除</button>}</> : <>
+                  {cloudRecoveries[`${thread.archiveSource}:${thread.id}`]?.status === "pending" && cloudRecoveries[`${thread.archiveSource}:${thread.id}`]?.kind === "delete" && <ArchiveSpinnerSvg className="archive-recovery-spinner" />}删除</button>}</> : settings ? <>
+                <button
+                  type="button"
+                  className="archive-action"
+                  disabled={busyId !== null}
+                  onClick={() => void handleUnarchive(thread)}
+                >
+                  取消归档
+                </button>
                 <button
                   type="button"
                   className="archive-action danger"
@@ -897,7 +1029,18 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
                   title="永久删除"
                   aria-label="删除已归档的聊天"
                 >
-                  <Trash2 size={13} />
+                  删除
+                </button>
+                </> : <>
+                <button
+                  type="button"
+                  className="archive-action danger"
+                  disabled={loading || busyId !== null}
+                  onClick={() => void handleDelete(thread)}
+                  title="永久删除"
+                  aria-label="删除已归档的聊天"
+                >
+                  <ArchiveTrashSvg />
                 </button>
                 <button
                   type="button"

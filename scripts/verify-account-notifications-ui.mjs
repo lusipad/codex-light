@@ -55,9 +55,11 @@ function mount({ failEvent = null, lateEvent = null, connected = true } = {}) {
 }
 const page = mount();
 assert.ok(page.all().some(node => node.props.role === "status"));
+assert.equal(page.all().find(node => node.props.id === "account-notification-heading")?.children.join(""), "ChatGPT 通知");
 assert.equal(page.reads.length, 0, "initial reads wait for invalidation listeners");
 await flush(); page.render();
 page.reads[0].resolve(sample()); await flush(); page.render();
+assert.equal(page.all().find(node => node.props.id === "account-notification-heading")?.children.join(""), "ChatGPT 通知");
 assert.equal(page.menu("来自服务器的任务").props.options.length, 2);
 assert.deepEqual(Array.from(page.menu("家庭").props.options, item => item.channel), ["email", "other"]);
 page.all().find(node => node.type === "button" && text(node) === "管理任务").props.onClick(); assert.equal(page.tasks(), 1);
@@ -112,11 +114,12 @@ page.dispose(); assert.equal(page.listeners.size, 0);
 const contacts = mount(); await flush(); contacts.render(); contacts.reads[0].resolve({ ...sample(), contacts: null, contactsError: true }); await flush(); contacts.render();
 assert.equal(contacts.menu("家庭"), undefined); assert.ok(contacts.menu("来自服务器的任务"));
 assert.ok(contacts.all().some(node => node.props.role === "alert" && text(node).includes("无法加载你的联系方式"))); contacts.dispose();
-for (const snapshot of [{ ...sample(), access: "denied" }, { ...sample(), settings: [] }]) {
-  const empty = mount(); await flush(); empty.render(); empty.reads[0].resolve(snapshot); await flush(); empty.render();
-  assert.ok(empty.all().some(node => node.props.role === "status" && text(node).includes(snapshot.access === "denied" ? "当前账号无法使用" : "暂无可配置")));
-  assert.equal(empty.all().filter(node => node.type?.name === "AccountNotificationMenu").length, 0); empty.dispose();
-}
+const denied = mount(); await flush(); denied.render(); denied.reads[0].resolve({ ...sample(), access: "denied" }); await flush(); denied.render();
+assert.equal(denied.all().filter(Boolean).length, 0, "26.1120 hides ChatGPT notifications group when access is denied");
+denied.dispose();
+const empty = mount(); await flush(); empty.render(); empty.reads[0].resolve({ ...sample(), settings: [] }); await flush(); empty.render();
+assert.ok(empty.all().some(node => node.props.role === "status" && text(node).includes("暂无可配置")));
+assert.equal(empty.all().filter(node => node.type?.name === "AccountNotificationMenu").length, 0); empty.dispose();
 const unavailable = mount();
 await flush(); unavailable.render();
 unavailable.reads[0].reject({ code: "notifications_account_unavailable", message: "inventory unavailable" });
@@ -178,3 +181,60 @@ assert.equal(missedReconnect.reads.length, 1, "current parent connection status 
 missedReconnect.reads[0].resolve(sample()); await flush(); missedReconnect.render();
 assert.equal(missedReconnect.menu("来自服务器的任务").props.disabled, false); missedReconnect.dispose();
 console.log("PASS failed/partial/late subscriptions, retry recovery and gated reads/writes");
+
+// Also verify production AccountNotificationMenu keyboard, IME, summary and official SVG icons.
+const menuCode = ts.transpileModule(fs.readFileSync("src/components/AccountNotificationMenu.tsx", "utf8"), {
+  compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.React, esModuleInterop: true },
+}).outputText;
+const menuHooks = [], menuEffects = [], menuCleanups = new Map(), menuChanges = [];
+let menuCursor = 0, menuTree, triggerFocused = 0;
+const menuFocusTargets = [];
+const menuReact = {
+  createElement: (type, props, ...children) => ({ type, props: props ?? {}, children: children.flat(Infinity) }),
+  useId: () => "anm-test",
+  useRef(value) { return menuHooks[menuCursor++] ??= { current: value }; },
+  useState(initial) { const i = menuCursor++; if (!(i in menuHooks)) menuHooks[i] = initial; return [menuHooks[i], v => { menuHooks[i] = typeof v === "function" ? v(menuHooks[i]) : v; }]; },
+  useEffect(fn, deps) { const i = menuCursor++; if (!menuHooks[i] || deps.some((v, n) => v !== menuHooks[i][n])) { menuHooks[i] = deps; menuEffects.push(() => { menuCleanups.get(i)?.(); menuCleanups.set(i, fn()); }); } },
+  useLayoutEffect(fn, deps) { const i = menuCursor++; if (!menuHooks[i] || deps.some((v, n) => v !== menuHooks[i][n])) { menuHooks[i] = deps; menuEffects.push(() => { menuCleanups.get(i)?.(); menuCleanups.set(i, fn()); }); } },
+};
+const menuMod = { exports: {} };
+vm.runInNewContext(menuCode, {
+  exports: menuMod.exports,
+  document: { addEventListener() {}, removeEventListener() {} },
+  window: { innerWidth: 1280, innerHeight: 860, addEventListener() {}, removeEventListener() {} },
+  require(name) {
+    if (name === "react") return menuReact;
+    if (name === "react-dom") return { createPortal: child => child };
+    return {};
+  },
+});
+const renderMenu = (props = { label: "任务通知", options: [{ channel: "email", name: "邮件", enabled: true }, { channel: "push", name: "推送", enabled: false }], onChange: (c, e) => menuChanges.push([c, e]) }) => {
+  menuCursor = 0;
+  menuTree = menuMod.exports.AccountNotificationMenu(props);
+  const allNodes = nodes(menuTree);
+  const trigger = allNodes.find(n => n.type === "button" && n.props["aria-haspopup"] === "menu");
+  if (trigger?.props.ref) trigger.props.ref.current = { focus() { triggerFocused++; }, contains: () => false, getBoundingClientRect: () => ({ top: 100, bottom: 130, right: 500 }) };
+  const menuBox = allNodes.find(n => n.props.role === "menu");
+  if (menuBox?.props.ref) {
+    menuFocusTargets.length = 0;
+    const itemBtns = nodes(menuBox).filter(n => n.props.role === "menuitemcheckbox").map((n, idx) => ({ idx, focus() { menuFocusTargets.push(idx); } }));
+    menuBox.props.ref.current = { offsetWidth: 240, offsetHeight: 80, contains: () => false, querySelectorAll: () => itemBtns };
+  }
+  for (const eff of menuEffects.splice(0)) eff();
+  return { allNodes, trigger, menuBox };
+};
+let m = renderMenu();
+assert.equal(text(m.trigger), "邮件");
+assert.ok(m.allNodes.some(n => typeof n.type === "function" && n.type.name === "OfficialChevronDown"));
+m.trigger.props.onClick(); m = renderMenu();
+assert.ok(m.menuBox);
+assert.equal(nodes(m.menuBox).filter(n => n.props.role === "menuitemcheckbox").length, 2);
+nodes(m.menuBox).find(n => n.props.role === "menuitemcheckbox").props.onClick();
+assert.deepEqual(menuChanges, [["email", false]]);
+m.menuBox.props.onKeyDown({ key: "Escape", nativeEvent: { isComposing: true }, preventDefault() {}, stopPropagation() {} });
+m = renderMenu(); assert.ok(m.menuBox, "IME composing Escape does not close menu");
+m.menuBox.props.onKeyDown({ key: "Tab", nativeEvent: {}, preventDefault() {}, stopPropagation() {} });
+m = renderMenu(); assert.equal(m.menuBox, undefined, "Tab closes menu and returns focus to trigger");
+assert.ok(triggerFocused >= 1);
+for (const c of menuCleanups.values()) c?.();
+console.log("PASS AccountNotificationMenu summary, multi-select, keyboard/IME and official SVG");

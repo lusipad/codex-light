@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
-import { tauriInvoke } from "../bridge";
+import { useAgentConfiguration } from "../agentConfiguration";
+import { isTauriRuntime, tauriInvoke } from "../bridge";
 import { GeneralPreferenceSelect } from "./GeneralPreferenceSelect";
 import "./SettingsGeneralRows.css";
 
@@ -17,6 +18,183 @@ export interface BottomPanelLauncherPreference {
   busy: boolean;
   save: (visible: boolean) => void;
 }
+
+export interface GeneralPermissionsSectionProps {
+  cwd?: string;
+  accountIdentity?: string;
+  onConfigUpdated?: () => void;
+}
+
+export const GeneralPermissionsSection: React.FC<GeneralPermissionsSectionProps> = ({
+  cwd,
+  accountIdentity,
+  onConfigUpdated,
+}) => {
+  const agentConfig = useAgentConfiguration({ cwd, accountIdentity });
+  const [confirmOpen, setConfirmOpen] = useState(false);
+  const [linkError, setLinkError] = useState<string | null>(null);
+  const sandboxField = agentConfig.fields.find(field => field.key === "sandbox_mode") ?? null;
+  const isFullAccess = sandboxField?.value === "danger-full-access";
+  const canEnableFullAccess = Boolean(sandboxField?.options.some(option => option.value === "danger-full-access"));
+  const safeFallbackMode = sandboxField?.options.find(option => option.value === "workspace-write")?.value
+    ?? sandboxField?.options.find(option => option.value === "read-only")?.value
+    ?? null;
+  const saving = agentConfig.pendingKey === "sandbox_mode";
+  const toggleDisabled = agentConfig.loading
+    || agentConfig.pendingKey !== null
+    || !sandboxField
+    || sandboxField.disabled
+    || (isFullAccess ? safeFallbackMode === null : !canEnableFullAccess);
+  const errorText = agentConfig.errors.sandbox_mode ?? agentConfig.errors._load ?? linkError;
+
+  const applySandboxMode = async (nextMode: string) => {
+    setLinkError(null);
+    const saved = await agentConfig.change("sandbox_mode", nextMode);
+    if (saved) onConfigUpdated?.();
+  };
+
+  return (
+    <section className="settings-general-group" aria-labelledby="general-permissions-heading">
+      <h3 id="general-permissions-heading">权限</h3>
+      <div className="settings-general-card">
+        <div className="settings-general-row">
+          <div className="settings-general-copy">
+            <label htmlFor="general-default-permissions">默认权限</label>
+            <p>默认情况下，ChatGPT 可以读取和编辑其工作空间中的文件。需要时，它可以请求额外访问权限</p>
+          </div>
+          <div className="settings-general-control">
+            <div className="bottom-panel-launcher-setting">
+              <label className="switch-control">
+                <input
+                  id="general-default-permissions"
+                  type="checkbox"
+                  role="switch"
+                  checked
+                  disabled
+                  aria-label="默认权限始终显示"
+                  onChange={() => {}}
+                />
+                <span className="switch-slider" aria-hidden="true" />
+              </label>
+            </div>
+          </div>
+        </div>
+        <div className="settings-general-row" aria-busy={saving}>
+          <div className="settings-general-copy">
+            <label htmlFor="general-full-access">完整访问权限</label>
+            <p>
+              当 ChatGPT 以完整访问权限运行时，它无需你的批准即可编辑你电脑上的任何文件，并运行可访问网络的命令。这会显著增加数据丢失、泄露或意外行为的风险。
+              <a
+                href="https://developers.openai.com/codex/config-basic"
+                target="_blank"
+                rel="noreferrer"
+                onClick={event => {
+                  if (isTauriRuntime()) {
+                    event.preventDefault();
+                    setLinkError(null);
+                    void tauriInvoke("open_help_link", { target: "configuration" }).catch(error =>
+                      setLinkError(`无法打开文档：${String(error)}`)
+                    );
+                  }
+                }}
+              >
+                了解更多
+              </a>
+              关于风险升高的信息。
+            </p>
+            {sandboxField?.lockedReason && !errorText && <p>{sandboxField.lockedReason}</p>}
+            {errorText && <p role="alert">{errorText}</p>}
+          </div>
+          <div className="settings-general-control">
+            {agentConfig.errors._load ? (
+              <button
+                type="button"
+                className="settings-action-pill"
+                disabled={agentConfig.loading}
+                onClick={() => void agentConfig.reload()}
+              >
+                重试
+              </button>
+            ) : (
+              <div className="bottom-panel-launcher-setting">
+                <label className="switch-control">
+                  <input
+                    id="general-full-access"
+                    type="checkbox"
+                    role="switch"
+                    checked={isFullAccess}
+                    disabled={toggleDisabled}
+                    aria-label="在编写器中显示完整访问权限"
+                    onChange={event => {
+                      if (toggleDisabled) return;
+                      if (event.target.checked) {
+                        setConfirmOpen(true);
+                      } else if (safeFallbackMode) {
+                        void applySandboxMode(safeFallbackMode);
+                      }
+                    }}
+                  />
+                  <span className="switch-slider" aria-hidden="true" />
+                </label>
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+      {confirmOpen && (
+        <div
+          className="settings-confirm-backdrop"
+          role="presentation"
+          onClick={event => {
+            if (event.target === event.currentTarget) setConfirmOpen(false);
+          }}
+          onKeyDown={event => {
+            if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+            if (event.key === "Escape") {
+              event.preventDefault();
+              event.stopPropagation();
+              setConfirmOpen(false);
+            }
+          }}
+        >
+          <div
+            className="settings-confirm-dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="full-access-confirm-title"
+            aria-describedby="full-access-confirm-body"
+          >
+            <h4 id="full-access-confirm-title">要启用完整访问权限吗？</h4>
+            <p id="full-access-confirm-body">
+              选中后，ChatGPT 可以访问互联网，并在无需请求批准的情况下读取和编辑文件，包括执行可能具有破坏性的命令
+            </p>
+            <div className="settings-confirm-actions">
+              <button
+                type="button"
+                className="settings-confirm-cancel"
+                autoFocus
+                onClick={() => setConfirmOpen(false)}
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                className="settings-confirm-submit"
+                disabled={saving}
+                onClick={() => {
+                  setConfirmOpen(false);
+                  void applySandboxMode("danger-full-access");
+                }}
+              >
+                确认
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </section>
+  );
+};
 
 export const GeneralOpenPreferences: React.FC<{ bottomPanelLauncher?: BottomPanelLauncherPreference }> = ({ bottomPanelLauncher } = {}) => {
   const [preferences, setPreferences] = useState<DesktopOpenPreferences | null>(null);

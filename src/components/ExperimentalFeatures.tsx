@@ -58,7 +58,7 @@ export function ExperimentalFeatures({ connected }: { connected: boolean }) {
     {features.map(feature => <div className="settings-row" key={feature.name}>
       <div><strong>{feature.displayName || feature.name}</strong><p className="card-subtitle-desc">{feature.description}</p></div>
       <label className="switch-control">
-        <input type="checkbox" aria-label={feature.displayName || feature.name} checked={feature.enabled}
+        <input type="checkbox" role="switch" aria-label={feature.displayName || feature.name} checked={feature.enabled}
           disabled={!connected || !ready || busy} onChange={() => toggle(feature)} />
         <span className="switch-slider" />
       </label>

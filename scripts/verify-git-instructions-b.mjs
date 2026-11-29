@@ -8,7 +8,7 @@ function harness(initial = {}) {
   let slots = [], effects = [], scheduled = [], cursor = 0, changed = false, tree, state, time = 0, timerId = 0, updates = 0;
   const stored = new Map(Object.entries(initial)), calls = [], timers = new Map();
   let transport = async (method, args) => { if (method === "desktop_state_set") stored.set(args.key, args.value); return stored.get(args.key) ?? null; };
-  const react = { createElement: (type, props, ...children) => ({ type, props: props || {}, children: children.flat(Infinity) }),
+  const react = { Fragment: "fragment", createElement: (type, props, ...children) => ({ type, props: props || {}, children: children.flat(Infinity) }),
     useState(initial) { const index = cursor++; if (!(index in slots)) slots[index] = typeof initial === "function" ? initial() : initial; return [slots[index], value => { const next = typeof value === "function" ? value(slots[index]) : value; if (!Object.is(next, slots[index])) { changed = true; updates++; } slots[index] = next; }]; },
     useRef(initial) { const index = cursor++; return slots[index] ||= { current: initial }; },
     useEffect(callback, deps) { const index = cursor++, old = effects[index]; if (!old || !deps || deps.some((value, i) => !Object.is(value, old.deps[i]))) scheduled.push(() => { old?.cleanup?.(); effects[index] = { deps, cleanup: callback() }; }); },
@@ -24,6 +24,7 @@ function harness(initial = {}) {
   const tick = async () => { for (let index = 0; index < 40; index++) await Promise.resolve(); render(); };
   return { render, tick, stored, calls, nodes, text, get tree() { return tree; }, get state() { return state; }, get updates() { return updates; },
     field(label) { const found = nodes(tree).find(node => node.type === "textarea" && node.props["aria-label"] === label); assert.ok(found, `textarea ${label}`); return found; },
+    input(label) { const found = nodes(tree).find(node => node.type === "input" && node.props["aria-label"] === label); assert.ok(found, `input ${label}`); return found; },
     change(label, value) { this.field(label).props.onChange({ target: { value } }); render(); },
     save(label) { const section = nodes(tree).find(node => node.props["data-git-instruction"] === label); const button = nodes(section).find(node => node.type === "button"); assert.ok(button, `save ${label}`); button.props.onClick(); render(); },
     setTransport(value) { transport = value; },
@@ -33,6 +34,7 @@ function harness(initial = {}) {
 }
 const h = harness(); h.render(); await h.tick();
 assert.equal(h.state.preferences[keys[0]], ""); assert.equal(h.state.preferences[keys[1]], "");
+assert.equal(h.state.preferences["git-branch-prefix"], "codex/");
 assert.equal(h.field("提交指令").props.rows, 6); assert.equal(h.field("Pull Request 指令").props.rows, 6);
 h.change("提交指令", "  exact\nmessage  "); await h.advance(2999); assert.equal(h.calls.filter(call => call[0] === "desktop_state_set").length, 0);
 await h.advance(1); assert.equal(h.stored.get(keys[0]), "  exact\nmessage  "); assert.match(h.text(h.tree), /已保存/);
@@ -96,3 +98,48 @@ otherError.setTransport(async (method, args) => { if (method === "desktop_state_
 otherError.change("Pull Request 指令", "failed PR"); otherError.save("Pull Request 指令"); await otherError.tick();
 otherError.change("提交指令", "successful commit"); otherError.save("提交指令"); await otherError.tick(); assert.match(otherError.state.error, /PR write failed/, "successful save of another key must retain the unrelated error"); otherError.unmount(); await otherError.settle();
 console.log("PASS GIB09: superseded same-key failure has no stale error ownership while a different key's real failure survives unrelated successful saves");
+
+// Official 26.1120.6357.0 parity UI & interaction checks (S24)
+const ui = harness(); ui.render(); await ui.tick();
+const bodyText = ui.text(ui.tree);
+assert.match(bodyText, /选择应用与你的 Git 代码仓库的交互方式/);
+assert.doesNotMatch(bodyText, /Pull Request 合并方法|审查结果呈现方式/, "omits unconsumed controls without real host/service consumer");
+assert.ok(!ui.nodes(ui.tree).some(n => n.type === "button" && ui.text(n) === "重新读取"), "normal state hides reload recovery button");
+const reviewSwitch = ui.input("基于 Git 的审查");
+assert.equal(reviewSwitch.props.role, "switch");
+assert.equal(reviewSwitch.props.checked, true, "official polarity: 基于 Git 的审查 is ON when git-review-mode is full");
+reviewSwitch.props.onChange({ target: { checked: false } }); await ui.tick();
+assert.equal(ui.stored.get("git-review-mode"), "last-turn-only");
+assert.equal(ui.input("基于 Git 的审查").props.checked, false);
+const prefixInput = ui.input("分支前缀");
+assert.equal(prefixInput.props.value, "codex/");
+assert.equal(prefixInput.props.placeholder, "codex/");
+prefixInput.props.onChange({ target: { value: "team/" } }); ui.render();
+assert.equal(ui.calls.filter(c => c[0] === "desktop_state_set" && c[1].key === "git-branch-prefix").length, 0, "typing does not write until blur or Ctrl+S");
+ui.input("分支前缀").props.onKeyDown({ ctrlKey: true, key: "s", nativeEvent: { isComposing: true }, preventDefault() { throw Error("IME must not save branch prefix"); } });
+ui.input("分支前缀").props.onBlur(); await ui.tick();
+assert.equal(ui.stored.get("git-branch-prefix"), "team/");
+assert.match(ui.text(ui.tree), /已保存分支前缀/);
+await ui.advance(3000);
+assert.ok(!ui.text(ui.tree).includes("已保存分支前缀"));
+const forceSwitch = ui.input("始终强制推送");
+assert.equal(forceSwitch.props.role, "switch");
+assert.equal(forceSwitch.props.checked, false);
+forceSwitch.props.onChange({ target: { checked: true } }); await ui.tick();
+assert.equal(ui.stored.get("git-always-force-push"), true);
+const draftSwitch = ui.input("创建草稿 Pull Request");
+assert.equal(draftSwitch.props.role, "switch");
+assert.equal(draftSwitch.props.checked, true);
+draftSwitch.props.onChange({ target: { checked: false } }); await ui.tick();
+assert.equal(ui.stored.get("git-create-pull-request-as-draft"), false);
+assert.match(ui.text(ui.tree), /已保存/);
+await ui.advance(3000);
+// Failure keeps branch prefix draft & shows reload recovery button
+ui.setTransport(async () => { throw Error("branch write denied"); });
+ui.input("分支前缀").props.onChange({ target: { value: "retry/" } }); ui.render();
+ui.input("分支前缀").props.onKeyDown({ ctrlKey: true, key: "s", nativeEvent: { isComposing: false }, preventDefault() {} }); await ui.tick();
+assert.equal(ui.input("分支前缀").props.value, "retry/");
+assert.match(ui.text(ui.tree), /保存分支前缀失败，草稿已保留，请重试。/);
+assert.ok(ui.nodes(ui.tree).some(n => n.type === "button" && ui.text(n) === "重新读取"), "error state exposes reload recovery");
+ui.unmount(); await ui.settle();
+console.log("PASS GIB10: official 26.1120 zh-CN labels, positive git-review-mode polarity, branch prefix blur/Ctrl+S/IME/retry, draft PR tooltip, error recovery and no unconsumed fake controls");

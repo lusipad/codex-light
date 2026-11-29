@@ -1,3 +1,25 @@
-.general-preference-menu.account-notification-menu { width: 240px; }
-.account-notification-menu [role="menuitemcheckbox"] > span { overflow-wrap: anywhere; }
-.account-notification-menu .general-preference-trigger { max-width: 240px; }
+.general-preference-menu.account-notification-menu {
+  width: 240px;
+  max-width: calc(100vw - 16px);
+  border-radius: 12px;
+}
+
+.account-notification-menu [role="menuitemcheckbox"] {
+  border-radius: 8px;
+}
+
+.account-notification-menu [role="menuitemcheckbox"] > span {
+  overflow-wrap: anywhere;
+}
+
+.account-notification-menu .general-preference-trigger {
+  min-height: 28px;
+  max-width: 240px;
+  padding: 0 12px;
+  border-radius: 10px;
+  background: var(--bg-pill);
+}
+
+.account-notification-menu .general-preference-trigger:not(:disabled):hover {
+  background: var(--bg-pill-hover);
+}

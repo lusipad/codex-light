@@ -60,6 +60,10 @@ function mount() {
   };
 }
 const controls = mount(); assert.equal(controls.select().props.disabled, true, 'initial permission query disables controls'); await flush(); controls.render();
+assert.equal(controls.find(node => node.props.id === "local-notifications-heading")?.children.join(""), "桌面通知");
+assert.ok(controls.find(node => node.type === "p" && node.children.includes("当对话串需要你批准时显示提醒")));
+assert.ok(controls.find(node => node.type === "p" && node.children.includes("当对话串中有人提问时显示提醒")));
+assert.ok(controls.find(node => node.type === "p" && node.children.includes("当 Dot 向你发送消息或需要你提供意见时显示提醒")));
 const turnMode = () => controls.find(node => node.props.id === "notification-turn-mode");
 turnMode().props.onChange("off"); await flush();
 assert.deepEqual(controls.writes.at(-1), { key: "notifications-turn-mode", value: "off" }, "actual turn-mode callback saves selected mode");

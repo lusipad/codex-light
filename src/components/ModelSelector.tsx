@@ -1,5 +1,5 @@
 import React, { useEffect, useId, useMemo, useRef, useState } from "react";
-import { CheckIcon, ChevronDownIcon, ChevronRightIcon, SparklesIcon } from "./Icons";
+import { CheckIcon, ChevronRightIcon, SparklesIcon } from "./Icons";
 import { findModel, getDefaultModel, getPickerModels, getSupportedEfforts, getModelServiceTiers, getModelEligibility, resolveServiceTier, resolveModelSelection, type ModelConfiguration, type ModelEligibilityContext, type ServiceTierAccess } from "../modelCapabilities";
 import { ModelInfo } from "../types";
 import "./ModelSelector.css";
@@ -241,8 +241,18 @@ export const ModelSelector: React.FC<ModelSelectorProps> = ({
         onClick={() => (open ? closeMenu() : onOpenChange(true))}
         title={readOnlyReason || activeDisabledReason || "选择模型、推理强度与生成速度"}
       >
-        <span>{displayLabel ?? <>{formatModelName(activeModel)}{activeEffort ? ` ${EFFORT_LABELS[activeEffort.reasoningEffort] || activeEffort.reasoningEffort}` : ""}</>}</span>
-        <ChevronDownIcon size={11} />
+        {displayLabel ? (
+          <span className="model-selector-name">{displayLabel}</span>
+        ) : (
+          <>
+            <span className="model-selector-name">{formatModelName(activeModel)}</span>
+            {activeEffort && (
+              <span className="model-selector-effort">
+                {EFFORT_LABELS[activeEffort.reasoningEffort] || activeEffort.reasoningEffort}
+              </span>
+            )}
+          </>
+        )}
       </button>
       {!open && selectionError && <span role="alert">{selectionError}</span>}
       {!open && selectionPending && <span className="sr-only" role="status">正在更新模型配置…</span>}

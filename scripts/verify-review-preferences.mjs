@@ -198,12 +198,21 @@ console.log("PASS CRB01/02/09: official link enum/general settings, invalid targ
 slots = []; effects = []; cursor = 0;
 let tree, timer, delay, saves = [], finishSave;
 const component = {};
+const flatten = node => node && typeof node === "object" ? [node, ...(node.children ?? []).flatMap(flatten)] : [];
+const textOf = node => node == null || typeof node === "boolean" ? "" : typeof node === "object" ? (node.children ?? []).map(textOf).join("") : String(node);
+const GeneralPreferenceSelect = props => react.createElement("general-preference-select", props);
 vm.runInNewContext(compile(fs.readFileSync("src/components/CodeReviewSettings.tsx", "utf8")), {
-  exports: component, require: () => react,
+  exports: component,
+  require: name => {
+    if (name === "react") return react;
+    if (name === "./GeneralPreferenceSelect") return { GeneralPreferenceSelect };
+    if (name === "./ReviewProviderSettings") return { ReviewProviderSettings: () => null };
+    return {};
+  },
   window: { confirm: () => false, setTimeout: (fn, ms) => { timer = fn; delay = ms; return 1; }, clearTimeout: () => {} },
 });
-const viewState = { preferences: { githubLinkTarget: "code-review-tab", localReviewInstructions: "" },
-  draft: "unsaved", ready: true, busy: false, error: null,
+const viewState = { preferences: { githubLinkTarget: "code-review-tab", configuredGithubLinkTarget: "code-review-tab", localReviewInstructions: "" },
+  draft: "unsaved", ready: true, busy: false, error: null, syncError: null, retrySync: () => {},
   save: value => {
     saves.push(value);
     return new Promise(resolve => { finishSave = ok => {
@@ -212,21 +221,37 @@ const viewState = { preferences: { githubLinkTarget: "code-review-tab", localRev
     }; });
   }, load: () => assert.fail("no invented reload control"), setDraft: value => { viewState.draft = value; } };
 const renderView = () => { cursor = 0; effects = []; tree = component.CodeReviewSettings({ state: viewState }); };
-const nodes = node => node && typeof node === "object" ? [node, ...node.children.flatMap(nodes)] : [];
+const nodes = node => flatten(node);
+const saveButton = () => nodes(tree).find(node => node.type === "button" && /^(?:保存|正在保存…)$/.test(textOf(node)));
 renderView(); effects[0]();
+assert.match(textOf(tree), /选择 Codex 如何审查你的代码仓库中的变更/);
+assert.match(textOf(tree), /应用偏好设置/);
+assert.match(textOf(tree), /审查链接的打开位置/);
+assert.match(textOf(tree), /审查说明/);
+assert.match(textOf(tree), /适用于所有代码仓库，会添加到你在“代码审查”中发起的审查中/);
+const linkSelect = nodes(tree).find(node => node.type === GeneralPreferenceSelect && node.props.id === "code-review-link-target");
+assert.deepEqual(JSON.parse(JSON.stringify(linkSelect.props.options)), [
+  { value: "code-review-tab", label: "代码审查标签页" },
+  { value: "github", label: "遵循浏览器设置" },
+]);
+linkSelect.props.onChange("github");
+assert.deepEqual(JSON.parse(JSON.stringify(saves.at(-1))), { githubLinkTarget: "github" });
+finishSave(true); await flush();
 assert.equal(delay, 3000);
 timer(); assert.equal(saves.at(-1).localReviewInstructions, "unsaved");
 const field = nodes(tree).find(node => node.type === "textarea");
 assert.equal(field.props.rows, 10);
 assert.equal(field.props.disabled, false);
+assert.equal(field.props["aria-label"], "审查说明");
+assert.match(field.props.placeholder, /数据模型/);
 let prevented = 0;
 field.props.onKeyDown({ key: "s", ctrlKey: true, nativeEvent: { isComposing: true }, preventDefault: () => prevented++ });
-assert.equal(saves.length, 1);
+assert.equal(saves.length, 2);
 field.props.onKeyDown({ key: "s", ctrlKey: true, nativeEvent: {}, preventDefault: () => prevented++ });
-assert.equal(prevented, 1); assert.equal(saves.length, 1, "repeated flush of in-flight draft is deduplicated");
+assert.equal(prevented, 1); assert.equal(saves.length, 2, "repeated flush of in-flight draft is deduplicated");
 viewState.busy = true; renderView();
 assert.equal(nodes(tree).find(node => node.type === "textarea").props.disabled, false, "saving must not disable editing");
-assert.equal(nodes(tree).find(node => node.type === "button").props.disabled, true);
+assert.equal(saveButton().props.disabled, true);
 nodes(tree).find(node => node.type === "textarea").props.onChange({ target: { value: "newer" } });
 renderView();
 finishSave(true); await flush(); renderView();
@@ -236,11 +261,13 @@ effects[0](); timer();
 assert.equal(saves.at(-1).localReviewInstructions, "newer");
 finishSave(false); await flush(); renderView();
 assert.equal(viewState.draft, "newer");
+assert.ok(nodes(tree).some(node => node.props.role === "alert" && /未能保存说明/.test(textOf(node))));
 timer = null; effects[0](); assert.equal(timer, null, "failed draft does not loop automatically");
-nodes(tree).find(node => node.type === "button").props.onClick();
-assert.equal(saves.length, 3, "explicit retry resubmits failed draft");
+saveButton().props.onClick();
+assert.equal(saves.length, 4, "explicit retry resubmits failed draft");
 finishSave(true); await flush(); renderView();
-assert.ok(nodes(tree).some(node => node.props.role === "status" && node.props["aria-live"] === "polite"));
+const savedStatus = nodes(tree).find(node => node.props.role === "status" && node.props["aria-live"] === "polite");
+assert.ok(savedStatus && /已保存/.test(textOf(savedStatus)));
 assert.equal(delay, 3000, "Saved feedback lasts three seconds");
 timer(); renderView();
 assert.ok(!nodes(tree).some(node => node.props.role === "status"));
@@ -255,4 +282,4 @@ assert.ok(app.includes("codeReviewPreferencesState={codeReviewPreferencesState}"
 assert.ok(review.includes("runPullRequestReview(pr, onStartReview, isCurrent)"));
 assert.ok(!settings.includes("代码审查规范与门禁"));
 assert.ok(!settings.includes("desktopPreferences"), "historical preferences stay untouched without a generic overwrite path");
-console.log("PASS CRS UI: rows=10, debounce, editable during save, draft identity, deduplicated flush, failure retry, 3s Saved, IME and unmount");
+console.log("PASS CRS UI: official zh-CN copy, GeneralPreferenceSelect, rows=10, debounce, editable during save, draft identity, deduplicated flush, failure retry, 3s Saved, IME and unmount");

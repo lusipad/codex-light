@@ -1,22 +1,350 @@
-.personalization-instructions-entry { position: relative; border-bottom: 1px solid var(--border-subtle); }
-.personalization-entry-row { display: flex; align-items: center; justify-content: space-between; gap: 24px; width: 100%; min-height: 90px; padding: 16px 0 32px; border: 0; border-radius: 8px; background: transparent; color: var(--text-primary); text-align: left; font: inherit; cursor: pointer; }
-.personalization-entry-row:hover { background: var(--bg-hover); }
-.personalization-entry-row > span { display: flex; flex-direction: column; gap: 6px; }
-.personalization-entry-title { font-size: var(--text-sm); font-weight: 500; }
-.personalization-entry-description { font-size: var(--text-sm); line-height: 1.5; color: var(--text-secondary); }
-.personalization-instructions-entry > a { position: absolute; bottom: 12px; left: 0; font-size: var(--text-sm); }
-.personalization-settings a { color: var(--accent-blue); text-decoration: none; }
-.personalization-settings a:hover { text-decoration: underline; }
-.personalization-settings button:focus-visible, .personalization-settings a:focus-visible { outline: 2px solid var(--accent-blue); outline-offset: 2px; }
-.personalization-toolbar { display: flex; align-items: center; gap: 8px; margin-bottom: 20px; }
-.personalization-toolbar-spacer { flex: 1; }
-.personalization-editor > h3 { margin: 0 0 8px; }
-.personalization-editor .code-editor-textarea { box-sizing: border-box; min-height: 260px; width: 100%; margin-top: 16px; }
-.personalization-notice { color: var(--text-secondary); font-size: var(--text-sm); line-height: 1.5; margin: 12px 0; }
-.personalization-notice > button, .personalization-editor .error-banner > button { margin-left: 12px; }
-.personalization-discard-dialog { width: min(420px, calc(100vw - 32px)); height: auto; padding: 24px; margin: auto; }
-.personalization-discard-dialog:not([open]) { display: none; }
-.personalization-discard-dialog[open] { display: block; }
-.personalization-discard-dialog h3 { margin-top: 0; }
-.personalization-discard-dialog p { margin: 16px 0 24px; }
-.personalization-dialog-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.settings-scroll-container.personalization-settings {
+  gap: var(--settings-section-gap, 40px);
+}
+
+.personalization-overview {
+  margin: -29px 0 -7px;
+  color: var(--settings-subtitle-color, var(--text-secondary));
+  font-size: calc(14px * var(--font-ui-scale, 1));
+  font-weight: 430;
+  line-height: 24px;
+}
+
+.personalization-banner.error-banner,
+.personalization-banner.success-banner,
+.personalization-banner {
+  margin: 0;
+  padding: 12px 0;
+  border: 0;
+  border-bottom: 1px solid var(--settings-divider, var(--border-subtle));
+  border-radius: 0;
+  background: transparent;
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+
+.personalization-banner > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.personalization-instructions-section {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  min-width: 0;
+}
+
+.personalization-section-header {
+  display: flex;
+  align-items: center;
+  min-height: 46px;
+  box-sizing: border-box;
+  padding: 0 0 6px;
+  border-bottom: 1px solid var(--settings-divider, var(--border-subtle));
+}
+
+.personalization-section-header > h3 {
+  margin: 0;
+  color: var(--settings-text-primary, var(--text-primary));
+  font-size: calc(14px * var(--font-ui-scale, 1));
+  line-height: 21px;
+  font-weight: 500;
+}
+
+.personalization-instructions-card {
+  container-type: inline-size;
+  overflow: visible;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.personalization-entry-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  min-width: 0;
+  min-height: 69px;
+  padding: var(--settings-row-padding-y, 14px) 0;
+  box-sizing: border-box;
+}
+
+.personalization-entry-copy {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.personalization-entry-title {
+  color: var(--settings-text-primary, var(--text-primary));
+  font-size: calc(14px * var(--font-ui-scale, 1));
+  font-weight: 500;
+  line-height: 20px;
+}
+
+.personalization-entry-description {
+  margin: 0;
+  color: var(--settings-muted-text, var(--text-secondary));
+  font-size: calc(13px * var(--font-ui-scale, 1));
+  line-height: 18px;
+}
+
+.personalization-entry-control {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-shrink: 0;
+}
+
+.personalization-settings a {
+  color: light-dark(#0169cc, #4da3ff);
+  text-decoration: none;
+}
+
+.personalization-settings a:hover {
+  text-decoration: underline;
+}
+
+.personalization-settings button:focus-visible,
+.personalization-settings a:focus-visible {
+  outline: 2px solid var(--accent-blue, #0285ff);
+  outline-offset: 2px;
+}
+
+.personalization-settings .secondary-btn {
+  height: var(--settings-control-height, 28px);
+  min-height: var(--settings-control-height, 28px);
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: var(--settings-pill-btn-bg, var(--bg-pill));
+  color: var(--settings-text-primary, var(--text-primary));
+  font-size: calc(13px * var(--font-ui-scale, 1));
+  font-weight: 430;
+  line-height: 18px;
+}
+
+.personalization-settings .secondary-btn:not(:disabled):hover {
+  background: var(--settings-pill-btn-hover-bg, var(--bg-pill-hover));
+}
+
+.personalization-settings .primary-btn {
+  height: var(--settings-control-height, 28px);
+  min-height: var(--settings-control-height, 28px);
+  padding: 0 12px;
+  border-radius: 10px;
+  font-size: calc(13px * var(--font-ui-scale, 1));
+}
+
+.personalization-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+.personalization-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.personalization-toolbar-spacer {
+  flex: 1;
+}
+
+.personalization-back-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: var(--settings-control-height, 28px);
+  min-height: var(--settings-control-height, 28px);
+  padding: 0 10px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--settings-text-primary, var(--text-primary));
+  font: inherit;
+  font-size: calc(13px * var(--font-ui-scale, 1));
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.personalization-back-btn:not(:disabled):hover {
+  background: var(--settings-pill-btn-bg, var(--bg-pill));
+}
+
+.personalization-back-btn:disabled {
+  cursor: default;
+  opacity: 0.45;
+}
+
+.personalization-editor-header {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.personalization-editor-header > h3 {
+  margin: 0;
+  color: var(--settings-text-primary, var(--text-primary));
+  font-size: 16px;
+  font-weight: 500;
+  line-height: 22px;
+}
+
+.personalization-editor .code-editor-textarea {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 260px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 8px;
+  background: var(--settings-control-bg, var(--bg-input));
+  color: var(--settings-text-primary, var(--text-primary));
+}
+
+[data-theme="light"] .personalization-editor .code-editor-textarea {
+  border-color: rgba(26, 28, 31, 0.14);
+}
+
+.personalization-override-notice {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--accent-amber, #f59e0b) 35%, transparent);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--accent-amber, #f59e0b) 10%, transparent);
+  color: var(--text-primary);
+  font-size: var(--text-sm, 13px);
+  line-height: 18px;
+}
+
+.personalization-override-notice > svg {
+  flex-shrink: 0;
+  color: var(--accent-amber, #f59e0b);
+}
+
+.personalization-notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--settings-divider, var(--border-default));
+  border-radius: 10px;
+  background: transparent;
+  color: var(--settings-muted-text, var(--text-secondary));
+  font-size: var(--text-sm, 13px);
+  line-height: 18px;
+}
+
+.personalization-loading-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 0;
+  color: var(--settings-muted-text, var(--text-secondary));
+  font-size: var(--text-sm, 13px);
+}
+
+.personalization-spinner {
+  flex-shrink: 0;
+  animation: personalization-spin 1s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .personalization-spinner {
+    animation: none;
+  }
+}
+
+@keyframes personalization-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.personalization-danger-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--settings-control-height, 28px);
+  height: var(--settings-control-height, 28px);
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: rgba(239, 68, 68, 0.18);
+  color: #f87171;
+  font: inherit;
+  font-size: calc(13px * var(--font-ui-scale, 1));
+  font-weight: 430;
+  line-height: 18px;
+  cursor: pointer;
+}
+
+[data-theme="light"] .personalization-danger-btn {
+  background: rgba(250, 66, 62, 0.16);
+  color: rgb(186, 38, 35);
+}
+
+.personalization-danger-btn:not(:disabled):hover {
+  background: rgba(239, 68, 68, 0.26);
+}
+
+[data-theme="light"] .personalization-danger-btn:not(:disabled):hover {
+  background: rgba(250, 66, 62, 0.24);
+}
+
+.personalization-discard-dialog {
+  box-sizing: border-box;
+  width: min(420px, calc(100vw - 32px));
+  max-width: calc(100vw - 32px);
+  height: auto;
+  padding: 24px;
+  margin: auto;
+}
+
+.personalization-discard-dialog:not([open]) {
+  display: none;
+}
+
+.personalization-discard-dialog[open] {
+  display: block;
+}
+
+.personalization-discard-dialog h3 {
+  margin-top: 0;
+}
+
+.personalization-discard-dialog p {
+  margin: 12px 0 24px;
+  color: var(--text-secondary);
+  font-size: var(--text-sm, 13px);
+  line-height: 1.5;
+}
+
+.personalization-dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+@container (max-width: 360px) {
+  .personalization-entry-row {
+    align-items: stretch;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .personalization-entry-control {
+    justify-content: flex-start;
+  }
+}

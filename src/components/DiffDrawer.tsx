@@ -2879,7 +2879,7 @@ export const DiffDrawer: React.FC<DiffDrawerProps> = ({
                   onDoubleClick={() => void openFilePreview(hit.absPath)}
                   onKeyDown={event => { if (event.key === "Enter") void openFilePreview(hit.absPath); }}
                 >
-                  <span className="file-icon-tag">📄</span>
+                  <span className="file-icon-tag"><FileCodeIcon size={13} /></span>
                   <span className="diff-file-path">{hit.relPath}</span>
                 </div>
               ))
@@ -2920,7 +2920,7 @@ export const DiffDrawer: React.FC<DiffDrawerProps> = ({
                   {filePreview.path.split(/[\\/]/).pop()}
                   {isDirty ? " •" : ""}
                 </span>
-                <div style={{ display: "flex", alignItems: "center", gap: 6, flex: 1 }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 6, flex: 1, minWidth: 0 }}>
                   <input
                     className="in-file-search-input"
                     placeholder="查找内容..."

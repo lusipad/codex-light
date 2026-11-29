@@ -26,7 +26,7 @@ const hotkeys = [
  * acceptance are separate outstanding work, not simulated controls here. */
 export function AppshotsSettingsView(props: AppshotsSettingsViewProps) {
   if (!props.available) return <section className="settings-scroll-container appshots-settings" aria-labelledby="appshots-settings-title">
-    <h2 id="appshots-settings-title">应用快照</h2>
+    <h1 id="appshots-settings-title">应用快照</h1>
     <p role="status">{props.unavailableMessage ?? "应用快照尚不可用。"}</p>
     {props.onRetry && <button type="button" className="secondary-btn" onClick={props.onRetry}>重试</button>}
   </section>;
@@ -43,7 +43,7 @@ export function AppshotsSettingsView(props: AppshotsSettingsViewProps) {
     { value: "new-chat", label: "新聊天", description: "始终开始新聊天" },
   ];
   return <section className="settings-scroll-container appshots-settings" aria-labelledby="appshots-settings-title">
-    <h2 id="appshots-settings-title">应用快照</h2>
+    <h1 id="appshots-settings-title">应用快照</h1>
     <div className="appshots-settings-hero">
       <h3>截取应用快照，向 ChatGPT 展示最前面的窗口</h3>
       <p>应用快照包含视觉和文本内容，包括滚动到屏幕外的文本。</p>

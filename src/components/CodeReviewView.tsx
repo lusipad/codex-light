@@ -257,35 +257,17 @@ export const CodeReviewView: React.FC<CodeReviewViewProps> = ({
       </header>
 
       {/* Mode Subtabs */}
-      <div className="review-subtab-bar" style={{ display: "flex", gap: 8, margin: "14px 0" }}>
+      <div className="review-subtab-bar">
         <button
           type="button"
-          className={`secondary-pill-action-btn ${subTab === "local" ? "active" : ""}`}
-          style={{
-            background: subTab === "local" ? "var(--accent-blue)" : "var(--bg-pill)",
-            color: subTab === "local" ? "#ffffff" : "var(--text-secondary)",
-            border: "none",
-            padding: "6px 14px",
-            borderRadius: 8,
-            cursor: "pointer",
-            fontWeight: 500,
-          }}
+          className={`review-subtab-btn ${subTab === "local" ? "active" : ""}`}
           onClick={() => setSubTab("local")}
         >
           本地代码审查
         </button>
         <button
           type="button"
-          className={`secondary-pill-action-btn ${subTab === "pr" ? "active" : ""}`}
-          style={{
-            background: subTab === "pr" ? "var(--accent-blue)" : "var(--bg-pill)",
-            color: subTab === "pr" ? "#ffffff" : "var(--text-secondary)",
-            border: "none",
-            padding: "6px 14px",
-            borderRadius: 8,
-            cursor: "pointer",
-            fontWeight: 500,
-          }}
+          className={`review-subtab-btn ${subTab === "pr" ? "active" : ""}`}
           onClick={() => setSubTab("pr")}
         >
           GitHub Pull Requests
@@ -399,38 +381,17 @@ export const CodeReviewView: React.FC<CodeReviewViewProps> = ({
         /* ── GitHub Pull Requests Tab ── */
         <div className="review-pr-container">
           {ghLoading ? (
-            <div className="empty-hint" style={{ padding: 32 }}>
+            <div className="review-pr-empty">
               正在探查 GitHub CLI 状态…
             </div>
           ) : !ghStatus?.is_installed ? (
-            <div
-              className="card-section"
-              style={{
-                padding: 24,
-                border: "1px solid var(--border-default)",
-                borderRadius: 12,
-                background: "var(--bg-card)",
-              }}
-            >
-              <h3 style={{ marginBottom: 8 }}>需要安装 GitHub CLI (`gh`)</h3>
-              <p style={{ color: "var(--text-secondary)", fontSize: "calc(13.5px * var(--font-ui-scale, 1))", lineHeight: 1.6, marginBottom: 16 }}>
+            <div className="review-gh-card">
+              <h3>需要安装 GitHub CLI (`gh`)</h3>
+              <p>
                 Codex 桌面端通过官方 GitHub CLI 浏览、拉取与审查 Pull Requests。检测到当前机器尚未安装 `gh` 命令行工具。
               </p>
-              <div
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "space-between",
-                  background: "rgba(0,0,0,0.3)",
-                  border: "1px solid var(--border-subtle)",
-                  borderRadius: 8,
-                  padding: "8px 14px",
-                  marginBottom: 16,
-                }}
-              >
-                <code style={{ fontFamily: "var(--font-mono)", color: "var(--accent-blue)" }}>
-                  winget install --id GitHub.cli
-                </code>
+              <div className="review-code-box">
+                <code>winget install --id GitHub.cli</code>
                 <button
                   type="button"
                   className="secondary-pill-action-btn-sm"
@@ -439,90 +400,60 @@ export const CodeReviewView: React.FC<CodeReviewViewProps> = ({
                   {copiedCmd ? "✓ 已复制" : "复制代码"}
                 </button>
               </div>
-              <button
-                type="button"
-                className="primary-btn"
-                onClick={loadGhInfo}
-              >
-                重新检测 GitHub CLI
-              </button>
+              <div>
+                <button
+                  type="button"
+                  className="primary-btn"
+                  onClick={loadGhInfo}
+                >
+                  重新检测 GitHub CLI
+                </button>
+              </div>
             </div>
           ) : !ghStatus?.is_authenticated ? (
-            <div
-              className="card-section"
-              style={{
-                padding: 24,
-                border: "1px solid var(--border-default)",
-                borderRadius: 12,
-                background: "var(--bg-card)",
-              }}
-            >
-              <h3 style={{ marginBottom: 8 }}>需要登录 GitHub 账号</h3>
-              <p style={{ color: "var(--text-secondary)", fontSize: "calc(13.5px * var(--font-ui-scale, 1))", lineHeight: 1.6, marginBottom: 16 }}>
+            <div className="review-gh-card">
+              <h3>需要登录 GitHub 账号</h3>
+              <p>
                 已检测到 GitHub CLI ({ghStatus.version || "已安装"})，但在当前系统环境中尚未登录。请在终端执行：
               </p>
-              <div
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "space-between",
-                  background: "rgba(0,0,0,0.3)",
-                  border: "1px solid var(--border-subtle)",
-                  borderRadius: 8,
-                  padding: "8px 14px",
-                  marginBottom: 16,
-                }}
-              >
-                <code style={{ fontFamily: "var(--font-mono)", color: "var(--accent-blue)" }}>
-                  gh auth login
-                </code>
+              <div className="review-code-box">
+                <code>gh auth login</code>
               </div>
-              <button
-                type="button"
-                className="primary-btn"
-                onClick={loadGhInfo}
-              >
-                已登录，刷新 PR 列表
-              </button>
+              <div>
+                <button
+                  type="button"
+                  className="primary-btn"
+                  onClick={loadGhInfo}
+                >
+                  已登录，刷新 PR 列表
+                </button>
+              </div>
             </div>
           ) : prLoading ? (
-            <div className="empty-hint" style={{ padding: 32 }}>
+            <div className="review-pr-empty">
               正在读取当前仓库的 Pull Requests…
             </div>
           ) : prError ? (
-            <div className="error-banner" style={{ margin: "16px 0" }}>
+            <div className="error-banner">
               无法获取 PR 列表：{prError}
             </div>
           ) : prList.length === 0 ? (
-            <div className="empty-hint" style={{ padding: 32 }}>
+            <div className="review-pr-empty">
               当前仓库暂无处于 Open 状态的 Pull Request
             </div>
           ) : (
-            <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+            <div className="review-pr-list">
               {prList.map((pr) => (
-                <div
-                  key={pr.number}
-                  style={{
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "space-between",
-                    padding: "12px 16px",
-                    background: "var(--bg-card)",
-                    border: "1px solid var(--border-subtle)",
-                    borderRadius: 10,
-                  }}
-                >
-                  <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-                    <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                      <span style={{ fontWeight: 600, color: "var(--accent-blue)" }}>
-                        #{pr.number}
-                      </span>
-                      <strong style={{ fontSize: "var(--text-base)" }}>{pr.title}</strong>
+                <div key={pr.number} className="review-pr-row">
+                  <div className="review-pr-row-main">
+                    <div className="review-pr-row-title">
+                      <span className="review-pr-number">#{pr.number}</span>
+                      <strong>{pr.title}</strong>
                       {pr.is_draft && (
                         <span className="tag-badge">Draft</span>
                       )}
                     </div>
-                    <div style={{ fontSize: "var(--text-xs)", color: "var(--text-tertiary)" }}>
+                    <div className="review-pr-row-meta">
                       <span>由 {pr.author || "未知"} 创建</span>
                       {pr.head_ref_name && <span> · 分支: {pr.head_ref_name}</span>}
                       {pr.additions !== undefined && pr.deletions !== undefined && (
@@ -530,7 +461,7 @@ export const CodeReviewView: React.FC<CodeReviewViewProps> = ({
                       )}
                     </div>
                   </div>
-                  <div style={{ display: "flex", gap: 8 }}>
+                  <div className="review-pr-row-actions">
                     <button
                       type="button"
                       className="secondary-btn-sm"
@@ -568,41 +499,24 @@ export const CodeReviewView: React.FC<CodeReviewViewProps> = ({
       {/* PR Detail & Checkout Modal */}
       {selectedPr && (
         <div
-          style={{
-            position: "fixed",
-            inset: 0,
-            background: "rgba(0, 0, 0, 0.65)",
-            zIndex: 1000,
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-          }}
+          className="review-pr-modal-backdrop"
           onClick={() => setSelectedPr(null)}
         >
           <div
-            style={{
-              width: 520,
-              background: "var(--bg-card, #222226)",
-              border: "1px solid var(--border-subtle, #333338)",
-              borderRadius: 12,
-              padding: 24,
-              display: "flex",
-              flexDirection: "column",
-              gap: 16,
-              boxShadow: "0 8px 32px rgba(0,0,0,0.4)",
-            }}
+            className="review-pr-modal"
             onClick={(e) => e.stopPropagation()}
           >
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start" }}>
+            <div className="review-pr-modal-header">
               <div>
-                <span style={{ fontSize: "var(--text-sm)", color: "var(--accent-blue)", fontWeight: 600 }}>
+                <span className="review-pr-number">
                   Pull Request #{selectedPr.number}
                 </span>
-                <h3 style={{ margin: "4px 0 0 0", fontSize: "var(--text-lg)" }}>{selectedPr.title}</h3>
+                <h3>{selectedPr.title}</h3>
               </div>
               <button
                 type="button"
-                style={{ background: "none", border: "none", color: "#8e8e93", cursor: "pointer", fontSize: "var(--text-lg)" }}
+                className="review-pr-modal-close"
+                aria-label="关闭"
                 onClick={() => setSelectedPr(null)}
               >
                 ✕
@@ -610,31 +524,31 @@ export const CodeReviewView: React.FC<CodeReviewViewProps> = ({
             </div>
 
             {checkoutMsg && (
-              <div style={{ padding: "8px 12px", borderRadius: 6, background: "rgba(16, 163, 127, 0.15)", color: "#10a37f", fontSize: "var(--text-xs)" }}>
+              <div className="review-pr-checkout-msg">
                 {checkoutMsg}
               </div>
             )}
 
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12, background: "rgba(0,0,0,0.25)", padding: 14, borderRadius: 8, fontSize: "var(--text-xs)" }}>
+            <div className="review-pr-meta-grid">
               <div>
-                <span style={{ color: "#8e8e93" }}>源分支: </span>
-                <code style={{ color: "#e2e2e5" }}>{selectedPr.head_ref_name || "未知"}</code>
+                <span className="review-pr-meta-label">源分支: </span>
+                <code>{selectedPr.head_ref_name || "未知"}</code>
               </div>
               <div>
-                <span style={{ color: "#8e8e93" }}>目标分支: </span>
-                <code style={{ color: "#e2e2e5" }}>{selectedPr.base_ref_name || "main"}</code>
+                <span className="review-pr-meta-label">目标分支: </span>
+                <code>{selectedPr.base_ref_name || "main"}</code>
               </div>
               <div>
-                <span style={{ color: "#8e8e93" }}>作者: </span>
+                <span className="review-pr-meta-label">作者: </span>
                 <strong>{selectedPr.author || "未知"}</strong>
               </div>
               <div>
-                <span style={{ color: "#8e8e93" }}>代码改动: </span>
-                <span style={{ color: "#10a37f" }}>+{selectedPr.additions || 0}</span> / <span style={{ color: "#ef4444" }}>-{selectedPr.deletions || 0}</span>
+                <span className="review-pr-meta-label">代码改动: </span>
+                <span className="review-pr-additions">+{selectedPr.additions || 0}</span> / <span className="review-pr-deletions">-{selectedPr.deletions || 0}</span>
               </div>
             </div>
 
-            <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
+            <div className="review-pr-modal-actions">
               {selectedPr.head_ref_name && (
                 <button
                   type="button"

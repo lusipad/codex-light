@@ -163,7 +163,12 @@ export function useAccountSession({ active, accountIdentity, connectionIdentity,
       if (result.account?.type !== "apiKey") throw Error("登录后仍未能确认 API 账户，请重试。");
       setInfo(result); setViewIdentity(context); await refreshParent(version, context);
     } catch (cause) {
-      if (valid(version, context)) setError(`登录失败：${String(cause).split(key).join("[已隐藏]")}`);
+      const trimmed = key.trim();
+      if (valid(version, context)) {
+        let message = String(cause).split(key).join("[已隐藏]");
+        if (trimmed) message = message.split(trimmed).join("[已隐藏]");
+        setError(`登录失败：${message}`);
+      }
     } finally { key = ""; if (valid(version, context)) { operation.current = null; setPhase(null); } }
   };
   const logout = async () => {

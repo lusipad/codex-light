@@ -11,17 +11,26 @@ import {
   BranchIcon,
   ChevronDownIcon,
   PlusIcon,
-  HandApprovalIcon,
   MicIcon,
   SendIcon,
   StopIcon,
   CheckIcon,
-  CloseIcon,
   SparklesIcon,
   PaperclipIcon,
   CameraIcon,
   ShieldIcon,
 } from "./Icons";
+
+function VoiceWaveIcon({ size = 16 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" aria-hidden="true">
+      <line x1="5" y1="8.2" x2="5" y2="11.8" />
+      <line x1="8.3" y1="5.5" x2="8.3" y2="14.5" />
+      <line x1="11.7" y1="6.8" x2="11.7" y2="13.2" />
+      <line x1="15" y1="8.2" x2="15" y2="11.8" />
+    </svg>
+  );
+}
 import {
   AttachedFileItem,
   GitStatusInfo,
@@ -745,79 +754,10 @@ export const ComposerBox: React.FC<ComposerBoxProps> = ({
           <span>📎 释放鼠标以附带文件或图像至当前对话</span>
         </div>
       )}
-      {/* ── Tier 1: Attached Top Context Bar (Matches ref-1-home.png) ── */}
+      {/* ── Tier 1: Attached Top Context Bar (Official 26.1120: Location first, Project second) ── */}
       {!chatgptMode && <div className="composer-context-topbar">
         <div className="composer-context-left">
-          {/* 1. Project Pill */}
-          {!cloudActive && <div className="composer-dropdown-anchor">
-            <button
-              ref={(node) => { menuTriggersRef.current.project = node; }}
-              type="button"
-              className="composer-top-chip"
-              aria-haspopup="menu"
-              aria-expanded={openMenu === "project"}
-              aria-controls={openMenu === "project" ? "composer-project-menu" : undefined}
-              onKeyDown={(event) => handleComposerTriggerKeys(event, "project")}
-              onClick={() => setOpenMenu((m) => (m === "project" ? null : "project"))}
-              title={activeWorkspace?.path ? `当前项目: ${activeWorkspace.path}` : "选择一个项目来运行聊天"}
-            >
-              <FolderIcon size={13} />
-              <span>{projectName}</span>
-            </button>
-
-            {openMenu === "project" && (
-              <div id="composer-project-menu" ref={menuRef} role="menu" aria-label="选择项目" className="composer-popover-menu top-left" onKeyDown={handleComposerMenuKeys}>
-                <div className="popover-section-label">切换项目工作区</div>
-                <input
-                  className="popover-search-input"
-                  aria-label="搜索项目"
-                  placeholder="搜索项目"
-                  value={projectQuery}
-                  onChange={(event) => setProjectQuery(event.target.value)}
-                />
-                {filteredWorkspaces.map((ws) => {
-                  const isCurrent = ws.path === activeWorkspace?.path;
-                  return (
-                    <button
-                      key={ws.path}
-                      type="button"
-                      role="menuitemradio"
-                      aria-checked={isCurrent}
-                      className={`popover-menu-item ${isCurrent ? "selected" : ""}`}
-                      onClick={() => {
-                        onSelectWorkspace(ws.path);
-                        closeComposerMenu();
-                      }}
-                    >
-                      <div className="popover-item-body">
-                        <span className="popover-item-title">{ws.label?.trim() || baseNameFsPath(ws.path) || ws.path}</span>
-                        <span className="popover-item-desc">{ws.path}</span>
-                      </div>
-                      {isCurrent && <CheckIcon size={13} />}
-                    </button>
-                  );
-                })}
-                {filteredWorkspaces.length === 0 && <div role="status" className="popover-section-label">未找到项目</div>}
-                <div className="popover-divider" />
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="popover-menu-item"
-                  onClick={() => {
-                    closeComposerMenu();
-                    onPickNewFolder();
-                  }}
-                >
-                  <div className="popover-item-header">
-                    <PlusIcon size={13} />
-                    <span className="popover-item-title">添加本地项目文件夹...</span>
-                  </div>
-                </button>
-              </div>
-            )}
-          </div>}
-
-          {/* 2. Local / Worktree Environment Pill */}
+          {/* 1. Local / Worktree / Cloud Environment Pill */}
           <div className="composer-dropdown-anchor">
             <button
               ref={(node) => { menuTriggersRef.current.env = node; }}
@@ -831,9 +771,8 @@ export const ComposerBox: React.FC<ComposerBoxProps> = ({
               onClick={() => setOpenMenu((m) => (m === "env" ? null : "env"))}
               title="选择聊天的运行位置"
             >
-              {cloudActive ? <Cloud size={13} /> : useWorktree ? <WorktreeIcon size={13} /> : <LaptopIcon size={13} />}
+              {cloudActive ? <Cloud size={16} /> : useWorktree ? <WorktreeIcon size={16} /> : <LaptopIcon size={16} />}
               <span>{cloudActive ? "云端" : useWorktree ? "新工作树" : "本地"}</span>
-              <ChevronDownIcon size={11} />
             </button>
 
             {openMenu === "env" && (
@@ -890,6 +829,75 @@ export const ComposerBox: React.FC<ComposerBoxProps> = ({
               </div>
             )}
           </div>
+
+          {/* 2. Project Pill */}
+          {!cloudActive && <div className="composer-dropdown-anchor">
+            <button
+              ref={(node) => { menuTriggersRef.current.project = node; }}
+              type="button"
+              className="composer-top-chip"
+              aria-haspopup="menu"
+              aria-expanded={openMenu === "project"}
+              aria-controls={openMenu === "project" ? "composer-project-menu" : undefined}
+              onKeyDown={(event) => handleComposerTriggerKeys(event, "project")}
+              onClick={() => setOpenMenu((m) => (m === "project" ? null : "project"))}
+              title={activeWorkspace?.path ? `当前项目: ${activeWorkspace.path}` : "选择一个项目来运行聊天"}
+            >
+              <FolderIcon size={16} />
+              <span>{projectName}</span>
+            </button>
+
+            {openMenu === "project" && (
+              <div id="composer-project-menu" ref={menuRef} role="menu" aria-label="选择项目" className="composer-popover-menu top-left" onKeyDown={handleComposerMenuKeys}>
+                <div className="popover-section-label">切换项目工作区</div>
+                <input
+                  className="popover-search-input"
+                  aria-label="搜索项目"
+                  placeholder="搜索项目"
+                  value={projectQuery}
+                  onChange={(event) => setProjectQuery(event.target.value)}
+                />
+                {filteredWorkspaces.map((ws) => {
+                  const isCurrent = ws.path === activeWorkspace?.path;
+                  return (
+                    <button
+                      key={ws.path}
+                      type="button"
+                      role="menuitemradio"
+                      aria-checked={isCurrent}
+                      className={`popover-menu-item ${isCurrent ? "selected" : ""}`}
+                      onClick={() => {
+                        onSelectWorkspace(ws.path);
+                        closeComposerMenu();
+                      }}
+                    >
+                      <div className="popover-item-body">
+                        <span className="popover-item-title">{ws.label?.trim() || baseNameFsPath(ws.path) || ws.path}</span>
+                        <span className="popover-item-desc">{ws.path}</span>
+                      </div>
+                      {isCurrent && <CheckIcon size={13} />}
+                    </button>
+                  );
+                })}
+                {filteredWorkspaces.length === 0 && <div role="status" className="popover-section-label">未找到项目</div>}
+                <div className="popover-divider" />
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="popover-menu-item"
+                  onClick={() => {
+                    closeComposerMenu();
+                    onPickNewFolder();
+                  }}
+                >
+                  <div className="popover-item-header">
+                    <PlusIcon size={13} />
+                    <span className="popover-item-title">添加本地项目文件夹...</span>
+                  </div>
+                </button>
+              </div>
+            )}
+          </div>}
 
           {cloudActive && homeCloud && <div className="composer-dropdown-anchor">
             <button ref={node => { menuTriggersRef.current.cloud = node; }} type="button" className="composer-top-chip composer-cloud-target"
@@ -1180,7 +1188,7 @@ export const ComposerBox: React.FC<ComposerBoxProps> = ({
                   menuTriggersRef.current.permission = node;
                 }}
                 type="button"
-                className={`composer-inline-pill ${
+                className={`composer-inline-pill composer-permission-trigger ${
                   permissionMode === "full" ? "danger-accent" : ""
                 }`}
                 aria-label="更改权限"
@@ -1193,13 +1201,8 @@ export const ComposerBox: React.FC<ComposerBoxProps> = ({
                 }
                 title="更改权限"
               >
-                {permissionMode === "full" ? (
-                  <ShieldIcon size={14} />
-                ) : (
-                  <HandApprovalIcon size={14} />
-                )}
+                {permissionMode === "full" && <ShieldIcon size={13} />}
                 <span>{activePermission.shortLabel}</span>
-                <ChevronDownIcon size={11} />
               </button>
 
               {openMenu === "permission" && (
@@ -1288,11 +1291,11 @@ export const ComposerBox: React.FC<ComposerBoxProps> = ({
               aria-pressed={isDictating}
               title={isDictating ? "停止浏览器听写" : "浏览器 Web Speech 听写（回退）"}
             >
-              <MicIcon size={15} />
+              <MicIcon size={16} />
             </button>}
             {!cloudActive && dictationError && <span role="alert">{dictationError}</span>}
 
-            {/* Send / Stop Button */}
+            {/* Send / Stop / Voice Waveform Button */}
             {isStreaming ? (
               <button
                 type="button"
@@ -1300,7 +1303,18 @@ export const ComposerBox: React.FC<ComposerBoxProps> = ({
                 onClick={onInterruptTurn}
                 title="停止当前任务"
               >
-                <StopIcon size={13} />
+                <StopIcon size={12} />
+              </button>
+            ) : !cloudActive && !promptInput.trim() && attachedFiles.length === 0 && appshots.length === 0 ? (
+              <button
+                type="button"
+                className={`composer-voice-mode-btn ${isDictating ? "dictating" : ""}`}
+                onClick={toggleDictation}
+                aria-pressed={isDictating}
+                aria-label={isDictating ? "停止语音听写" : "语音听写"}
+                title={isDictating ? "停止浏览器听写" : "语音听写（浏览器回退）"}
+              >
+                <VoiceWaveIcon size={16} />
               </button>
             ) : (
               <button

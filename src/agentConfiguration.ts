@@ -29,6 +29,12 @@ export const AGENT_CONFIGURATION_FIELDS = [
   { key: "model_reasoning_summary", label: "推理摘要", description: "选择 ChatGPT 总结其推理的方式", options: options(["auto", "自动"], ["concise", "简洁"], ["detailed", "详细"], ["none", "无"]) },
 ] satisfies { key: AgentConfigurationFieldKey; label: string; description: string; options: AgentConfigurationOption[] }[];
 
+const RESTRICTED_MESSAGES: Partial<Record<AgentConfigurationFieldKey, string>> = {
+  approval_policy: "批准策略受此次安装的限制。",
+  sandbox_mode: "沙盒模式受此次安装的限制。",
+  web_search: "此安装已限制网页搜索",
+};
+
 export function supportsIndexedSearch(version: string | null): boolean {
   if (version === "0.0.0") return true;
   const match = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/.exec(version ?? "");
@@ -67,6 +73,13 @@ export function defaultAgentScope(data: AgentConfigurationData, cwd?: string): s
   return (cwd ? data.scopes.find(scope => scope.kind === "project" && scope.cwd === cwd) ?? data.scopes.find(scope => scope.kind === "project") : undefined)?.id ??
     data.scopes.find(scope => scope.kind === "user")?.id ?? data.scopes[0]?.id ?? null;
 }
+
+function resolveFieldOrigin(origins: ConfigReadResult["origins"], key: AgentConfigurationFieldKey) {
+  return origins[key]
+    ?? (key === "approval_policy" ? origins["approval_policy.approvalPolicy"] : undefined)
+    ?? (key.includes(".") ? origins[key.split(".")[0]] : undefined);
+}
+
 export function agentConfigurationFields(data: AgentConfigurationData, scope: AgentConfigurationScope | null): AgentConfigurationField[] {
   const scopeReason = !scope ? "配置范围不可用。" : scope.kind === "managed" || !scope.filePath ? "无法在此处编辑该配置源。" : scope.disabledReason;
   return AGENT_CONFIGURATION_FIELDS.map(definition => {
@@ -77,11 +90,11 @@ export function agentConfigurationFields(data: AgentConfigurationData, scope: Ag
     const allowed = requirementsKey ? data.requirements?.[requirementsKey] : undefined;
     if (Array.isArray(allowed)) candidates = candidates.filter(option => (key === "web_search" && option.value === "disabled") || allowed.includes(option.value));
     if (key === "web_search" && !supportsIndexedSearch(data.serverVersion)) candidates = candidates.filter(option => option.value !== "indexed");
-    const origin = data.snapshot.origins[key] ?? (key.includes(".") ? data.snapshot.origins[key.split(".")[0]] : undefined);
-    const managed = ["mdm", "sessionFlags", "legacyManagedConfigTomlFromFile", "legacyManagedConfigTomlFromMdm"].includes(String(origin?.name?.type));
+    const origin = resolveFieldOrigin(data.snapshot.origins, key);
+    const managed = ["mdm", "sessionFlags", "legacyManagedConfigTomlFromFile", "legacyManagedConfigTomlFromMdm", "enterpriseManaged"].includes(String(origin?.name?.type));
     const complex = value != null && typeof value === "object";
     const noOptions = key !== "sandbox_workspace_write.network_access" && candidates.length === 0;
-    const lockedReason = scopeReason || (managed ? "该值由管理员策略管理。" : complex ? "当前为自定义策略，请在配置文件中编辑。" : noOptions ? "此设置受此次安装的限制。" : null);
+    const lockedReason = scopeReason || (managed ? "该值由管理员策略管理。" : complex ? "当前为自定义策略，请在配置文件中编辑。" : noOptions ? (RESTRICTED_MESSAGES[key] ?? "此设置受此次安装的限制。") : null);
     return { ...definition, value, effectiveValue: getConfigValue(data.snapshot.config, key), inherited: getConfigValue(scope?.config, key) == null,
       options: candidates, disabled: !!lockedReason, lockedReason,
       visible: key !== "sandbox_workspace_write.network_access" || getScopeFieldValue(data, scope, "sandbox_mode") === "workspace-write" };

@@ -1,4 +1,60 @@
-/* ── TurnDiffPanel: 本轮变更（turn/diff/updated）纯展示面板 ── */
+/* ── TurnDiffPanel & FileChangeCard: 26.1120 aligned diff cards ── */
+
+.turn-diff-panel,
+section.file-change-card {
+  --td-bg: var(--bg-main, #181818);
+  --td-surface-subtle: rgba(255, 255, 255, 0.03);
+  --td-divider: rgba(255, 255, 255, 0.1);
+  --td-border-card: rgba(255, 255, 255, 0.1);
+  --td-text-primary: var(--text-primary, #ffffff);
+  --td-text-secondary: rgba(255, 255, 255, 0.65);
+  --td-text-tertiary: rgba(255, 255, 255, 0.48);
+  --td-hover: rgba(255, 255, 255, 0.055);
+  --td-active: rgba(255, 255, 255, 0.09);
+  --td-accent: var(--accent-blue, #3a83f7);
+  --td-add-fg: var(--app-color-decoration-added, #66d492);
+  --td-add-bg: var(--app-color-editor-added, rgba(64, 201, 119, 0.16));
+  --td-add-border: rgba(64, 201, 119, 0.28);
+  --td-del-fg: var(--app-color-decoration-deleted, #ff8583);
+  --td-del-bg: var(--app-color-editor-deleted, rgba(250, 66, 62, 0.16));
+  --td-del-border: rgba(250, 66, 62, 0.28);
+  --td-hunk-fg: #81a6f9;
+  --td-hunk-bg: rgba(58, 131, 247, 0.14);
+  --td-upd-fg: #81a6f9;
+  --td-upd-bg: rgba(58, 131, 247, 0.14);
+  --td-upd-border: rgba(58, 131, 247, 0.26);
+  --td-warn-fg: #fb6a22;
+  --td-scrollbar: rgba(255, 255, 255, 0.16);
+  --td-scrollbar-hover: rgba(255, 255, 255, 0.28);
+}
+
+[data-theme="light"] .turn-diff-panel,
+[data-theme="light"] section.file-change-card {
+  --td-bg: var(--bg-main, #ffffff);
+  --td-surface-subtle: rgba(26, 28, 31, 0.025);
+  --td-divider: rgba(26, 28, 31, 0.08);
+  --td-border-card: rgba(26, 28, 31, 0.1);
+  --td-text-primary: #1a1c1f;
+  --td-text-secondary: rgba(26, 28, 31, 0.55);
+  --td-text-tertiary: rgba(26, 28, 31, 0.45);
+  --td-hover: rgba(26, 28, 31, 0.04);
+  --td-active: rgba(26, 28, 31, 0.055);
+  --td-accent: var(--accent-blue, #0285ff);
+  --td-add-fg: var(--app-color-decoration-added, #007a30);
+  --td-add-bg: var(--app-color-editor-added, rgba(0, 162, 64, 0.11));
+  --td-add-border: rgba(0, 162, 64, 0.22);
+  --td-del-fg: var(--app-color-decoration-deleted, #ba2623);
+  --td-del-bg: var(--app-color-editor-deleted, rgba(186, 38, 35, 0.1));
+  --td-del-border: rgba(186, 38, 35, 0.22);
+  --td-hunk-fg: #0066cc;
+  --td-hunk-bg: rgba(2, 133, 255, 0.07);
+  --td-upd-fg: #0066cc;
+  --td-upd-bg: rgba(2, 133, 255, 0.08);
+  --td-upd-border: rgba(2, 133, 255, 0.2);
+  --td-warn-fg: #b9480d;
+  --td-scrollbar: rgba(26, 28, 31, 0.14);
+  --td-scrollbar-hover: rgba(26, 28, 31, 0.26);
+}
 
 .turn-diff-panel {
   display: flex;
@@ -6,13 +62,13 @@
   gap: 10px;
   min-width: 0;
   padding: 12px;
-  background: var(--bg-card);
-  border: 1px solid var(--border-default);
-  border-radius: var(--card-radius);
-  color: var(--text-primary);
+  background: var(--td-bg);
+  border: 1px solid var(--td-border-card);
+  border-radius: 12px;
+  color: var(--td-text-primary);
 }
 
-/* Header: 标题 + 文件数徽标 + 刷新 */
+/* Header */
 .turn-diff-header {
   display: flex;
   align-items: center;
@@ -24,15 +80,14 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  color: var(--text-secondary);
+  color: var(--td-text-secondary);
   flex: 0 0 auto;
 }
 
 .turn-diff-title {
   font-size: var(--text-sm);
-  font-weight: 600;
-  color: var(--text-primary);
-  letter-spacing: 0.01em;
+  font-weight: 500;
+  color: var(--td-text-primary);
   white-space: nowrap;
 }
 
@@ -43,17 +98,17 @@
   min-width: 20px;
   height: 18px;
   padding: 0 7px;
-  border-radius: var(--pill-radius);
-  background: var(--bg-pill);
-  color: var(--text-secondary);
+  border-radius: 9999px;
+  background: var(--td-active);
+  color: var(--td-text-secondary);
   font-size: calc(11px * var(--font-ui-scale, 1));
-  font-weight: 600;
+  font-weight: 500;
   font-variant-numeric: tabular-nums;
 }
 
 .turn-diff-loading {
   font-size: calc(11.5px * var(--font-ui-scale, 1));
-  color: var(--text-tertiary);
+  color: var(--td-text-tertiary);
   white-space: nowrap;
 }
 
@@ -62,25 +117,25 @@
   align-items: center;
   justify-content: center;
   margin-left: auto;
-  width: 26px;
-  height: 26px;
+  width: 28px;
+  height: 28px;
   padding: 0;
   border: none;
-  border-radius: 7px;
+  border-radius: 8px;
   background: transparent;
-  color: var(--text-secondary);
+  color: var(--td-text-secondary);
   cursor: pointer;
-  transition: background 0.13s ease, color 0.13s ease;
+  transition: background-color 120ms ease, color 120ms ease;
 }
 
 .turn-diff-refresh:hover:not(:disabled) {
-  background: var(--bg-pill-hover);
-  color: var(--text-primary);
+  background: var(--td-hover);
+  color: var(--td-text-primary);
 }
 
 .turn-diff-refresh:disabled {
   cursor: default;
-  opacity: 0.7;
+  opacity: 0.45;
 }
 
 .turn-diff-refresh.is-loading svg {
@@ -90,7 +145,7 @@
 .turn-diff-refresh:focus-visible,
 .turn-diff-file-toggle:focus-visible,
 .turn-diff-open-file:focus-visible {
-  outline: 1px solid var(--accent-blue);
+  outline: 1.5px solid var(--td-accent);
   outline-offset: 1px;
 }
 
@@ -105,11 +160,11 @@
 
 /* Empty state */
 .turn-diff-empty {
-  padding: 18px 12px;
-  border: 1px dashed var(--border-default);
-  border-radius: 8px;
-  color: var(--text-tertiary);
-  font-size: calc(12.5px * var(--font-ui-scale, 1));
+  padding: 16px 12px;
+  border: 1px dashed var(--td-divider);
+  border-radius: 10px;
+  color: var(--td-text-secondary);
+  font-size: var(--text-xs);
   text-align: center;
 }
 
@@ -137,9 +192,9 @@
 
 .turn-diff-file {
   min-width: 0;
-  background: var(--bg-secondary);
-  border: 1px solid var(--border-subtle);
-  border-radius: 8px;
+  background: var(--td-bg);
+  border: 1px solid var(--td-divider);
+  border-radius: 10px;
   overflow: hidden;
 }
 
@@ -148,13 +203,14 @@
   align-items: center;
   gap: 8px;
   min-width: 0;
-  padding: 6px 8px;
-  background: var(--bg-pill);
-  transition: background 0.13s ease;
+  min-height: 32px;
+  padding: 4px 10px;
+  background: var(--td-surface-subtle);
+  transition: background-color 120ms ease;
 }
 
 .turn-diff-file-head:hover {
-  background: var(--bg-pill-hover);
+  background: var(--td-hover);
 }
 
 .turn-diff-file-toggle {
@@ -166,7 +222,7 @@
   padding: 0;
   border: none;
   background: transparent;
-  color: var(--text-secondary);
+  color: var(--td-text-secondary);
   font: inherit;
   font-size: var(--text-xs);
   text-align: left;
@@ -184,47 +240,47 @@
   text-overflow: ellipsis;
   font-family: var(--font-mono);
   font-size: var(--text-xs);
-  color: var(--text-primary);
+  color: var(--td-text-primary);
 }
 
 .turn-diff-file-toggle:hover .turn-diff-file-path {
-  color: var(--accent-blue);
+  color: var(--td-accent);
 }
 
-/* Kind badge: add / delete / update */
+/* Kind badge */
 .turn-diff-kind {
   flex: 0 0 auto;
   padding: 1px 7px;
   border: 1px solid transparent;
-  border-radius: var(--pill-radius);
+  border-radius: 9999px;
   font-size: calc(10.5px * var(--font-ui-scale, 1));
-  font-weight: 600;
+  font-weight: 500;
   line-height: 1.5;
   white-space: nowrap;
 }
 
 .turn-diff-kind--add {
-  color: var(--accent-green);
-  background: rgba(16, 163, 127, 0.14);
-  border-color: rgba(16, 163, 127, 0.24);
+  color: var(--td-add-fg);
+  background: var(--td-add-bg);
+  border-color: var(--td-add-border);
 }
 
 .turn-diff-kind--delete {
-  color: var(--accent-red);
-  background: rgba(239, 68, 68, 0.14);
-  border-color: rgba(239, 68, 68, 0.24);
+  color: var(--td-del-fg);
+  background: var(--td-del-bg);
+  border-color: var(--td-del-border);
 }
 
 .turn-diff-kind--update {
-  color: var(--accent-blue);
-  background: rgba(58, 131, 247, 0.14);
-  border-color: rgba(58, 131, 247, 0.24);
+  color: var(--td-upd-fg);
+  background: var(--td-upd-bg);
+  border-color: var(--td-upd-border);
 }
 
 .turn-diff-kind--other {
-  color: var(--text-secondary);
-  background: var(--bg-pill);
-  border-color: var(--border-default);
+  color: var(--td-text-secondary);
+  background: var(--td-active);
+  border-color: var(--td-divider);
 }
 
 /* +N / -N */
@@ -239,11 +295,11 @@
 }
 
 .turn-diff-additions {
-  color: #22c55e;
+  color: var(--td-add-fg);
 }
 
 .turn-diff-deletions {
-  color: var(--accent-red);
+  color: var(--td-del-fg);
 }
 
 .turn-diff-open-file {
@@ -251,87 +307,204 @@
   align-items: center;
   justify-content: center;
   flex: 0 0 auto;
-  width: 22px;
-  height: 22px;
+  width: 24px;
+  height: 24px;
   padding: 0;
-  border: 1px solid transparent;
-  border-radius: 5px;
+  border: none;
+  border-radius: 6px;
   background: transparent;
-  color: var(--text-secondary);
+  color: var(--td-text-secondary);
   cursor: pointer;
-  opacity: 0.75;
-  transition: background 0.13s ease, color 0.13s ease, opacity 0.13s ease;
+  transition: background-color 120ms ease, color 120ms ease;
 }
 
 .turn-diff-open-file:hover {
-  background: var(--bg-pill-active);
-  border-color: var(--border-default);
-  color: var(--text-primary);
-  opacity: 1;
+  background: var(--td-active);
+  color: var(--td-text-primary);
 }
 
-/* Unified diff body */
+/* Unified diff body (shared by TurnDiffPanel & FileChangeCard) */
 .turn-diff-code {
   max-height: 340px;
   overflow: auto;
   padding: 6px 0;
-  background: var(--bg-primary);
-  border-top: 1px solid var(--border-subtle);
+  background: var(--td-bg);
+  border-top: 1px solid var(--td-divider);
+  scrollbar-width: thin;
+  scrollbar-color: var(--td-scrollbar) transparent;
 }
 
 .turn-diff-line {
   display: block;
   min-width: max-content;
-  padding: 0 10px;
+  padding: 0 12px;
   font-family: var(--font-mono);
   font-size: var(--font-code-size);
-  line-height: 1.6;
+  line-height: 1.7;
   white-space: pre;
   tab-size: 2;
 }
 
 .turn-diff-line--add {
-  color: #22c55e;
-  background: rgba(34, 197, 94, 0.08);
+  color: var(--td-add-fg);
+  background: var(--td-add-bg);
 }
 
 .turn-diff-line--del {
-  color: #ef4444;
-  background: rgba(239, 68, 68, 0.08);
+  color: var(--td-del-fg);
+  background: var(--td-del-bg);
 }
 
 .turn-diff-line--hunk {
-  color: var(--accent-blue);
-  background: rgba(58, 131, 247, 0.1);
+  color: var(--td-hunk-fg);
+  background: var(--td-hunk-bg);
   font-weight: 500;
 }
 
 .turn-diff-line--meta {
-  color: var(--text-tertiary);
+  color: var(--td-text-tertiary);
   font-style: italic;
 }
 
 .turn-diff-line--ctx {
-  color: var(--text-secondary);
+  color: var(--td-text-secondary);
 }
 
 .turn-diff-file-empty {
   padding: 10px 12px;
-  color: var(--text-tertiary);
+  color: var(--td-text-secondary);
   font-size: var(--text-xs);
 }
 
-/* Scrollbars inside the diff body */
 .turn-diff-code::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
+  width: 6px;
+  height: 6px;
 }
 
 .turn-diff-code::-webkit-scrollbar-thumb {
-  background: var(--border-strong);
-  border-radius: var(--pill-radius);
+  background: var(--td-scrollbar);
+  border-radius: 9999px;
+}
+
+.turn-diff-code::-webkit-scrollbar-thumb:hover {
+  background: var(--td-scrollbar-hover);
 }
 
 .turn-diff-code::-webkit-scrollbar-track {
   background: transparent;
+}
+
+/* Inline FileChangeCard overrides (higher specificity than legacy styles.css) */
+section.file-change-card {
+  overflow: hidden;
+  background: var(--td-bg);
+  border: 1px solid var(--td-border-card);
+  border-radius: 12px;
+  font-size: var(--text-sm);
+  color: var(--td-text-primary);
+}
+
+section.file-change-card + section.file-change-card {
+  margin-top: 6px;
+}
+
+section.file-change-card .file-change-summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  padding: 6px 10px;
+  color: var(--td-text-secondary);
+  font-size: var(--text-xs);
+}
+
+section.file-change-card .file-change-name,
+section.file-change-card .file-change-toggle,
+section.file-change-card .file-change-copy {
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--td-text-primary);
+  font-size: var(--text-xs);
+}
+
+section.file-change-card .file-change-name {
+  font-family: var(--font-mono);
+  font-weight: 500;
+  padding: 2px 5px;
+}
+
+section.file-change-card .file-change-toggle,
+section.file-change-card .file-change-copy {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--td-text-secondary);
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+section.file-change-card .file-change-toggle:hover,
+section.file-change-card .file-change-copy:hover {
+  background: var(--td-hover);
+  color: var(--td-text-primary);
+}
+
+section.file-change-card .file-change-diff-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 4px 10px;
+  background: var(--td-surface-subtle);
+  border-top: 1px solid var(--td-divider);
+  color: var(--td-text-secondary);
+  font-size: var(--text-xs);
+}
+
+section.file-change-card .file-change-copy-status {
+  margin-inline-start: auto;
+  font-size: calc(11px * var(--font-ui-scale, 1));
+  color: var(--td-text-tertiary);
+}
+
+section.file-change-card .diff-stats-badge {
+  font-family: var(--font-mono);
+  font-size: calc(11.5px * var(--font-ui-scale, 1));
+  font-variant-numeric: tabular-nums;
+}
+
+section.file-change-card .diff-plus {
+  color: var(--td-add-fg);
+}
+
+section.file-change-card .diff-minus {
+  color: var(--td-del-fg);
+}
+
+section.file-change-card .turn-diff-code {
+  border-top: 1px solid var(--td-divider);
+}
+
+section.file-change-card.file-change-card--pending {
+  border-radius: 12px;
+}
+
+section.file-change-card.file-change-card--pending .turn-diff-code {
+  max-height: 110px;
+}
+
+section.file-change-card .file-change-warning {
+  color: var(--td-warn-fg);
+}
+
+section.file-change-card .file-change-review-reason {
+  padding: 6px 10px 8px;
+  border-top: 1px solid var(--td-divider);
+  color: var(--td-text-secondary);
+  font-size: var(--text-xs);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
 }

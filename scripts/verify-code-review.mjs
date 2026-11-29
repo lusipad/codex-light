@@ -56,4 +56,28 @@ assert.ok(
   "shortcuts.ts: Must register code-review shortcut action"
 );
 
+// CR04: 检查 S23 代码审查设置分区对齐与无消费者边界
+const settingsSource = fs.readFileSync(
+  new URL("../src/components/CodeReviewSettings.tsx", import.meta.url),
+  "utf8"
+);
+const providerSource = fs.readFileSync(
+  new URL("../src/components/ReviewProviderSettings.tsx", import.meta.url),
+  "utf8"
+);
+assert.ok(
+  settingsSource.includes("GeneralPreferenceSelect") &&
+    settingsSource.includes("SettingsGeneralRows.css") &&
+    settingsSource.includes("CodeReviewSettings.css") &&
+    settingsSource.includes("应用偏好设置") &&
+    settingsSource.includes("审查链接的打开位置") &&
+    settingsSource.includes("遵循浏览器设置") &&
+    settingsSource.includes("审查说明") &&
+    providerSource.includes("代码审查服务提供商") &&
+    !settingsSource.includes("将审查链接复制为") &&
+    !settingsSource.includes("审查智能体") &&
+    !settingsSource.includes("代码导航"),
+  "CodeReviewSettings & ReviewProviderSettings match 26.1120 S23 UI/zh-CN copy and keep unconsumed conditional entries hidden"
+);
+
 console.log("ALL CODE REVIEW VERIFICATIONS PASSED!");

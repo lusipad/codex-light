@@ -1,6 +1,21 @@
 import React, { useEffect, useRef, useState } from "react";
 import type { CodeReviewPreferencesState } from "../reviewPreferences";
+import { GeneralPreferenceSelect } from "./GeneralPreferenceSelect";
 import { ReviewProviderSettings } from "./ReviewProviderSettings";
+import "./SettingsGeneralRows.css";
+import "./CodeReviewSettings.css";
+
+// Official 26.1120.6357.0 checkmark-lg-light-16 (ClXH)
+function CheckmarkIcon() {
+  return (
+    <svg width={16} height={16} viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <path
+        d="M12.7216 2.99666C12.8863 2.75824 13.2125 2.69837 13.4511 2.86287C13.6895 3.0274 13.75 3.35377 13.5858 3.59236L7.20011 12.8472C6.97922 13.1685 6.52057 13.2111 6.24405 12.9361L2.45987 9.18123C2.25451 8.97704 2.25305 8.64475 2.45694 8.43904C2.66115 8.23343 2.99433 8.23205 3.20011 8.43611L6.62296 11.8326L12.7216 2.99666Z"
+        fill="currentColor"
+      />
+    </svg>
+  );
+}
 
 export function CodeReviewSettings({ state, providerScope = "local" }: { state: CodeReviewPreferencesState; providerScope?: string }) {
   const current = useRef(state);
@@ -49,32 +64,76 @@ export function CodeReviewSettings({ state, providerScope = "local" }: { state: 
   }, []);
   const target = state.preferences.githubLinkTarget;
   const unsupportedTarget = target !== "code-review-tab" && target !== "github";
-  return <div className="settings-scroll-container">
-    {state.error && <p role="alert" className="error-banner">{state.error}</p>}
-    {state.syncError && <p role="alert" className="error-banner">{state.syncError} <button type="button" className="secondary-btn-sm" onClick={state.retrySync}>重试同步</button></p>}
-    {!state.ready && state.error && <button type="button" className="secondary-btn" disabled={state.busy}
-      onClick={() => void state.load()}>重试</button>}
-    <div className="card-section">
-      <h3>应用偏好</h3>
-      <label className="form-field"><span>审查链接打开位置</span>
-        <select aria-label="审查链接打开位置" value={target} disabled={!state.ready || state.busy}
-          onChange={event => void state.save({ githubLinkTarget: event.target.value })}>
-          {unsupportedTarget && <option value={target} disabled>请选择打开位置（原值：{target}）</option>}
-          <option value="code-review-tab">代码审查标签页</option>
-          <option value="github">Follow Browser Settings</option>
-        </select>
-      </label>
-      <ReviewProviderSettings scope={providerScope} />
+  return <div className="settings-scroll-container code-review-settings">
+    <div className="code-review-top">
+      <p className="code-review-overview">选择 Codex 如何审查你的代码仓库中的变更</p>
+      {state.error && <div role="alert" className="error-banner code-review-error-banner">
+        <span>{state.error}</span>
+        {!state.ready && <button type="button" className="secondary-btn-sm" disabled={state.busy}
+          onClick={() => void state.load()}>重试</button>}
+      </div>}
+      {state.syncError && <div role="alert" className="error-banner code-review-error-banner">
+        <span>{state.syncError}</span>
+        <button type="button" className="secondary-btn-sm" onClick={state.retrySync}>重试同步</button>
+      </div>}
     </div>
-    <div className="card-section">
-      <h3>审查指令</h3>
-      <p className="card-subtitle-desc">添加到你从 Pull Request 入口发起的审查，适用于所有仓库。</p>
-      <div className="form-field"><textarea aria-label="审查指令" rows={10} value={state.draft} disabled={!state.ready}
+    <section className="settings-general-group" aria-labelledby="code-review-app-preferences-heading">
+      <h3 id="code-review-app-preferences-heading">应用偏好设置</h3>
+      <div className="settings-general-card code-review-card">
+        <div className="settings-general-row">
+          <div className="settings-general-copy">
+            <label htmlFor="code-review-link-target">审查链接的打开位置</label>
+            {unsupportedTarget && <p role="status" className="code-review-row-note">当前已保存不受支持的打开位置（{target}），请重新选择。</p>}
+          </div>
+          <div className="settings-general-control">
+            <GeneralPreferenceSelect
+              id="code-review-link-target"
+              label="审查链接的打开位置"
+              value={target}
+              disabled={!state.ready || state.busy}
+              className="code-review-select"
+              placeholder={unsupportedTarget ? `请选择打开位置（原值：${target}）` : undefined}
+              options={[
+                { value: "code-review-tab", label: "代码审查标签页" },
+                { value: "github", label: "遵循浏览器设置" },
+              ]}
+              onChange={value => void state.save({ githubLinkTarget: value })}
+            />
+          </div>
+        </div>
+        <ReviewProviderSettings scope={providerScope} />
+      </div>
+    </section>
+    <section className="code-review-instructions" aria-labelledby="code-review-instructions-heading">
+      <div className="code-review-instructions-header">
+        <div className="code-review-instructions-heading">
+          <h3 id="code-review-instructions-heading">审查说明</h3>
+          <p>适用于所有代码仓库，会添加到你在“代码审查”中发起的审查中</p>
+        </div>
+        <div className="code-review-instructions-actions">
+          {(dirty || status === "saving" || status === "error") && <button type="button" className="secondary-btn-sm code-review-instructions-save"
+            disabled={!state.ready || status === "saving"}
+            onClick={() => void flush()}>{status === "saving" ? "正在保存…" : "保存"}</button>}
+          {!dirty && status === "saved" && <span role="status" aria-live="polite" className="code-review-instructions-saved">
+            <CheckmarkIcon />
+            <span>已保存</span>
+          </span>}
+        </div>
+      </div>
+      <textarea
+        id="code-review-local-instructions"
+        aria-label="审查说明"
+        placeholder="例如：我最关心的是数据模型。告诉我我们可能在哪些地方把事情搞得太复杂了。"
+        rows={10}
+        value={state.draft}
+        disabled={!state.ready}
         onChange={event => {
+          const nextValue = event.target.value;
           revision.current += 1;
           window.clearTimeout(feedback.current);
-          setStatus(pending.current ? "saving" : "dirty");
-          state.setDraft(event.target.value);
+          const nextDirty = nextValue !== state.preferences.localReviewInstructions;
+          setStatus(pending.current ? "saving" : nextDirty ? "dirty" : "idle");
+          state.setDraft(nextValue);
         }}
         onKeyDown={event => {
           if (event.nativeEvent.isComposing || event.keyCode === 229) return;
@@ -82,10 +141,9 @@ export function CodeReviewSettings({ state, providerScope = "local" }: { state: 
             event.preventDefault();
             void flush();
           }
-        }} /></div>
-      {(dirty || status === "saving" || status === "error") && <button type="button" className="primary-btn" disabled={!state.ready || status === "saving"}
-        onClick={() => void flush()}>{status === "saving" ? "正在保存…" : "保存"}</button>}
-      {!dirty && status === "saved" && <span role="status" aria-live="polite">已保存</span>}
-    </div>
+        }}
+      />
+      {status === "error" && <p role="alert" className="code-review-instructions-error">未能保存说明，草稿已保留，请重试。</p>}
+    </section>
   </div>;
 }

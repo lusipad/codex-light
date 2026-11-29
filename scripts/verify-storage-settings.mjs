@@ -86,6 +86,7 @@ if (fixtureIndex >= 0) {
 function surface() {
   const c = client(); let slots = [], cursor = 0, pending = [], props = { scope: "a" }, tree;
   const react = {
+    Fragment: "fragment",
     createElement: (type, props, ...children) => ({ type, props: props || {}, children: children.flat(Infinity) }),
     useState: initial => { const i = cursor++; if (!(i in slots)) slots[i] = initial;
       return [slots[i], value => { slots[i] = typeof value === "function" ? value(slots[i]) : value; }]; },
@@ -95,6 +96,7 @@ function surface() {
   };
   const component = load("src/components/StorageSettings.tsx", name => {
     if (name === "react") return react;
+    if (name.endsWith(".css")) return {};
     if (name === "../bridge") return c.bridge;
     if (name === "../chatgptService") return c.service;
     assert.equal(name, "../storageUsage"); return c.storage;
@@ -109,11 +111,15 @@ function surface() {
     settle: async () => { await flush(); render(); effects(); }, unmount: () => slots.forEach(slot => slot?.stop?.()) });
 }
 let h = surface(); h.render(); assert.match(h.text(), /正在读取云端/); h.effects(); await h.settle();
+assert.match(h.text(), /查看你的 ChatGPT 存储空间使用情况，并管理文件/);
 assert.match(h.text(), /900 MB/); assert.match(h.text(), /100 MB/); assert.match(h.text(), /即将用完/);
-assert.equal(h.nodes().find(node => node.type === "progress").props.value, body.used_bytes);
+const progressNode = h.nodes().find(node => node.type === "progress");
+assert.equal(progressNode.props.value, body.used_bytes);
+assert.match(progressNode.props.className, /is-almostFull/);
 assert.ok(!h.nodes().some(node => node.type === "input"));
 assert.doesNotMatch(h.text(), /文件数量|图像数量|升级|清理|尚未连接/);
 const opened = []; h.render({ onOpenLibrary: tab => opened.push(tab) });
+assert.match(h.text(), /管理存储空间/);
 h.button("文件").props.onClick(); h.button("图像").props.onClick();
 assert.deepEqual(opened, ["all", "images"], "storage entries keep the explicit official cleanup tab"); h.unmount();
 h = surface(); h.control.read = async () => { throw { code: "not_logged_in" }; }; await h.start();

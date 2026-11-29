@@ -59,3 +59,13 @@ const mismatch = environmentActionsHarness(); mismatch.render(); await mismatch.
 console.log("PASS ECUI05: single-flight run, changed-conversation late acceptance cannot persist or display stale status, session isolation and failed save readback never run");
 const missing = environmentActionsHarness(); missing.stored = { ...missing.stored, exists: false }; missing.render(); await missing.tick(); assert.equal(missing.runner(0), false); for (const button of missing.nodes(missing.tree).filter(node => node.props["aria-label"]?.startsWith("运行："))) { assert.equal(button.props.disabled, true); button.props.onClick(); } await missing.tick(); assert.equal(missing.calls.filter(call => call[0] === "run").length, 0); missing.button("操作").props.onClick(); missing.render(); assert.ok(!missing.nodes(missing.tree).some(node => node.type === "button" && missing.text(node) === "添加操作")); missing.button("修复本地环境").props.onClick(); missing.render(); const repair = missing.calls.find(call => call[0] === "settings")[1]; assert.equal(repair.cwd, "C:/one"); assert.equal(repair.configPath, missing.snapshot.path); missing.unmount();
 console.log("PASS ECUI06: missing selected files retain their settings deep link, expose repair and cannot run or add template actions");
+
+const empty = environmentActionsHarness();
+empty.setHandler(method => method === "local_environment_runtime" ? { list: { environments: [], defaultPath: null, nextFileName: "environment.toml" }, selected: null, selection: { explicit: false, configPath: null }, isWorktree: false, platform: "win32" } : undefined);
+empty.render(); await empty.tick();
+empty.button("操作").props.onClick(); empty.render();
+empty.button("设置本地环境").props.onClick(); empty.render();
+const setupTarget = empty.calls.find(call => call[0] === "settings")[1];
+assert.equal(setupTarget.cwd, "C:/one"); assert.equal(setupTarget.configPath, null); assert.equal(setupTarget.edit, true);
+empty.unmount();
+console.log("PASS ECUI07: empty runtime exposes official setup local environment item linking to creation mode");

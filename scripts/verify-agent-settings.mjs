@@ -7,9 +7,20 @@ const transpile = source => ts.transpileModule(source, {
   compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.React, esModuleInterop: true },
 }).outputText;
 let active;
-const document = { activeElement: null, listeners: new Map(),
-  addEventListener(name, handler) { this.listeners.set(name, handler); },
-  removeEventListener(name, handler) { if (this.listeners.get(name) === handler) this.listeners.delete(name); },
+const docListeners = new Map();
+const winListeners = new Map();
+const document = {
+  body: {},
+  activeElement: null,
+  listeners: docListeners,
+  addEventListener(name, handler) { docListeners.set(name, handler); },
+  removeEventListener(name, handler) { if (docListeners.get(name) === handler) docListeners.delete(name); },
+};
+const window = {
+  innerWidth: 1280,
+  innerHeight: 860,
+  addEventListener(name, handler) { winListeners.set(name, handler); },
+  removeEventListener(name, handler) { if (winListeners.get(name) === handler) winListeners.delete(name); },
 };
 const react = {
   Fragment: Symbol("Fragment"),
@@ -31,10 +42,21 @@ const react = {
     }
   },
 };
+react.useLayoutEffect = react.useEffect;
+
 function load(path, imports, extra = "") {
   const exports = {};
   vm.runInNewContext(transpile(fs.readFileSync(path, "utf8")) + extra, {
-    exports, document, require: name => name === "react" ? react : name.endsWith(".css") ? {} : imports[name],
+    exports,
+    document,
+    window,
+    require: name => name === "react"
+      ? react
+      : name === "react-dom"
+        ? { createPortal: child => child }
+        : name.endsWith(".css")
+          ? {}
+          : imports[name],
   });
   return exports;
 }
@@ -44,8 +66,8 @@ const core = load("src/agentConfiguration.ts", {
 let state, receivedOptions;
 const mod = load("src/components/AgentSettings.tsx", {
   "../agentConfiguration": { useAgentConfiguration: options => { receivedOptions = options; return state; } },
-  "./Icons": { CheckIcon: () => null, ChevronDownIcon: () => null, ExternalWindowIcon: () => null },
-}, "\nexports.ConfigurationMenu = ConfigurationMenu;");
+  "./Icons": { ChevronDownIcon: () => null },
+});
 const nodes = node => node && typeof node === "object" ? [node, ...(node.children || []).flatMap(nodes)] : [];
 const text = node => typeof node === "string" ? node : (node?.children || []).map(text).join("");
 function harness(Component, initialProps) {
@@ -78,14 +100,18 @@ reset();
 const ui = harness(mod.AgentSettings, { cwd: "C:/isolated/test", accountIdentity: "account-one", onConfigUpdated: () => { refreshed++; } });
 const control = key => nodes(ui.tree).find(node => node.props.id === `agent-${key}`);
 const visibleLabels = () => nodes(ui.tree).filter(node => node.type === "label").map(text);
-assert.deepEqual(visibleLabels(), ["批准策略", "沙盒设置", "允许网络访问", "网页搜索", "输出详细程度", "推理摘要"]);
+assert.deepEqual(nodes(ui.tree).filter(node => node.type === "h3").map(text), ["智能体配置", "智能体默认设置"]);
+assert.deepEqual(visibleLabels(), ["配置范围", "配置文件", "批准策略", "沙盒设置", "允许网络访问", "网页搜索", "输出详细程度", "推理摘要"]);
 assert.equal(receivedOptions.cwd, "C:/isolated/test"); assert.equal(receivedOptions.accountIdentity, "account-one");
 assert.equal(nodes(ui.tree).some(node => /保存更改|默认模型|推理强度|审批审查方/.test(text(node))), false);
 const scopeMenu = () => nodes(ui.tree).find(node => node.props.id === "agent-config-scope");
 assert.deepEqual(Array.from(scopeMenu().props.options, option => option.group), ["项目配置", "全局配置", "全局配置"]);
 scopeMenu().props.onSelect("user"); assert.deepEqual(selections, ["user"]);
-nodes(ui.tree).find(node => node.type === "button" && text(node).includes("打开 config.toml")).props.onClick();
+const openBtn = () => nodes(ui.tree).find(node => node.props.id === "agent-open-config");
+assert.equal(text(openBtn()), "打开");
+openBtn().props.onClick();
 await settle(); assert.equal(opened, 1);
+assert.deepEqual(Array.from(control("approval_policy").props.options, o => o.description), ["请求提升权限时询问", "被阻止的操作会直接失败，而不会请求批准"]);
 control("model_verbosity").props.onSelect("high"); await settle();
 assert.deepEqual(changes.at(-1), ["model_verbosity", "high"]); assert.equal(refreshed, 1);
 control("sandbox_workspace_write.network_access").props.onClick(); await settle();
@@ -96,15 +122,20 @@ control("model_verbosity").props.onSelect("low"); await settle(); ui.render(); u
 assert.equal(refreshed, 2); assert.equal(control("model_verbosity").props.value, null);
 assert.ok(nodes(ui.tree).some(node => node.props.role === "alert" && text(node) === "version conflict"));
 assert.match(control("model_verbosity").props.describedBy, /-error/);
-console.log("PASS AS-B01/B02: actual configuration JSX order, independent scope/open route, immediate writes, verified-only refresh and failure retains value");
+console.log("PASS AS-B01/B02: two official card sections, scope/open rows, option descriptions, immediate writes, verified-only refresh and failure retains value");
 
 state.pendingKey = "web_search"; ui.render(); ui.flush();
 assert.equal(control("web_search").props.disabled, true); assert.equal(control("model_verbosity").props.disabled, false);
 assert.equal(scopeMenu().props.disabled, true);
-for (const scope of [scopes[2], { ...scopes[0], disabledReason: "project is not trusted" }]) {
-  reset(scope); ui.render(); ui.flush();
-  for (const field of state.fields.filter(field => field.visible)) assert.equal(control(field.key).props.disabled, true);
-}
+reset(scopes[2]); ui.render(); ui.flush();
+assert.ok(nodes(ui.tree).some(node => text(node) === "此配置没有可打开的文件"), "managed scope without file shows official no-file description");
+for (const field of state.fields.filter(field => field.visible)) assert.equal(control(field.key).props.disabled, true);
+const untrustedProject = { ...scopes[0], disabledReason: "project is not trusted" };
+reset(untrustedProject); ui.render(); ui.flush();
+for (const field of state.fields.filter(field => field.visible)) assert.equal(control(field.key).props.disabled, true);
+assert.equal(nodes(ui.tree).filter(node => node.props.role === "alert" && text(node) === "project is not trusted").length, 1, "project disabledReason shows once in banner without repeating on every row");
+assert.equal(nodes(ui.tree).filter(node => node.props.className === "agent-configuration-lock").length, 0);
+
 reset(); state.loading = true; ui.render(); ui.flush();
 for (const field of state.fields.filter(field => field.visible)) assert.equal(control(field.key).props.disabled, true);
 data = { ...data, snapshot: { ...data.snapshot, config: { ...data.snapshot.config, sandbox_mode: "read-only", approval_policy: { granular: { sandbox_approval: false } } } } };
@@ -119,30 +150,35 @@ control("model_verbosity").props.onSelect("high"); ui.unmount(); release(true); 
 assert.equal(refreshed, refreshBefore, "unmount invalidates pending application refresh");
 console.log("PASS AS-B03/B04: field pending, managed/project/load locks, complex policy preservation, network condition, reload and late refresh protection");
 
-const menuOptions = [{ value: "on-request", label: "按请求" }, { value: "never", label: "从不请求审批" }];
+const menuOptions = [{ value: "on-request", label: "按请求", group: "常用" }, { value: "never", label: "从不请求审批", group: "其他" }];
 const picked = [];
-const menu = harness(mod.ConfigurationMenu, { id: "approval", label: "批准策略", value: "on-failure", options: menuOptions, disabled: false, onSelect: value => picked.push(value) });
+const menu = harness(mod.ConfigurationMenu, { id: "approval", label: "批准策略", value: "untrusted", options: menuOptions, disabled: false, onSelect: value => picked.push(value) });
 const trigger = () => nodes(menu.tree).find(node => node.props.id === "approval");
-assert.match(text(trigger()), /失败时/);
+assert.match(text(trigger()), /不受信任/);
 let focused = "", prevented = 0, stopped = 0;
 const element = name => ({ focus() { focused = name; document.activeElement = this; } });
-const triggerElement = element("trigger"), itemElements = menuOptions.map(option => element(option.value));
+const triggerElement = { ...element("trigger"), contains: target => target === triggerElement, getBoundingClientRect: () => ({ top: 100, bottom: 132, right: 500 }) };
+const itemElements = menuOptions.map(option => element(option.value));
 const attach = () => {
   trigger().props.ref.current = triggerElement;
   const popup = nodes(menu.tree).find(node => node.props.role === "menu");
-  if (popup) popup.props.ref.current = { querySelectorAll: () => itemElements };
-  nodes(menu.tree)[0].props.ref.current = { contains: target => target === triggerElement || itemElements.includes(target) };
+  if (popup) popup.props.ref.current = { querySelectorAll: () => itemElements, contains: target => itemElements.includes(target), offsetWidth: 260, offsetHeight: 120 };
+  nodes(menu.tree)[0].props.ref.current = { contains: target => target === triggerElement };
 };
-const keyEvent = (key, isComposing = false) => ({ key, nativeEvent: { isComposing }, preventDefault() { prevented++; }, stopPropagation() { stopped++; } });
+const keyEvent = (key, isComposing = false, keyCode = 0) => ({ key, nativeEvent: { isComposing, keyCode }, preventDefault() { prevented++; }, stopPropagation() { stopped++; } });
 trigger().props.onKeyDown(keyEvent("ArrowDown", true)); menu.render(); attach(); menu.flush();
+assert.equal(trigger().props["aria-expanded"], false);
+trigger().props.onKeyDown(keyEvent("ArrowDown", false, 229)); menu.render(); attach(); menu.flush();
 assert.equal(trigger().props["aria-expanded"], false);
 trigger().props.onKeyDown(keyEvent("ArrowDown")); menu.render(); attach(); menu.flush();
 assert.equal(focused, "on-request");
 const popup = () => nodes(menu.tree).find(node => node.props.role === "menu");
+assert.equal(nodes(popup()).filter(node => node.props.role === "separator").length, 1);
 assert.deepEqual(nodes(popup()).filter(node => node.props.role === "menuitemradio").map(text), ["按请求", "从不请求审批"]);
 popup().props.onKeyDown(keyEvent("End")); assert.equal(focused, "never");
 popup().props.onKeyDown(keyEvent("ArrowDown")); assert.equal(focused, "on-request");
 popup().props.onKeyDown(keyEvent("Escape", true)); menu.render(); attach(); menu.flush(); assert.ok(popup());
+popup().props.onKeyDown(keyEvent("Escape", false, 229)); menu.render(); attach(); menu.flush(); assert.ok(popup());
 popup().props.onKeyDown(keyEvent("Escape")); menu.render(); attach(); menu.flush();
 assert.equal(focused, "trigger"); assert.equal(popup(), undefined); assert.equal(stopped, 1);
 trigger().props.onClick(); menu.render(); attach(); menu.flush();
@@ -152,11 +188,13 @@ trigger().props.onClick(); menu.render(); attach(); menu.flush();
 const beforeTab = prevented; popup().props.onKeyDown(keyEvent("Tab")); menu.render(); attach(); menu.flush();
 assert.equal(prevented, beforeTab, "Tab preserves native traversal"); assert.equal(popup(), undefined);
 trigger().props.onClick(); menu.render(); attach(); menu.flush();
-document.listeners.get("pointerdown")({ target: {} }); menu.render(); attach(); menu.flush(); assert.equal(popup(), undefined);
-menu.unmount(); assert.equal(document.listeners.size, 0);
-console.log("PASS AS-B05: production menu legacy display-only, keyboard loop, IME, Escape focus, native Tab, selection and outside/unmount cleanup");
+docListeners.get("pointerdown")({ target: {} }); menu.render(); attach(); menu.flush(); assert.equal(popup(), undefined);
+menu.unmount(); assert.equal(docListeners.size, 0); assert.equal(winListeners.size, 0);
+console.log("PASS AS-B05: production menu legacy display-only (不受信任), separator, keyboard loop, IME (isComposing + keyCode 229), Escape focus, native Tab, selection and outside/unmount cleanup");
 
+const componentSource = fs.readFileSync("src/components/AgentSettings.tsx", "utf8");
+assert.ok(componentSource.includes('./SettingsGeneralRows.css') && componentSource.includes('./GeneralPreferenceSelect.css'), "reuses SettingsGeneralRows.css and GeneralPreferenceSelect.css");
 const parent = fs.readFileSync("src/components/SettingsView.tsx", "utf8");
 assert.match(parent, /<AgentSettings\b/);
 assert.ok(!parent.includes("handleSaveVisual"), "dedicated settings must not expose generic configuration writes");
-console.log("PASS AS-B06: dedicated configuration page remains in settings without generic save actions; hook and host scopes verified separately");
+console.log("PASS AS-B06: dedicated configuration page reuses shared row/select styles without generic save actions; hook and host scopes verified separately");

@@ -190,8 +190,16 @@ function ThemeCard({ state, variant, advanced = false, showTitle, editRevision, 
       if (--colorWrites.current === 0) { desiredColorTheme.current = null; if (alive.current) setColorDraft(null); }
     });
   };
-  const fontControl = (key: "ui" | "content" | "code", label: string, controls: "family" | "style" | "both" = "both") =>
-    <div className="appearance-setting-row" key={key}><span>{label}</span>
+  const fontDescriptions: Record<"ui-family" | "ui-style" | "content" | "code", string> = {
+    "ui-family": "设置菜单和控件的字体",
+    "ui-style": "调整界面文字的粗细和样式",
+    content: "设置聊天消息和页面的字体",
+    code: "设置代码字体",
+  };
+  const fontControl = (key: "ui" | "content" | "code", label: string, controls: "family" | "style" | "both" = "both") => {
+    const descKey = key === "ui" ? (controls === "style" ? "ui-style" : "ui-family") : key;
+    return <div className="appearance-setting-row" key={key}><span>{label}</span>
+      <p className="appearance-row-desc">{fontDescriptions[descKey]}</p>
       <AppearanceFontPicker id={`appearance-${variant}-${key}-font`} label={`${name} ${label}`}
         styleLabel={`${name} ${key === "ui" ? "界面字体样式" : `${label}样式`}`} controls={controls}
         value={theme.fonts[key] ?? null} face={theme.fonts[`${key}Face`]} disabled={state.busy} content={key === "content"} monospace={key === "code"}
@@ -200,8 +208,10 @@ function ThemeCard({ state, variant, advanced = false, showTitle, editRevision, 
           if (face) fonts[`${key}Face`] = face; else delete fonts[`${key}Face`];
           patch({ fonts });
         }} /></div>;
+  };
   return <section className="appearance-theme-card" aria-label={`${name}${advanced ? "高级" : ""}主题`}>
     {(showTitle || !advanced) && <div className="appearance-theme-heading appearance-theme-card-heading"><h4>{showTitle ? `${name}主题` : "主题"}</h4>
+      {!advanced && <p className="appearance-row-desc">先选择一个预设，再调整其颜色和字体</p>}
       {!advanced && <div className="appearance-theme-actions">
         <button type="button" className="appearance-icon-button" aria-label={`导入${name}主题`} title={`导入${name}主题`} disabled={state.busy} onClick={() => setImporting(true)}>
           <AppearanceThemeActionIcon action="import" /></button>
@@ -229,8 +239,12 @@ function ThemeCard({ state, variant, advanced = false, showTitle, editRevision, 
     </div>}
     {!advanced && <>
       {!presets.some(preset => preset.id === codeThemeId) && <p role="status">当前代码主题暂不可用，已保留原选择。请选择其他主题以应用配色。</p>}
-      {([["accent", "强调色"], ["surface", "背景"], ["ink", "前景"]] as const).map(([key, label]) =>
-        <div className="appearance-setting-row" key={key}><span>{label}</span><ThemeTextField label={`${name} ${label}`}
+      {([
+        ["accent", "强调色", "设置高亮显示和选中控件的颜色"],
+        ["surface", "背景", "设置应用内容的背景颜色"],
+        ["ink", "前景", "选择主要文本颜色"],
+      ] as const).map(([key, label, desc]) =>
+        <div className="appearance-setting-row" key={key}><span>{label}</span><p className="appearance-row-desc">{desc}</p><ThemeTextField label={`${name} ${label}`}
           value={(colorDraft ?? theme)[key]} colorPending={colorSaving} disabled={state.busy && !colorSaving} onSave={value => patchColor(key, value)} /></div>)}
       {fontControl("ui", "字体", "family")}
     </>}
@@ -238,8 +252,8 @@ function ThemeCard({ state, variant, advanced = false, showTitle, editRevision, 
       {fontControl("ui", "界面字体样式", "style")}
       {fontControl("content", "内容字体")}
       {fontControl("code", "代码字体")}
-      <div className="appearance-setting-row"><span>对比度</span><ThemeContrast label={`${name} 对比度`}
-        value={theme.contrast} disabled={state.busy} onSave={contrast => patch({ contrast })} /></div>
+      <div className="appearance-setting-row"><span>对比度</span><p className="appearance-row-desc">调整文字和控件与背景的对比度</p><div className="appearance-contrast-control"><ThemeContrast label={`${name} 对比度`}
+        value={theme.contrast} disabled={state.busy} onSave={contrast => patch({ contrast })} /></div></div>
     </>}
     {loadingPreset && <p role="status">正在加载主题…</p>}{notice && <p role="status">{notice}</p>}{failure && <p role="alert">{failure}</p>}
     {importing && <ThemeImportDialog variant={variant} busy={state.busy}
@@ -287,10 +301,11 @@ export const AppearanceSettings: React.FC<{ state: AppearanceState; onNotify?: (
   };
   const controlsState = resetting ? { ...state, busy: true } : state;
   return <div className="appearance-settings">
+    <p className="appearance-page-overview">选择应用中显示的颜色和字体</p>
     <div className="card-section">
       <h3>视觉风格</h3>
-      <div className="appearance-mode-card"><div className="appearance-mode-row"><span>模式</span><fieldset disabled={state.busy || resetting} className="appearance-mode-options" role="radiogroup" aria-label="模式">
-        <legend className="appearance-sr-only">模式</legend>
+      <div className="appearance-mode-card"><div className="appearance-mode-row"><div className="appearance-mode-copy"><span>颜色模式</span><p className="appearance-row-desc">使用浅色或深色模式，或跟随系统设置</p></div><fieldset disabled={state.busy || resetting} className="appearance-mode-options" role="radiogroup" aria-label="颜色模式">
+        <legend className="appearance-sr-only">颜色模式</legend>
         {([["system", "系统"], ["light", "浅色"], ["dark", "深色"]] as const).map(([value, label]) =>
           <label key={value} title={label}><input type="radio" name="appearance-mode" value={value} aria-label={label}
             checked={state.preferences.appearanceTheme === value} onChange={() => void state.save("appearanceTheme", value)} />
@@ -301,10 +316,10 @@ export const AppearanceSettings: React.FC<{ state: AppearanceState; onNotify?: (
       </div>
     </div>
     <div className="card-section">
-      <div className="appearance-theme-heading"><h3><button type="button" className="appearance-advanced-toggle" aria-expanded={advanced}
+      <div className="appearance-theme-heading appearance-advanced-heading"><h3><button type="button" className="appearance-advanced-toggle" aria-expanded={advanced}
         aria-controls="appearance-advanced" onClick={() => setAdvanced(value => !value)}>高级
           <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"
-            strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={advanced ? "m4 10 4-4 4 4" : "m4 6 4 4 4-4"} /></svg>
+            strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={advanced ? "m4 6 4 4 4-4" : "m6 4 4 4-4 4"} /></svg>
         </button></h3>
         {hasAdvancedChanges && <button type="button" className="appearance-reset" disabled={state.busy || resetting} onClick={() => void reset()}>重置为默认设置</button>}</div>
       {advanced && <div id="appearance-advanced">

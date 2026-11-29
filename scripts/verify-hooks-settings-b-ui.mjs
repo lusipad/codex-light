@@ -52,7 +52,8 @@ export function createHooksHarness(options = {}) {
     get tree() { return tree; }, get focused() { return focused; }, get updates() { return updates; },
     async tick() { for (let index = 0; index < 25; index++) await Promise.resolve(); render(); },
     source(source, cwd = "", pluginId) { const key = JSON.stringify([source, cwd, pluginId]); const node = nodes(tree).find(node => node.props["data-hook-source"] === key); assert.ok(node, `source ${key}`); return node; },
-    button(label) { const node = nodes(tree).find(node => node.type === "button" && text(node).trim() === label); assert.ok(node, `button ${label}`); return node; },
+    button(label) { const node = nodes(tree).find(node => node.type === "button" && (text(node).trim() === label || node.props["aria-label"] === label)); assert.ok(node, `button ${label}`); return node; },
+    trust(id) { const node = nodes(tree).find(node => node.props["data-hook-trust"] === id); assert.ok(node, `trust ${id}`); return node; },
     toggle(id) { const node = nodes(tree).find(node => node.props["data-hook-toggle"] === id); assert.ok(node, `toggle ${id}`); return node; },
     row(id) { const node = nodes(tree).find(node => node.props["data-hook-row"] === id); assert.ok(node, `row ${id}`); return node; },
     setData(value) { fixture = value; }, setRead(value) { read = value; }, setWrite(value) { write = value; },
@@ -64,9 +65,14 @@ export async function verifyHooksUI() {
   const user = [makeHook("untrusted", { trustStatus: "untrusted", statusMessage: "Review me" }), makeHook("trusted", { event: "stop", enabled: false }), makeHook("modified", { trustStatus: "modified", event: "stop", displayOrder: -1 }), makeHook("managed", { source: "system", trustStatus: "managed", isManaged: true, enabled: false, event: "sessionStart" })];
   const other = makeHook("other-plugin", { source: "plugin", pluginId: "other", trustStatus: "untrusted" });
   const h = createHooksHarness({ data: hookData([...user, other]) }); h.render(); await h.tick();
+  assert.match(h.text(h.tree), /通过配置和已启用的插件管理生命周期钩子。/);
+  assert.ok(h.nodes(h.tree).some(node => node.type === "a" && node.props.href === "https://developers.openai.com/codex/hooks"));
   assert.ok(!h.nodes(h.tree).some(node => node.props["data-hook-toggle"]), "index must not flatten all editable hooks");
   const source = h.source("user"); source.props.onClick({ currentTarget: { focus() {} } }); h.render();
   assert.equal(h.modal.open, true);
+  assert.ok(h.trust("untrusted"), "collapsed row surfaces per-hook trust action");
+  assert.equal(h.trust("untrusted").props.title, "新钩子");
+  assert.equal(h.trust("modified").props.title, "钩子自上次标记为可信后已更改");
   const untrusted = h.toggle("untrusted"); assert.equal(untrusted.props["aria-checked"], false); assert.equal(untrusted.props.disabled, true);
   untrusted.props.onClick(); assert.equal(h.calls.filter(call => call[0] === "write").length, 0, "untrusted handler cannot bypass review even when invoked directly");
   const untrustedSwitch = h.nodes(h.tree).find(node => node.props.role === "switch" && node.props["aria-label"] === "1 - Review me");
@@ -80,14 +86,20 @@ export async function verifyHooksUI() {
   assert.equal(h.row("untrusted").props["aria-expanded"], false); h.row("untrusted").props.onClick(); h.render();
   assert.equal(h.row("untrusted").props["aria-expanded"], true); assert.ok(h.text(h.tree).includes("  echo exact\nnext  "));
   assert.match(h.text(h.tree), /1 - Review me/); assert.match(h.text(h.tree), /Hook 在沙盒外运行，可能存在安全风险/);
+  h.trust("untrusted").props.onClick(); await h.tick();
+  const singleTrust = h.calls.find(call => call[0] === "write");
+  assert.deepEqual(Array.from(singleTrust[2], hook => hook.id), ["untrusted"]);
+  assert.equal(singleTrust[3], "trust");
+  assert.equal(h.toggle("untrusted").props.disabled, false);
+  assert.ok(h.trust("modified"), "modified hook still requires its own review");
   h.button("全部信任").props.onClick(); await h.tick();
-  const trustedWrite = h.calls.find(call => call[0] === "write");
-  assert.deepEqual([...trustedWrite[2].map(hook => hook.id)].sort(), ["modified", "untrusted"]);
+  const trustedWrite = h.calls.filter(call => call[0] === "write")[1];
+  assert.deepEqual(Array.from(trustedWrite[2], hook => hook.id), ["modified"]);
   assert.equal(trustedWrite[3], "trust"); assert.equal(trustedWrite[4].isCurrent(), true);
   assert.equal(h.toggle("untrusted").props.disabled, false); assert.equal(h.toggle("untrusted").props["aria-checked"], true);
   h.button("关闭").props.onClick(); h.render(); assert.equal(h.modal.open, false);
   assert.match(h.focused, /用户配置/); h.unmount();
-  console.log("PASS HB-UI01/02: source index/drawer, collapsed review, raw command, untrusted and managed switch invariants, current-source cross-event trust-all and returned focus");
+  console.log("PASS HB-UI01/02: source index/drawer, per-row trust, raw command, untrusted and managed switch invariants, current-source cross-event trust-all and returned focus");
 
   const later = deferred(), f = createHooksHarness({ data: hookData([makeHook("old"), other]), write: () => later.promise }); f.render(); await f.tick();
   f.source("user").props.onClick({ currentTarget: { focus() {} } }); f.render();
@@ -102,7 +114,7 @@ export async function verifyHooksUI() {
   const stale = deferred(), lifetime = createHooksHarness({ read: () => stale.promise }); lifetime.render(); lifetime.unmount(); const before = lifetime.updates;
   stale.resolve(hookData([makeHook("late")])); await lifetime.tick(); assert.equal(lifetime.updates, before);
   const retry = createHooksHarness({ read: async () => { throw Error("disconnected"); } }); retry.render(); await retry.tick(); assert.match(retry.text(retry.tree), /disconnected/);
-  retry.setRead(async () => hookData([])); retry.button("重新加载钩子").props.onClick(); await retry.tick(); assert.ok(!retry.text(retry.tree).includes("disconnected")); assert.match(retry.text(retry.tree), /未找到钩子/); retry.unmount();
+  retry.setRead(async () => hookData([])); retry.button("重新加载钩子").props.onClick(); await retry.tick(); assert.ok(!retry.text(retry.tree).includes("disconnected")); assert.match(retry.text(retry.tree), /钩子已刷新/); assert.match(retry.text(retry.tree), /未找到钩子/); retry.unmount();
   console.log("PASS HB-UI04: unmount late-read isolation, visible load failure and real retry clear stale errors without executing hooks");
 
   const roots = createHooksHarness({ data: hookData([makeHook("r1", { source: "project", cwd: "root-one" }), makeHook("r2", { source: "project", cwd: "root-two" }), makeHook("not-a-root", { source: "project", cwd: "outside" })]) });
@@ -119,7 +131,11 @@ export async function verifyHooksUI() {
     makeHook("mcp", { handlerType: "mcpTool", matcher: "", timeoutSec: 0, raw: { key: "mcp", server: "server.with.dot", tool: "tool.with.dot" } }),
     makeHook("prompt", { handlerType: "prompt", raw: { key: "prompt", prompt: "PRIVATE_PROMPT_NOT_A_DETAIL_FIELD" } }),
     makeHook("agent", { handlerType: "agent", raw: { key: "agent", prompt: "PRIVATE_AGENT_NOT_A_DETAIL_FIELD" }, sourcePath: "C:/isolated/hooks.json" }),
+    makeHook("pre-model", { event: "preModelRequest" }),
+    makeHook("session-end", { event: "sessionEnd" }),
   ]) }); details.render(); await details.tick(); details.source("user").props.onClick(); details.render();
+  assert.match(details.text(details.tree), /PreModelRequest向模型发送请求之前/);
+  assert.match(details.text(details.tree), /会话结束会话结束时/);
   details.row("mcp").props.onClick(); details.render(); assert.match(details.text(details.tree), /MCP 服务器/); assert.match(details.text(details.tree), /server.with.dot/); assert.match(details.text(details.tree), /tool.with.dot/); assert.match(details.text(details.tree), /匹配器/); assert.match(details.text(details.tree), /0 秒/);
   details.row("prompt").props.onClick(); details.render(); assert.equal(details.row("mcp").props["aria-expanded"], false); assert.match(details.text(details.tree), /处理程序提示/); assert.ok(!details.text(details.tree).includes("PRIVATE_PROMPT"));
   details.row("agent").props.onClick(); details.render(); assert.match(details.text(details.tree), /处理程序智能体/); assert.ok(!details.text(details.tree).includes("PRIVATE_AGENT"));

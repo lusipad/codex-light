@@ -156,7 +156,7 @@ export function usePublicProfileSettings({ accountIdentity, connectionIdentity }
     draft: visible ? draft : emptyDraft(), editing: visible && editing, loading: visible && loading, saving: visible && saving,
     error: visible ? error : null, pending: visible && pending, externalChange: visible && externalChange,
     dirty: visible && dirtyNow(), canEdit: visible && canEdit(data), isDirty: dirtyNow, canNavigate: () => !busy.current,
-    openEditor: () => { if (canEdit(currentData.current) && !busy.current) { baseline.current = fields(currentData.current); setDraftValue(baseline.current); currentEditing.current = true; setEditing(true); external.current = false; setExternalChange(false); } },
+    openEditor: () => { if (canEdit(currentData.current) && !busy.current) { baseline.current = fields(currentData.current); setDraftValue(baseline.current); currentEditing.current = true; setEditing(true); if (!submitted.current) setError(null); external.current = false; setExternalChange(false); } },
     setField: (field: keyof PublicProfileDraft, value: string) => {
       if (busy.current || submitted.current) return;
       setDraftValue({ ...currentDraft.current, [field]: field === "bio" ? value.replace(/\r\n|[\r\n\u2028\u2029]/g, " ") : value });

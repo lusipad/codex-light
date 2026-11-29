@@ -7,6 +7,7 @@ let slots = [], cursor = 0, effects = [], pendingEffects = [], changed = false;
 const windowListeners = new Map(), hostListeners = new Map(), frames = [], calls = [];
 let invoke, guard = null, focused = "";
 const react = {
+  Fragment: "fragment",
   createElement: (type, props, ...children) => ({ type, props: props || {}, children: children.flat(Infinity) }),
   useState(initial) {
     const index = cursor++;
@@ -82,6 +83,8 @@ let persisted = structuredClone(base);
 invoke = async method => { assert.equal(method, "memory_preferences_read"); return persisted; };
 render(); assert.equal(guard(() => {}), true, "read-only loading must not trap navigation"); await refreshRender();
 assert.deepEqual(nodes(tree).filter(node => node.type === "label").map(text), ["启用 Codex 记忆功能", "允许从使用工具的聊天中生成记忆"]);
+assert.ok(text(tree).includes("配置 Codex 在 WINDOWS-PC 上管理记忆的方式。"));
+assert.equal(nodes(tree).find(node => node.type === "a").props.href, "https://developers.openai.com/codex/memories");
 assert.ok(text(tree).includes("删除 Codex 记忆"));
 assert.ok(text(tree).includes("根据 WINDOWS-PC 上的聊天创建记忆，并使用这些记忆为今后在 WINDOWS-PC 上的聊天提供个性化体验"));
 assert.equal(control("codex-memory-enabled").props["aria-checked"], false, "ready=true cannot enable the feature");
@@ -145,6 +148,8 @@ assert.equal(control("codex-memory-external").props.disabled, false);
 persisted = { ...persisted, locks: {}, config: { memories: { generate_memories: "invalid", disable_on_external_context: "invalid" } } };
 eventHost(base.hostId); await refreshRender(); assert.equal(control("codex-memory-enabled").props.disabled, true); assert.equal(control("codex-memory-external").props.disabled, true);
 persisted = { ...persisted, config: {}, origins: { memories: { name: { type: "mdm" } } } };
+eventHost(base.hostId); await refreshRender(); assert.equal(control("codex-memory-enabled").props.disabled, true); assert.ok(text(tree).includes("该值由管理员策略管理"));
+persisted = { ...persisted, config: {}, origins: { features: { name: { type: "enterpriseManaged" } } } };
 eventHost(base.hostId); await refreshRender(); assert.equal(control("codex-memory-enabled").props.disabled, true); assert.ok(text(tree).includes("该值由管理员策略管理"));
 persisted = { ...persisted, feature: null, config: {}, origins: {} }; eventHost(base.hostId); await refreshRender();
 assert.ok(text(tree).includes("这台电脑不支持 Codex 记忆功能")); assert.equal(control("codex-memory-enabled"), undefined);

@@ -4,6 +4,7 @@ import { readMcpSettings, writeMcpServer, type McpSettingsSnapshot, type McpSett
 import { readMcpServerStatus, describeMcpStatus, type McpStatus } from "./mcpStatus";
 
 export interface McpPair { key: string; value: string }
+export interface McpDuplicateKey { field: "env" | "http_headers" | "env_http_headers"; index: number; key: string }
 export interface McpDraft {
   label: string; transport: "stdio" | "http"; command: string; args: string[]; env: McpPair[]; envVars: string[]; cwd: string;
   url: string; bearer: string; headers: McpPair[]; envHeaders: McpPair[];
@@ -51,6 +52,24 @@ export function mcpDraftChanges(initial: McpDraft, current: McpDraft) {
   const before = serializeMcpDraft(initial), after = serializeMcpDraft(current), changes: Record<string, unknown> = {};
   for (const key of new Set([...Object.keys(before), ...Object.keys(after)])) if (!equal(before[key], after[key])) changes[key] = after[key] ?? null;
   return changes;
+}
+function duplicateInPairs(rows: readonly McpPair[], field: McpDuplicateKey["field"], baseline?: readonly McpPair[]): McpDuplicateKey | null {
+  if (baseline && equal(rows, baseline)) return null;
+  const seen = new Set<string>();
+  for (let index = 0; index < rows.length; index++) {
+    const key = field === "env" ? rows[index].key : rows[index].key.trim();
+    const value = field === "env_http_headers" ? rows[index].value.trim() : rows[index].value;
+    if (!key.length || (field === "env_http_headers" && !value.length)) continue;
+    const normalized = field === "env" ? key : key.toLowerCase();
+    if (seen.has(normalized)) return { field, index, key };
+    seen.add(normalized);
+  }
+  return null;
+}
+export function findDuplicateMcpKey(draft: McpDraft, baseline?: McpDraft): McpDuplicateKey | null {
+  if (draft.transport === "stdio") return duplicateInPairs(draft.env, "env", baseline?.env);
+  return duplicateInPairs(draft.headers, "http_headers", baseline?.headers)
+    ?? duplicateInPairs(draft.envHeaders, "env_http_headers", baseline?.envHeaders);
 }
 export function generateMcpServerKey(label: string, existing: readonly string[]) {
   const base = label.trim().replace(/\s/g, "_").replace(/[^a-zA-Z0-9_-]/g, "-").replace(/-+/g, "-").toLowerCase() || "custom-server";
@@ -165,6 +184,7 @@ export function useMcpSettingsState({ cwd, connectionIdentity, onConfigUpdated, 
     const selected = currentEditor.current;
     if (!selected || !selected.draft.label.trim() || !dirty() || external.current) return;
     const draft = selected.draft;
+    if (findDuplicateMcpKey(draft, selected.entry ? selected.initial : undefined)) return;
     if (!(draft.transport === "stdio" ? draft.command.trim() : draft.url.trim())) return;
     const action: McpSettingsAction = selected.entry ? { type: "update", name: selected.entry.name, changes: mcpDraftChanges(selected.initial, draft) }
       : { type: "add", name: generateMcpServerKey(draft.label, selected.snapshot.entries.map(entry => entry.name)), config: { ...serializeMcpDraft(draft), enabled: true } };
@@ -197,9 +217,10 @@ export function useMcpSettingsState({ cwd, connectionIdentity, onConfigUpdated, 
   const visible = context === viewContext;
   const entries = data?.entries ?? [];
   const statusOnly: McpSettingsEntry[] = Object.keys(statuses).filter(name => !entries.some(entry => entry.name === name)).map(name => ({ name, raw: {}, userRaw: null, transport: "unknown", enabled: null, source: "plugin", readOnlyReason: "来自插件" }));
+  const duplicateKey = visible && editor ? findDuplicateMcpKey(editor.draft, editor.entry ? editor.initial : undefined) : null;
   return { data: visible ? data : null, entries: visible ? [...entries, ...statusOnly].sort((a, b) => a.name.localeCompare(b.name)) : [], editor: visible ? editor : null,
     loading: visible && loading, busy: visible && busy, pending: visible && pending, error: visible ? error : null, statuses: visible ? statuses : {}, statusError: visible ? statusError : null,
-    statusMessages: visible ? statusMessages : {}, requiresRestart, restarting, externalChange: visible && externalChange, dirty: visible && dirty(),
+    statusMessages: visible ? statusMessages : {}, duplicateKey, requiresRestart, restarting, externalChange: visible && externalChange, dirty: visible && dirty(),
     isDirty: dirty, canNavigate: () => !operation.current && !restartOperation.current,
     open: (entry?: McpSettingsEntry) => {
       const current = snapshot.current;

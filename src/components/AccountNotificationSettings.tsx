@@ -5,6 +5,13 @@ import { loadAccountNotifications, updateAccountNotification, type AccountNotifi
 import { AccountNotificationMenu } from "./AccountNotificationMenu";
 import "./AccountNotificationSettings.css";
 
+const OfficialSpinnerIcon: React.FC = () => (
+  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" className="account-notification-spinner-svg" aria-hidden="true">
+    <path opacity={0.3} d="M18 12C18 8.68629 15.3137 6 12 6C8.68629 6 6 8.68629 6 12C6 15.3137 8.68629 18 12 18C15.3137 18 18 15.3137 18 12ZM20 12C20 16.4183 16.4183 20 12 20C7.58172 20 4 16.4183 4 12C4 7.58172 7.58172 4 12 4C16.4183 4 20 7.58172 20 12Z" fill="currentColor" />
+    <path d="M12 4C16.4183 4 20 7.58172 20 12C20 16.4183 16.4183 20 12 20C7.58172 20 4 16.4183 4 12H6C6 15.3137 8.68629 18 12 18C15.3137 18 18 15.3137 18 12C18 8.68629 15.3137 6 12 6V4Z" fill="currentColor" />
+  </svg>
+);
+
 const sameIdentity = (a: AccountNotificationSnapshot["identity"], b: AccountNotificationSnapshot["identity"]) =>
   Boolean(a && b && a.accountId === b.accountId && a.userId === b.userId && a.generation === b.generation);
 
@@ -138,18 +145,27 @@ export function AccountNotificationSettings({ scope, connected, onManageTasks }:
   const visible = viewScope === scope ? snapshot : null;
   const retryDisabled = loading || (subscribed.current && connectionLost.current);
   const readErrorTitle = accountUnavailable ? "无法加载你的账户信息。" : "无法加载 ChatGPT 通知设置。";
-  if (!visible) return <div className="account-notification-settings">
-    {loading && <p role="status">正在加载 ChatGPT 通知设置。</p>}
-    {readError && <div role="alert"><p>{readErrorTitle}</p><p>{readError}</p>
-      <button type="button" disabled={retryDisabled} onClick={retry}>重试</button></div>}
-    {listenerError && <p role="alert">{listenerError}</p>}
-    {listenerError && <button type="button" disabled={retryDisabled} onClick={retry}>重试</button>}
-  </div>;
-  return <section className="account-notification-settings" aria-labelledby="account-notification-heading">
-    <h3 id="account-notification-heading">ChatGPT</h3>
-    {visible.access === "denied" && <p role="status">当前账号无法使用 ChatGPT 通知设置。</p>}
-    {visible.access === "allowed" && visible.settings.length === 0 && <p role="status">暂无可配置的通知。</p>}
+  if (!visible) return <section className="account-notification-settings" aria-labelledby="account-notification-heading">
+    <h3 id="account-notification-heading">ChatGPT 通知</h3>
     <div className="account-notification-card">
+      {loading && <div className="account-notification-row account-notification-status-row" role="status">
+        <OfficialSpinnerIcon /><span>正在加载 ChatGPT 通知设置</span>
+      </div>}
+      {readError && <div className="account-notification-row">
+        <div className="account-notification-description" role="alert"><span className="account-notification-error-title">{readErrorTitle}</span><p>{readError}</p></div>
+        <div className="account-notification-control"><button type="button" className="account-notification-retry" disabled={retryDisabled} onClick={retry}>重试</button></div>
+      </div>}
+      {listenerError && <div className="account-notification-row">
+        <div className="account-notification-description" role="alert"><span>{listenerError}</span></div>
+        <div className="account-notification-control"><button type="button" className="account-notification-retry" disabled={retryDisabled} onClick={retry}>重试</button></div>
+      </div>}
+    </div>
+  </section>;
+  if (visible.access === "denied") return null;
+  return <section className="account-notification-settings" aria-labelledby="account-notification-heading">
+    <h3 id="account-notification-heading">ChatGPT 通知</h3>
+    <div className="account-notification-card">
+      {visible.access === "allowed" && visible.settings.length === 0 && <div className="account-notification-row account-notification-status-row" role="status"><span>暂无可配置的通知。</span></div>}
       {visible.access === "allowed" && visible.settings.map(row => {
         const contactRow = row.category === "teen_safety";
         const contactError = contactRow && visible.contactsError;
@@ -158,21 +174,27 @@ export function AccountNotificationSettings({ scope, connected, onManageTasks }:
           ? Boolean(visible.contacts?.email) : option.channel !== "sms" || Boolean(visible.contacts?.sms)));
         return <div className="account-notification-row" key={row.category}>
           <div className="account-notification-description"><span>{row.name}</span>
-            {contactError ? <p role="alert">无法加载你的联系方式。</p> : !contactLoading && <p>{row.description}</p>}
-            {row.category === "tasks" && onManageTasks && <button type="button" className="account-notification-tasks" onClick={onManageTasks}>管理任务</button>}
+            {contactError ? <p role="alert">无法加载你的联系方式</p> : !contactLoading && (row.description || (row.category === "tasks" && onManageTasks)) && <p>
+              {row.description}
+              {row.category === "tasks" && onManageTasks && <>{row.description ? <br /> : null}<button type="button" className="account-notification-tasks" onClick={onManageTasks}>管理任务</button></>}
+            </p>}
           </div>
           <div className="account-notification-control">
-            {contactError ? <button type="button" disabled={retryDisabled} onClick={retry}>重试</button> : contactLoading
-              ? <span role="status" aria-label="正在加载联系方式">…</span>
+            {contactError ? <button type="button" className="account-notification-retry" disabled={retryDisabled} onClick={retry}>重试</button> : contactLoading
+              ? <span role="status" aria-label="正在加载联系方式" className="account-notification-spinner"><OfficialSpinnerIcon /></span>
               : <AccountNotificationMenu label={row.name} options={options} disabled={blocked}
                 onChange={(channel, enabled) => void change(row.category, channel, enabled)} />}
           </div>
         </div>;
       })}
     </div>
-    {writeError && <p role="alert">{writeError}</p>}
-    {listenerError && <p role="alert">{listenerError}</p>}
-    {readError && <div role="alert"><p>{readErrorTitle}</p><p>{readError}</p></div>}
-    {(readError || writeError || listenerError) && <button type="button" disabled={retryDisabled} onClick={retry}>重试</button>}
+    {(readError || writeError || listenerError) && <div className="account-notification-alert-box">
+      <div className="account-notification-alert-copy">
+        {writeError && <p role="alert">{writeError}</p>}
+        {listenerError && <p role="alert">{listenerError}</p>}
+        {readError && <div role="alert"><p>{readErrorTitle}</p><p>{readError}</p></div>}
+      </div>
+      <button type="button" className="account-notification-retry" disabled={retryDisabled} onClick={retry}>重试</button>
+    </div>}
   </section>;
 }

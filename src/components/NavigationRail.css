@@ -21,13 +21,18 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 25px;
-  height: 25px;
+  width: 24px;
+  height: 24px;
   border-radius: 50%;
   color: #fff;
-  background: #5470d6;
-  font-size: var(--text-xs);
+  background: var(--nav-rail-avatar-bg, #a4a5a6);
+  font-size: calc(11px * var(--font-ui-scale, 1));
   font-weight: 600;
+  transition: opacity 0.14s ease;
+}
+
+.nav-rail-avatar.has-identity {
+  background: #5470d6;
 }
 
 .nav-rail-avatar.large {

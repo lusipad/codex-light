@@ -24,6 +24,24 @@ export interface ImportReport { provider: ImportProvider; importId: string; succ
 const sourceParams = (provider: ImportProvider) => provider === "cursor" ? { migrationSource: "cursor" } : {};
 export const importChoiceId = (choice: ImportChoice) => JSON.stringify([choice.provider, choice.item]);
 
+// Official 26.1120.6357.0 itemType -> zh-CN mapping (115648.f7207061bc.js#zsK1)
+export const IMPORT_ITEM_TYPE_LABELS: Record<string, string> = {
+  AGENTS_MD: "说明",
+  CONFIG: "设置",
+  SKILLS: "技能",
+  PLUGINS: "插件",
+  SUBAGENTS: "智能体",
+  HOOKS: "钩子",
+  COMMANDS: "命令",
+  SESSIONS: "会话",
+  MCP_SERVER_CONFIG: "MCP 服务器",
+  MEMORY: "记忆",
+};
+
+export function formatImportItemType(itemType: string): string {
+  return IMPORT_ITEM_TYPE_LABELS[itemType] ?? itemType;
+}
+
 export async function detectImportProvider(provider: ImportProvider, cwd: string, includeHome: boolean): Promise<MigrationItem[]> {
   const result = await callAppServer<{ items: MigrationItem[] }>("externalAgentConfig/detect", {
     includeHome, cwds: cwd ? [cwd] : [], ...sourceParams(provider),

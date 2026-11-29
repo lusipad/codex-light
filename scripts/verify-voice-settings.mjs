@@ -93,12 +93,21 @@ const view = {};
 vm.runInNewContext(ts.transpileModule(fs.readFileSync("src/components/VoiceSettings.tsx", "utf8"), {
   compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.React, esModuleInterop: true },
 }).outputText, { exports: view, require: name => {
-  assert.equal(name, "react");
-  return { createElement: (type, props, ...children) => ({ type, props: props || {}, children: children.flat(Infinity) }) };
+  if (name === "react") return { createElement: (type, props, ...children) => ({ type, props: props || {}, children: children.flat(Infinity) }) };
+  if (name.endsWith(".css")) return {};
+  throw Error(`unexpected import ${name}`);
 } });
 const nodes = node => node && typeof node === "object" ? [node, ...node.children.flatMap(nodes)] : [];
 const rendered = view.VoiceSettings();
-assert.match(JSON.stringify(rendered), /尚未连接官方语音设置服务/);
+const serialized = JSON.stringify(rendered);
+assert.match(serialized, /设置语音聊天和听写/);
+assert.match(serialized, /语音聊天不可用/);
+assert.match(serialized, /你的账户或工作空间无法使用语音聊天/);
+assert.match(serialized, /语音输入不可用/);
+assert.match(serialized, /当前配置不支持听写/);
+assert.match(serialized, /尚未连接官方语音设置服务/);
+assert.match(serialized, /Web Speech 听写回退/);
 assert.ok(nodes(rendered).some(node => node.props.role === "status"));
 assert.ok(!nodes(rendered).some(node => ["input", "select", "button"].includes(node.type)));
-console.log("PASS VS01 rendered cloud capability state without fake settings or save controls");
+assert.ok(!nodes(rendered).some(node => node.props.role === "switch"));
+console.log("PASS VS01 rendered 26.1120 official unavailable/gated voice state without fake controls");

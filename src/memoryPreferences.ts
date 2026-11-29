@@ -19,7 +19,7 @@ export function memoryPreferenceValues(snapshot: MemoryPreferencesSnapshot | nul
   const invalid = (value: unknown) => value != null && typeof value !== "boolean";
   const managed = (keys: string[]) => keys.some(key => {
     const origin = snapshot?.origins[key] ?? snapshot?.origins[key.split(".")[0]];
-    return ["mdm", "sessionFlags", "legacyManagedConfigTomlFromFile", "legacyManagedConfigTomlFromMdm"].includes(String(origin?.name?.type));
+    return ["mdm", "sessionFlags", "legacyManagedConfigTomlFromFile", "legacyManagedConfigTomlFromMdm", "enterpriseManaged"].includes(String(origin?.name?.type));
   });
   const global = snapshot?.disabledReason || (!snapshot?.feature ? "这台电脑不支持 Codex 记忆功能" : null);
   const policy = "该值由管理员策略管理。", unknown = "当前配置值不可在此处编辑。";

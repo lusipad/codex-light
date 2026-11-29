@@ -1,0 +1,268 @@
+.settings-scroll-container.code-review-settings {
+  gap: var(--settings-section-gap, 40px);
+  min-width: 0;
+}
+
+.code-review-top {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: -29px;
+  margin-bottom: -7px;
+  min-width: 0;
+}
+
+.code-review-overview {
+  margin: 0;
+  color: var(--settings-subtitle-color, var(--text-secondary));
+  font-size: calc(14px * var(--font-ui-scale, 1));
+  font-weight: 430;
+  line-height: 24px;
+}
+
+.code-review-error-banner.error-banner,
+.code-review-error-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin: 0;
+  padding: 12px 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--accent-red, #dc2626);
+  font-size: calc(13px * var(--font-ui-scale, 1));
+  line-height: 18px;
+}
+
+.code-review-error-banner > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.code-review-settings .secondary-btn-sm {
+  height: var(--settings-control-height, 28px);
+  padding: 0 10px;
+  border-radius: 10px;
+  border: 1px solid transparent;
+  background: var(--settings-pill-btn-bg, var(--bg-pill));
+  color: var(--settings-text-primary, var(--text-primary));
+  font-size: calc(13px * var(--font-ui-scale, 1));
+  font-weight: 430;
+  line-height: 18px;
+}
+
+.code-review-settings .secondary-btn-sm:not(:disabled):hover {
+  background: var(--settings-pill-btn-hover-bg, var(--bg-pill-hover));
+  color: var(--settings-text-primary, var(--text-primary));
+}
+
+.code-review-settings .secondary-btn-sm:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.code-review-card.settings-general-card {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.code-review-card .settings-general-copy label {
+  font-size: calc(14px * var(--font-ui-scale, 1));
+  line-height: 20px;
+  font-weight: 500;
+  color: var(--settings-text-primary, var(--text-primary));
+}
+
+.code-review-card .settings-general-control {
+  min-width: 0;
+}
+
+.code-review-select {
+  max-width: 100%;
+}
+
+.code-review-select .general-preference-trigger {
+  height: var(--settings-control-height, 28px);
+  min-height: var(--settings-control-height, 28px);
+  max-width: 100%;
+  padding: 0 12px;
+  border: 1px solid var(--settings-control-border, var(--border-default));
+  border-radius: var(--settings-control-radius, 10px);
+  background: var(--settings-control-bg, var(--bg-primary));
+  color: var(--settings-text-primary, var(--text-primary));
+  font-size: calc(13px * var(--font-ui-scale, 1));
+  box-sizing: border-box;
+}
+
+.code-review-select .general-preference-trigger:not(:disabled):hover {
+  background: var(--settings-control-hover-bg, var(--bg-hover));
+}
+
+.general-preference-menu.code-review-select {
+  width: 240px;
+  max-width: calc(100vw - 16px);
+}
+
+.code-review-row-note {
+  margin: 4px 0 0;
+  color: var(--settings-muted-text, var(--text-secondary));
+  font-size: 12px;
+  line-height: 16px;
+  overflow-wrap: anywhere;
+}
+
+.code-review-row-error {
+  color: var(--accent-red);
+  font-size: 12px;
+  line-height: 16px;
+  overflow-wrap: anywhere;
+}
+
+.code-review-copy-alert {
+  margin: 4px 0 0;
+}
+
+.code-review-inline-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.code-review-loading-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--settings-muted-text, var(--text-secondary));
+  font-size: calc(13px * var(--font-ui-scale, 1));
+  line-height: 18px;
+}
+
+.code-review-spinner {
+  flex-shrink: 0;
+  animation: code-review-spin 0.9s linear infinite;
+}
+
+@keyframes code-review-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.code-review-instructions {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  min-width: 0;
+}
+
+.code-review-instructions-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 16px;
+  padding-bottom: 12px;
+  border-bottom: 0;
+}
+
+.code-review-instructions-heading {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 0;
+}
+
+.code-review-instructions-heading h3 {
+  margin: 0;
+  color: var(--settings-text-primary, var(--text-primary));
+  font-size: 16px;
+  line-height: 24.8889px;
+  font-weight: 500;
+}
+
+.code-review-instructions-heading p {
+  margin: 0;
+  color: var(--settings-muted-text, var(--text-secondary));
+  font-size: calc(13px * var(--font-ui-scale, 1));
+  line-height: 18px;
+}
+
+.code-review-instructions-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  min-height: 28px;
+}
+
+.code-review-instructions-saved {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 16px;
+  white-space: nowrap;
+}
+
+.code-review-instructions textarea {
+  width: 100%;
+  box-sizing: border-box;
+  min-width: 0;
+  min-height: 160px;
+  resize: vertical;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 8px;
+  padding: 8px 10px;
+  background: var(--settings-control-bg, var(--bg-primary));
+  color: var(--settings-text-primary, var(--text-primary));
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.5;
+  outline: none;
+  transition: border-color 0.15s ease;
+}
+
+[data-theme="light"] .code-review-instructions textarea {
+  border-color: rgba(26, 28, 31, 0.14);
+}
+
+.code-review-instructions textarea::placeholder {
+  color: var(--text-tertiary);
+}
+
+.code-review-instructions textarea:focus {
+  border-color: var(--border-focus);
+}
+
+.code-review-instructions textarea:disabled {
+  cursor: not-allowed;
+  color: var(--text-secondary);
+  background: color-mix(in srgb, var(--text-primary) 5%, transparent);
+}
+
+.code-review-instructions-error {
+  margin: 6px 0 0;
+  color: var(--accent-red);
+  font-size: 12px;
+  line-height: 16px;
+}
+
+@container general-settings-card (max-width: 440px) {
+  .code-review-card .settings-general-row {
+    align-items: stretch;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .code-review-card .settings-general-control {
+    justify-content: flex-start;
+    min-width: 0;
+    max-width: 100%;
+  }
+}
