@@ -5,6 +5,8 @@ pub mod automations;
 mod automation_tool;
 pub mod schedule_mcp;
 pub mod computer_use;
+pub mod builtin_browser;
+pub mod voice;
 pub mod appshots_worker;
 mod appshots_host;
 mod appshots_preferences;
@@ -2889,6 +2891,8 @@ pub fn run() {
         .manage(worktree_cleanup_runtime::WorktreeCleanupRuntime::default())
         .manage(appshots_bridge::AppshotsBridge::default())
         .manage(computer_use::ComputerUseState::default())
+        .manage(builtin_browser::BuiltinBrowserState::default())
+        .manage(voice::VoiceState::default())
         .on_window_event(|window, event| {
             if window.label() == "main" {
                 let bridge = window.app_handle().state::<appshots_bridge::AppshotsBridge>();
@@ -2897,7 +2901,9 @@ pub fn run() {
                     tauri::WindowEvent::Destroyed => {
                         bridge.invalidate();
                         window.app_handle().state::<computer_use::ComputerUseState>().emergency_stop();
+                        window.app_handle().state::<voice::VoiceState>().destroy_voice_recording();
                         pets::destroy_mini_pet_window(window.app_handle());
+                        builtin_browser::destroy_all_browser_tabs(window.app_handle());
                     }
                     _ => (),
                 }
@@ -3195,6 +3201,22 @@ pub fn run() {
             computer_use::computer_use_revoke_app,
             computer_use::computer_use_emergency_stop,
             computer_use::computer_use_clear_stop,
+            builtin_browser::browser_service_info,
+            builtin_browser::browser_tab_open,
+            builtin_browser::browser_tab_navigate,
+            builtin_browser::browser_tab_reload,
+            builtin_browser::browser_tab_history,
+            builtin_browser::browser_tab_set_bounds,
+            builtin_browser::browser_tab_set_visible,
+            builtin_browser::browser_tab_close,
+            builtin_browser::browser_clear_data,
+            builtin_browser::browser_tab_snapshot,
+            voice::voice_capabilities_get,
+            voice::voice_recording_start,
+            voice::voice_recording_stop_and_transcribe,
+            voice::voice_transcribe_wav_file,
+            voice::voice_whisper_verify_model,
+            voice::voice_realtime_session_check,
             show_desktop_notification,
             exec_shell_command,
         ])
@@ -3202,6 +3224,8 @@ pub fn run() {
         .expect("error while building codex-tauri application")
         .run(|app, event| {
             if matches!(event, tauri::RunEvent::Exit) {
+                app.state::<voice::VoiceState>().destroy_voice_recording();
+                builtin_browser::destroy_all_browser_tabs(app);
                 if let Err(error) = app.state::<appshots_bridge::AppshotsBridge>().stop() {
                     eprintln!("Cannot stop Appshots on exit: {error}");
                 }

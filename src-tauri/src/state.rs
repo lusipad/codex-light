@@ -19,6 +19,159 @@ const LOCAL_PROJECTS_ATOM_KEY: &str = "local-projects";
 const PROJECT_ORDER_ATOM_KEY: &str = "project-order";
 const SELECTED_PROJECT_ATOM_KEY: &str = "selected-project";
 
+pub const VOICE_MICROPHONE_ID_KEY: &str = "voice-microphone-id";
+pub const VOICE_LANGUAGE_KEY: &str = "voice-language";
+pub const VOICE_DICTATION_ENGINE_KEY: &str = "voice-dictation-engine";
+pub const VOICE_WHISPER_CLI_PATH_KEY: &str = "voice-whisper-cli-path";
+pub const VOICE_WHISPER_MODEL_PATH_KEY: &str = "voice-whisper-model-path";
+pub const VOICE_PLAY_SOUNDS_KEY: &str = "voice-play-sounds";
+pub const VOICE_RECENT_RECORDINGS_KEY: &str = "voice-recent-recordings";
+
+fn validate_voice_language(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    if trimmed == "auto" {
+        return Ok("auto".to_string());
+    }
+    if trimmed.is_empty() || trimmed.len() > 32 {
+        return Err("语音语言配置无效。".to_string());
+    }
+    let mut parts = trimmed.split('-');
+    let Some(primary) = parts.next() else {
+        return Err("语音语言配置无效。".to_string());
+    };
+    if !(2..=3).contains(&primary.len()) || !primary.bytes().all(|b| b.is_ascii_alphabetic()) {
+        return Err("语音语言必须为 auto 或合法的 BCP-47 语言标签。".to_string());
+    }
+    for sub in parts {
+        if !(2..=8).contains(&sub.len()) || !sub.bytes().all(|b| b.is_ascii_alphanumeric()) {
+            return Err("语音语言必须为 auto 或合法的 BCP-47 语言标签。".to_string());
+        }
+    }
+    Ok(trimmed.to_string())
+}
+
+fn validate_voice_local_path(raw: &str, label: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(String::new());
+    }
+    if trimmed.len() > 1024 || trimmed.chars().any(char::is_control) {
+        return Err(format!("{label}路径无效或包含非法字符。"));
+    }
+    if Path::new(trimmed)
+        .components()
+        .any(|part| matches!(part, std::path::Component::ParentDir))
+    {
+        return Err(format!("{label}路径不允许包含相对父目录跳转（..）。"));
+    }
+    Ok(trimmed.to_string())
+}
+
+fn validate_voice_state_value(key: &str, value: Value) -> Result<Value, String> {
+    match key {
+        VOICE_MICROPHONE_ID_KEY => {
+            let raw = value
+                .as_str()
+                .ok_or_else(|| "麦克风设备配置必须为字符串。".to_string())?;
+            let trimmed = raw.trim();
+            if trimmed.is_empty() || trimmed.len() > 256 || trimmed.chars().any(char::is_control) {
+                return Err("麦克风设备名称无效。".to_string());
+            }
+            Ok(Value::String(trimmed.to_string()))
+        }
+        VOICE_LANGUAGE_KEY => {
+            let raw = value
+                .as_str()
+                .ok_or_else(|| "语音语言配置必须为字符串。".to_string())?;
+            Ok(Value::String(validate_voice_language(raw)?))
+        }
+        VOICE_DICTATION_ENGINE_KEY => {
+            let raw = value
+                .as_str()
+                .ok_or_else(|| "听写引擎配置必须为字符串。".to_string())?;
+            match raw {
+                "whisper-local" | "openai-api" | "web-speech" => Ok(Value::String(raw.to_string())),
+                _ => Err("不支持的语音听写引擎。".to_string()),
+            }
+        }
+        VOICE_WHISPER_CLI_PATH_KEY => {
+            let raw = value
+                .as_str()
+                .ok_or_else(|| "Whisper CLI 路径配置必须为字符串。".to_string())?;
+            Ok(Value::String(validate_voice_local_path(raw, "Whisper CLI")?))
+        }
+        VOICE_WHISPER_MODEL_PATH_KEY => {
+            let raw = value
+                .as_str()
+                .ok_or_else(|| "Whisper 模型路径配置必须为字符串。".to_string())?;
+            Ok(Value::String(validate_voice_local_path(raw, "Whisper 模型")?))
+        }
+        VOICE_PLAY_SOUNDS_KEY => {
+            let enabled = value
+                .as_bool()
+                .ok_or_else(|| "听写提示音开关必须为布尔值。".to_string())?;
+            Ok(Value::Bool(enabled))
+        }
+        VOICE_RECENT_RECORDINGS_KEY => {
+            let items = value
+                .as_array()
+                .ok_or_else(|| "最近听写记录必须为数组。".to_string())?;
+            if items.len() > 20 {
+                return Err("最近听写记录最多保留 20 条。".to_string());
+            }
+            let mut sanitized = Vec::with_capacity(items.len());
+            for item in items {
+                let obj = item
+                    .as_object()
+                    .ok_or_else(|| "最近听写记录条目格式无效。".to_string())?;
+                let id = obj
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty() && s.len() <= 128 && !s.chars().any(char::is_control))
+                    .ok_or_else(|| "最近听写记录缺少有效 ID。".to_string())?;
+                let timestamp = obj
+                    .get("timestamp")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty() && s.len() <= 64 && !s.chars().any(char::is_control))
+                    .ok_or_else(|| "最近听写记录缺少有效时间戳。".to_string())?;
+                let engine = obj
+                    .get("engine")
+                    .and_then(Value::as_str)
+                    .filter(|s| matches!(*s, "whisper-local" | "openai-api" | "web-speech"))
+                    .ok_or_else(|| "最近听写记录引擎类型无效。".to_string())?;
+                let language = obj
+                    .get("language")
+                    .and_then(Value::as_str)
+                    .map(validate_voice_language)
+                    .transpose()?
+                    .unwrap_or_else(|| "auto".to_string());
+                let text = obj
+                    .get("text")
+                    .and_then(Value::as_str)
+                    .filter(|s| s.len() <= 16_384)
+                    .ok_or_else(|| "最近听写记录文本无效或超长。".to_string())?;
+                let duration_ms = obj
+                    .get("durationMs")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0)
+                    .min(120_000);
+                sanitized.push(json!({
+                    "id": id,
+                    "timestamp": timestamp,
+                    "engine": engine,
+                    "language": language,
+                    "text": text,
+                    "durationMs": duration_ms,
+                }));
+            }
+            Ok(Value::Array(sanitized))
+        }
+        _ => Ok(value),
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ArchivePinPlacement {
@@ -2181,6 +2334,8 @@ impl DesktopStateManager {
     ) -> Result<(), String> {
         let value = if key == crate::git::WORKTREE_ROOT_KEY {
             Value::String(crate::git::validate_worktree_root(value.as_str().ok_or("工作树目录配置不是字符串。")?)?)
+        } else if key.starts_with("voice-") {
+            validate_voice_state_value(key, value)?
         } else { value };
         let mut guard = self.state_map.lock().unwrap();
         let mut next = guard.clone();
@@ -3791,5 +3946,49 @@ mod thread_archive_atomic_tests {
         let disk: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
         assert_eq!(disk[ARCHIVED_THREADS_KEY], json!(manager.list_archived_threads()));
         fs::remove_file(path).unwrap(); fs::remove_dir(directory).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod voice_state_tests {
+    use super::*;
+
+    #[test]
+    fn voice_state_persists_valid_keys_and_rejects_invalid_values() {
+        let manager = DesktopStateManager {
+            state_map: Arc::new(Mutex::new(Map::new())),
+            workspace_turn_owners: Arc::new(Mutex::new(HashMap::new())),
+        };
+        let directory = std::env::temp_dir().join(format!("codex-voice-state-{}", uuid::Uuid::new_v4()));
+        fs::create_dir(&directory).unwrap();
+        let path = directory.join("state.json");
+
+        manager.set_value_persisted_at_path(VOICE_MICROPHONE_ID_KEY, json!("system-default"), &path).unwrap();
+        manager.set_value_persisted_at_path(VOICE_LANGUAGE_KEY, json!("zh-CN"), &path).unwrap();
+        manager.set_value_persisted_at_path(VOICE_DICTATION_ENGINE_KEY, json!("whisper-local"), &path).unwrap();
+        manager.set_value_persisted_at_path(VOICE_WHISPER_CLI_PATH_KEY, json!(r"C:\whisper\whisper-cli.exe"), &path).unwrap();
+        manager.set_value_persisted_at_path(VOICE_WHISPER_MODEL_PATH_KEY, json!(r"C:\whisper\ggml-base.bin"), &path).unwrap();
+        manager.set_value_persisted_at_path(VOICE_PLAY_SOUNDS_KEY, json!(true), &path).unwrap();
+        manager.set_value_persisted_at_path(
+            VOICE_RECENT_RECORDINGS_KEY,
+            json!([{"id":"rec-1","timestamp":"2026-11-29T11:00:00.000Z","engine":"whisper-local","language":"zh-CN","text":"测试听写","durationMs":1200}]),
+            &path,
+        ).unwrap();
+
+        assert!(manager.set_value_persisted_at_path(VOICE_DICTATION_ENGINE_KEY, json!("fake-engine"), &path).is_err());
+        assert!(manager.set_value_persisted_at_path(VOICE_LANGUAGE_KEY, json!("zh_CN;rm"), &path).is_err());
+        assert!(manager.set_value_persisted_at_path(VOICE_WHISPER_CLI_PATH_KEY, json!(r"C:\whisper\..\evil.exe"), &path).is_err());
+        assert!(manager.set_value_persisted_at_path(VOICE_WHISPER_MODEL_PATH_KEY, json!("../model.bin"), &path).is_err());
+        assert!(manager.set_value_persisted_at_path(VOICE_PLAY_SOUNDS_KEY, json!("yes"), &path).is_err());
+
+        let disk: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!(disk[VOICE_MICROPHONE_ID_KEY], "system-default");
+        assert_eq!(disk[VOICE_LANGUAGE_KEY], "zh-CN");
+        assert_eq!(disk[VOICE_DICTATION_ENGINE_KEY], "whisper-local");
+        assert_eq!(disk[VOICE_PLAY_SOUNDS_KEY], true);
+        assert_eq!(disk[VOICE_RECENT_RECORDINGS_KEY].as_array().unwrap().len(), 1);
+
+        let _ = fs::remove_file(&path);
+        let _ = fs::remove_dir(&directory);
     }
 }

@@ -112,6 +112,21 @@ invokeImpl = async (command, args) => {
       truncated: false,
     };
   }
+  if (command === "browser_service_info") {
+    return {
+      engine: "webview2-child", supported: true, isolatedProfile: true,
+      profileDir: "C:\\tmp\\isolated-codex-home\\browser-profile",
+      activeTabId: "browser-1", openTabIds: ["browser-1"], openTabCount: 1, globalHidden: false,
+      capabilities: ["isolated-profile", "navigation-whitelist", "bounds-sync", "overlay-occlusion", "clear-browsing-data", "redacted-snapshot"],
+    };
+  }
+  if (command === "browser_clear_data") {
+    return {
+      cleared: true,
+      method: "webview-clear-all-browsing-data",
+      profileDir: "C:\\tmp\\isolated-codex-home\\browser-profile",
+    };
+  }
   throw Error(`unexpected command: ${command}`);
 };
 const renderComputer = () => {
@@ -161,7 +176,27 @@ await nodes(computer).find(n => n.props["data-testid"] === "computer-use-revoke-
 await flush(); computer = renderComputer();
 assert.equal(nodes(computer).filter(n => n.props["data-testid"] === "computer-use-allowlist-row").length, 0);
 cleanupComputer();
-for (const tree of [computer, exports.BrowserUseSettings()]) {
+slots.length = 0;
+const renderBrowser = () => {
+  cursor = 0;
+  effects = [];
+  return exports.BrowserUseSettings();
+};
+let browser = renderBrowser();
+const cleanupBrowser = effects[0]();
+await flush();
+browser = renderBrowser();
+assert.equal(browser.props["data-testid"], "browser-use-settings");
+assert.ok(nodes(browser).some(node => node.props.id === "browser-profile-status" && node.props.role === "status"));
+assert.match(text(browser), /webview2-child/);
+assert.match(text(browser), /browser-profile/);
+await nodes(browser).find(node => node.props.id === "browser-clear-data").props.onClick();
+await flush();
+browser = renderBrowser();
+assert.ok(calls.some(c => c.command === "browser_clear_data"));
+assert.match(text(browser), /webview-clear-all-browsing-data/);
+cleanupBrowser();
+for (const tree of [computer, browser]) {
   assert.ok(nodes(tree).some(node => node.props.role === "status"));
   assert.ok(!nodes(tree).some(node => ["input", "select"].includes(node.type)));
 }

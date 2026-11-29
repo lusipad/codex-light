@@ -43,8 +43,14 @@ import { ComposerAutocomplete, AutocompleteItem, getAutocompleteItems } from "./
 import { ComposerAttachmentChip } from "./ComposerAttachmentChip";
 import { createAttachedFileItem } from "../threadAttachments";
 import { ModelSelector } from "./ModelSelector";
-import { isTauriRuntime } from "../bridge";
+import { isTauriRuntime, tauriInvoke } from "../bridge";
 import { baseNameFsPath } from "../fsClient";
+import {
+  DEFAULT_VOICE_PREFERENCES,
+  type VoiceDictationEngine,
+  type VoicePreferences,
+  type VoiceTranscriptionResult,
+} from "../voicePreferences";
 
 import type { ComposerEnterBehavior, FollowUpMode } from "../composerPreferences";
 import type { useHomeCloudComposer } from "../useHomeCloudComposer";
@@ -140,6 +146,13 @@ export interface ComposerBoxProps {
   skills: SkillInfoItem[];
   onSlashAction?: (action: string) => void;
   textareaRef?: React.RefObject<HTMLTextAreaElement | null>;
+  voicePreferences?: VoicePreferences;
+  onDictationRecorded?: (entry: {
+    engine: VoiceDictationEngine;
+    language: string;
+    text: string;
+    durationMs: number;
+  }) => void;
 }
 
 const PERMISSION_OPTIONS: Array<{
@@ -238,6 +251,8 @@ export const ComposerBox: React.FC<ComposerBoxProps> = ({
   skills,
   onSlashAction,
   textareaRef,
+  voicePreferences,
+  onDictationRecorded,
 }) => {
   const internalTextareaRef = useRef<HTMLTextAreaElement | null>(null);
   const actualTextareaRef = textareaRef || internalTextareaRef;
@@ -299,12 +314,20 @@ export const ComposerBox: React.FC<ComposerBoxProps> = ({
   }, [attachmentScopeKey, cloudActive, pendingAppshotIds]);
 
   const [isDictating, setIsDictating] = useState(false);
+  const [isTranscribing, setIsTranscribing] = useState(false);
   const [dictationError, setDictationError] = useState<string | null>(null);
   const [isDragging, setIsDragging] = useState(false);
   const [dropError, setDropError] = useState<string | null>(null);
   const onAddAttachedFilesRef = useRef(onAddAttachedFiles);
   onAddAttachedFilesRef.current = onAddAttachedFiles;
   const recognitionRef = useRef<any>(null);
+  const nativeDictationRef = useRef<{ token: number; key: string; prefix: string } | null>(null);
+  const nativeDictationSeqRef = useRef(0);
+  const activeVoicePrefs = voicePreferences ?? DEFAULT_VOICE_PREFERENCES;
+  const activeVoicePrefsRef = useRef(activeVoicePrefs);
+  activeVoicePrefsRef.current = activeVoicePrefs;
+  const onDictationRecordedRef = useRef(onDictationRecorded);
+  onDictationRecordedRef.current = onDictationRecorded;
   const dictationContext = useRef({ key: dictationSessionKey, prompt: promptInput });
   dictationContext.current = { key: dictationSessionKey, prompt: promptInput };
   const menuRef = useRef<HTMLDivElement | null>(null);
@@ -383,22 +406,120 @@ export const ComposerBox: React.FC<ComposerBoxProps> = ({
   }, [openMenu]);
 
   const stopDictation = (updateState = true) => {
+    nativeDictationSeqRef.current += 1;
+    if (nativeDictationRef.current) {
+      nativeDictationRef.current = null;
+      if (isTauriRuntime()) {
+        void tauriInvoke("voice_recording_stop_and_transcribe", {
+          request: { engine: "web-speech", playSounds: false },
+        }).catch(() => {});
+      }
+    }
     const rec = recognitionRef.current;
     recognitionRef.current = null;
     if (rec) {
       rec.onresult = null; rec.onerror = null; rec.onend = null;
       try { rec.abort(); } catch { /* The browser may already have stopped. */ }
     }
-    if (updateState) setIsDictating(false);
+    if (updateState) {
+      setIsDictating(false);
+      setIsTranscribing(false);
+    }
   };
 
   useEffect(() => {
-    setIsDictating(false); setDictationError(null);
+    setIsDictating(false); setIsTranscribing(false); setDictationError(null);
     return () => stopDictation(false);
   }, [dictationSessionKey]);
 
-  // Browser fallback; official authenticated voice services are not connected.
+  const toggleNativeDictation = async () => {
+    const prefs = activeVoicePrefsRef.current;
+    if (!isTauriRuntime()) {
+      setDictationError("原生语音录音仅在桌面客户端中可用，可在语音设置中切换为浏览器回退。");
+      return;
+    }
+    if (nativeDictationRef.current) {
+      const session = nativeDictationRef.current;
+      nativeDictationRef.current = null;
+      setIsDictating(false);
+      setIsTranscribing(true);
+      setDictationError(null);
+      try {
+        const res = await tauriInvoke<VoiceTranscriptionResult>("voice_recording_stop_and_transcribe", {
+          request: {
+            engine: prefs.dictationEngine,
+            language: prefs.language,
+            whisperCliPath: prefs.whisperCliPath || null,
+            whisperModelPath: prefs.whisperModelPath || null,
+            playSounds: prefs.playSounds,
+          },
+        });
+        if (nativeDictationSeqRef.current !== session.token || dictationContext.current.key !== session.key) {
+          return;
+        }
+        const transcript = (res?.text ?? "").trim();
+        if (transcript) {
+          void onDictationRecordedRef.current?.({
+            engine: res.engine,
+            language: res.language,
+            text: transcript,
+            durationMs: res.durationMs ?? 0,
+          });
+          if (dictationContext.current.prompt !== session.prefix) {
+            setDictationError("输入框草稿已被手动修改，已跳过自动插入（转写已保存至最近录音）。");
+          } else {
+            const nextPrompt = `${session.prefix}${session.prefix ? " " : ""}${transcript}`;
+            dictationContext.current.prompt = nextPrompt;
+            onPromptInputChange(nextPrompt);
+          }
+        }
+      } catch (err) {
+        if (nativeDictationSeqRef.current === session.token && dictationContext.current.key === session.key) {
+          setDictationError(`语音转写失败：${err instanceof Error ? err.message : String(err)}`);
+        }
+      } finally {
+        if (nativeDictationSeqRef.current === session.token) {
+          setIsTranscribing(false);
+        }
+      }
+      return;
+    }
+    const token = ++nativeDictationSeqRef.current;
+    const key = dictationContext.current.key;
+    const prefix = dictationContext.current.prompt;
+    setDictationError(null);
+    try {
+      await tauriInvoke("voice_recording_start", {
+        request: {
+          microphoneId: prefs.microphoneId,
+          playSounds: prefs.playSounds,
+        },
+      });
+      if (nativeDictationSeqRef.current !== token || dictationContext.current.key !== key) {
+        void tauriInvoke("voice_recording_stop_and_transcribe", {
+          request: { engine: "web-speech", playSounds: false },
+        }).catch(() => {});
+        return;
+      }
+      nativeDictationRef.current = { token, key, prefix };
+      setIsDictating(true);
+    } catch (err) {
+      if (nativeDictationSeqRef.current === token && dictationContext.current.key === key) {
+        setIsDictating(false);
+        setDictationError(`无法启动原生录音：${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+  };
+
+  // Supports native whisper-local / openai-api recording and explicit Web Speech fallback.
   const toggleDictation = () => {
+    const prefs = activeVoicePrefsRef.current;
+    if (prefs.dictationEngine !== "web-speech") {
+      if (!isTranscribing) {
+        void toggleNativeDictation();
+      }
+      return;
+    }
     if (recognitionRef.current) { stopDictation(); return; }
     const SpeechRec =
       (window as any).SpeechRecognition ||
@@ -414,10 +535,12 @@ export const ComposerBox: React.FC<ComposerBoxProps> = ({
       recognitionRef.current = rec;
       rec.continuous = true;
       rec.interimResults = true;
-      rec.lang = navigator.language;
+      rec.lang = prefs.language && prefs.language !== "auto" ? prefs.language : navigator.language;
       const key = dictationContext.current.key;
       const prefix = dictationContext.current.prompt;
+      const startedAt = Date.now();
       let expected = prefix;
+      let latestTranscript = "";
       rec.onresult = (event: any) => {
         if (recognitionRef.current !== rec || dictationContext.current.key !== key) return;
         if (dictationContext.current.prompt !== expected) { stopDictation(); return; }
@@ -425,6 +548,7 @@ export const ComposerBox: React.FC<ComposerBoxProps> = ({
         for (let i = 0; i < event.results.length; i++) {
           transcript += event.results[i][0].transcript;
         }
+        latestTranscript = transcript.trim();
         expected = `${prefix}${prefix && transcript ? " " : ""}${transcript}`;
         dictationContext.current.prompt = expected;
         onPromptInputChange(expected);
@@ -435,7 +559,17 @@ export const ComposerBox: React.FC<ComposerBoxProps> = ({
         stopDictation();
       };
       rec.onend = () => {
-        if (recognitionRef.current === rec && dictationContext.current.key === key) stopDictation();
+        if (recognitionRef.current === rec && dictationContext.current.key === key) {
+          if (latestTranscript) {
+            void onDictationRecordedRef.current?.({
+              engine: "web-speech",
+              language: prefs.language || "auto",
+              text: latestTranscript,
+              durationMs: Math.max(0, Date.now() - startedAt),
+            });
+          }
+          stopDictation();
+        }
       };
       rec.start();
       if (recognitionRef.current === rec) setIsDictating(true);
@@ -1287,10 +1421,22 @@ export const ComposerBox: React.FC<ComposerBoxProps> = ({
             {/* Mic / Voice Dictation Button */}
             {!cloudActive && <button
               type="button"
+              data-testid="composer-voice-dictation-btn"
               className={`composer-icon-circle-btn ${isDictating ? "dictating" : ""}`}
               onClick={toggleDictation}
+              disabled={isTranscribing}
               aria-pressed={isDictating}
-              title={isDictating ? "停止浏览器听写" : "浏览器 Web Speech 听写（回退）"}
+              title={
+                isTranscribing
+                  ? "正在转写语音…"
+                  : isDictating
+                    ? "停止听写并插入草稿"
+                    : activeVoicePrefs.dictationEngine === "whisper-local"
+                      ? "语音听写（本地 whisper.cpp）"
+                      : activeVoicePrefs.dictationEngine === "openai-api"
+                        ? "语音听写（OpenAI Audio API）"
+                        : "浏览器 Web Speech 听写（回退）"
+              }
             >
               <MicIcon size={16} />
             </button>}

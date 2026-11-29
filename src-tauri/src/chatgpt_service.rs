@@ -67,6 +67,9 @@ mod durable_thread;
 mod work_access;
 mod stream_transport;
 mod windows_proxy;
+pub(crate) async fn resolve_windows_proxy_for_url(url: &str) -> Option<String> {
+    windows_proxy::resolve_windows_proxy_for_url(url).await
+}
 mod conversation_list;
 pub use conversation_list::{ConversationListRequest, ConversationListResponse};
 mod conversation_history;

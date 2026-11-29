@@ -4,7 +4,7 @@ import { MarkdownView } from "./MarkdownView";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { copyTextToClipboard } from "../clipboard";
-import { tauriListen } from "../bridge";
+import { isTauriRuntime, tauriInvoke, tauriListen } from "../bridge";
 import { generateGitMessage, type GitGenerationMode } from "../gitMessageGeneration";
 import { saveFileEditorSnapshot } from "../fileEditorSave";
 import { FileDiscardDialog } from "./FileDiscardDialog";
@@ -163,6 +163,10 @@ export interface WorkbenchTabItem {
   url?: string;
   history?: string[];
   historyIndex?: number;
+  loading?: boolean;
+  canGoBack?: boolean;
+  canGoForward?: boolean;
+  browserError?: string | null;
   closable?: boolean;
   badge?: number;
 }
@@ -582,6 +586,12 @@ export const DiffDrawer: React.FC<DiffDrawerProps> = ({
   ]);
   const [activeTabId, setActiveTabId] = useState<string>(initialTab);
   const [browserReloadTokens, setBrowserReloadTokens] = useState<Record<string, number>>({});
+  const nativeBrowserSupported = isTauriRuntime();
+  const browserHostRef = useRef<HTMLDivElement>(null);
+  const openedNativeTabsRef = useRef<Set<string>>(new Set());
+  const openingNativeTabsRef = useRef<Set<string>>(new Set());
+  const [browserToolbarPopoverOpen, setBrowserToolbarPopoverOpen] = useState(false);
+  const [browserDomOccluded, setBrowserDomOccluded] = useState(false);
 
   useEffect(() => {
     if (initialTab) {
@@ -638,6 +648,12 @@ export const DiffDrawer: React.FC<DiffDrawerProps> = ({
   };
 
   const handleCloseTab = (id: string) => {
+    const closingTab = openTabs.find((t) => t.id === id);
+    if (nativeBrowserSupported && closingTab?.kind === "browser") {
+      openedNativeTabsRef.current.delete(id);
+      openingNativeTabsRef.current.delete(id);
+      void tauriInvoke("browser_tab_close", { tabId: id }).catch(() => {});
+    }
     setOpenTabs((prev) => {
       const next = prev.filter((t) => t.id !== id);
       if (activeTabId === id) {
@@ -657,6 +673,12 @@ export const DiffDrawer: React.FC<DiffDrawerProps> = ({
 
   const handleReloadBrowser = () => {
     if (activeKind !== "browser" || !activeTabObj) return;
+    if (nativeBrowserSupported && openedNativeTabsRef.current.has(activeTabObj.id)) {
+      void tauriInvoke("browser_tab_reload", { tabId: activeTabObj.id }).catch((err) => {
+        showToast(`刷新内置浏览器失败：${String(err)}`);
+      });
+      return;
+    }
     setBrowserReloadTokens((prev) => ({
       ...prev,
       [activeTabObj.id]: (prev[activeTabObj.id] || 0) + 1,
@@ -665,6 +687,15 @@ export const DiffDrawer: React.FC<DiffDrawerProps> = ({
 
   const navigateBrowserHistory = (direction: -1 | 1) => {
     if (activeKind !== "browser" || !activeTabObj) return;
+    if (nativeBrowserSupported && openedNativeTabsRef.current.has(activeTabObj.id)) {
+      void tauriInvoke("browser_tab_history", {
+        tabId: activeTabObj.id,
+        direction: direction < 0 ? "back" : "forward",
+      }).catch((err) => {
+        showToast(`历史导航失败：${String(err)}`);
+      });
+      return;
+    }
     const history = activeTabObj.history || (activeTabObj.url ? [activeTabObj.url] : []);
     const currentIndex = activeTabObj.historyIndex ?? 0;
     const nextIndex = currentIndex + direction;
@@ -683,17 +714,25 @@ export const DiffDrawer: React.FC<DiffDrawerProps> = ({
     ));
   };
 
-  const handleNavigateUrl = (url: string) => {
+  const handleNavigateUrl = (url: string, forceNewTab = false) => {
     let hostname = url;
     try {
       hostname = new URL(url).hostname || url;
     } catch {
       hostname = url;
     }
-    if (activeKind === "browser" && activeTabObj) {
+    if (!forceNewTab && activeKind === "browser" && activeTabObj) {
       if (activeTabObj.url === url) {
         handleReloadBrowser();
         return;
+      }
+      if (nativeBrowserSupported && openedNativeTabsRef.current.has(activeTabObj.id)) {
+        void tauriInvoke("browser_tab_navigate", { tabId: activeTabObj.id, url }).catch((err) => {
+          setOpenTabs((prev) => prev.map((tab) =>
+            tab.id === activeTabObj.id ? { ...tab, browserError: String(err), loading: false } : tab
+          ));
+          showToast(`导航失败：${String(err)}`);
+        });
       }
       setOpenTabs((prev) => prev.map((tab) => {
         if (tab.id !== activeTabObj.id) return tab;
@@ -704,18 +743,24 @@ export const DiffDrawer: React.FC<DiffDrawerProps> = ({
           ...tab,
           title: hostname,
           url,
+          loading: true,
+          browserError: null,
           history: nextHistory,
           historyIndex: nextHistory.length - 1,
         };
       }));
       return;
     }
-    const browserId = `browser-${Date.now()}`;
+    const browserId = `browser-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
     const newTab: WorkbenchTabItem = {
       id: browserId,
       kind: "browser",
       title: hostname,
       url,
+      loading: true,
+      canGoBack: false,
+      canGoForward: false,
+      browserError: null,
       history: [url],
       historyIndex: 0,
       icon: <GlobeIcon size={13} />,
@@ -726,12 +771,183 @@ export const DiffDrawer: React.FC<DiffDrawerProps> = ({
   };
 
   const activeHistoryIndex = activeTabObj?.historyIndex ?? 0;
-  const canBrowserGoBack = activeKind === "browser" && activeHistoryIndex > 0;
-  const canBrowserGoForward = activeKind === "browser" &&
-    activeHistoryIndex < (activeTabObj?.history?.length ?? 0) - 1;
+  const canBrowserGoBack = activeKind === "browser" && (
+    nativeBrowserSupported ? Boolean(activeTabObj?.canGoBack) : activeHistoryIndex > 0
+  );
+  const canBrowserGoForward = activeKind === "browser" && (
+    nativeBrowserSupported
+      ? Boolean(activeTabObj?.canGoForward)
+      : activeHistoryIndex < (activeTabObj?.history?.length ?? 0) - 1
+  );
   const recentBrowserTabs = openTabs
     .filter((tab) => tab.kind === "browser" && tab.url)
     .map((tab) => ({ id: tab.id, title: tab.title, url: tab.url as string }));
+
+  const hasBrowserTabs = openTabs.some((tab) => tab.kind === "browser");
+  const browserOccluded = browserToolbarPopoverOpen || browserDomOccluded;
+  const nativeBrowserVisible = Boolean(
+    nativeBrowserSupported && open && activeKind === "browser" && activeTabObj?.url && !browserOccluded
+  );
+
+  // Sync host `browser:state` and `browser:new-tab` events into workbench tabs
+  useEffect(() => {
+    if (!nativeBrowserSupported) return;
+    let disposed = false;
+    let offState: (() => void) | null = null;
+    let offNewTab: (() => void) | null = null;
+
+    void tauriListen<{
+      tabId: string;
+      url: string;
+      title: string;
+      loading: boolean;
+      canGoBack: boolean;
+      canGoForward: boolean;
+      error?: string | null;
+    }>("browser:state", (payload) => {
+      if (disposed || !payload?.tabId) return;
+      setOpenTabs((prev) =>
+        prev.map((tab) => {
+          if (tab.id !== payload.tabId) return tab;
+          return {
+            ...tab,
+            url: payload.url || tab.url,
+            title: payload.title || tab.title,
+            loading: Boolean(payload.loading),
+            canGoBack: Boolean(payload.canGoBack),
+            canGoForward: Boolean(payload.canGoForward),
+            browserError: payload.error ?? null,
+          };
+        })
+      );
+    }).then((unlisten) => {
+      if (disposed) unlisten();
+      else offState = unlisten;
+    });
+
+    void tauriListen<{ url?: string }>("browser:new-tab", (payload) => {
+      if (disposed || !payload?.url) return;
+      handleNavigateUrl(payload.url, true);
+    }).then((unlisten) => {
+      if (disposed) unlisten();
+      else offNewTab = unlisten;
+    });
+
+    return () => {
+      disposed = true;
+      offState?.();
+      offNewTab?.();
+    };
+  }, [nativeBrowserSupported]);
+
+  // Detect any overlaying HTML dialog/modal/popover/settings surface to hide native child HWND
+  useEffect(() => {
+    if (!nativeBrowserSupported || !hasBrowserTabs) {
+      setBrowserDomOccluded(false);
+      return;
+    }
+    const checkOccluded = () => {
+      const occluder = document.querySelector(
+        'dialog[open], [role="dialog"]:not(.diff-drawer), [aria-modal="true"], [popover]:popover-open, aside.settings-left-nav, .quick-search-overlay, .modal-backdrop'
+      );
+      setBrowserDomOccluded(Boolean(occluder));
+    };
+    checkOccluded();
+    const observer = new MutationObserver(checkOccluded);
+    observer.observe(document.body, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ["open", "class", "style", "aria-modal"],
+    });
+    document.addEventListener("toggle", checkOccluded, true);
+    return () => {
+      observer.disconnect();
+      document.removeEventListener("toggle", checkOccluded, true);
+    };
+  }, [nativeBrowserSupported, hasBrowserTabs]);
+
+  // Open, show/hide, and sync LogicalPosition/LogicalSize bounds for active native WebView2 tab
+  useEffect(() => {
+    if (!nativeBrowserSupported) return;
+    if (!open || activeKind !== "browser" || !activeTabObj?.url) {
+      if (openedNativeTabsRef.current.size > 0) {
+        void tauriInvoke("browser_tab_set_visible", { tabId: null, visible: false }).catch(() => {});
+      }
+      return;
+    }
+
+    const tabId = activeTabObj.id;
+    const tabUrl = activeTabObj.url;
+
+    const readBounds = () => {
+      const rect = browserHostRef.current?.getBoundingClientRect();
+      if (!rect) return { x: 0, y: 0, width: 0, height: 0 };
+      return {
+        x: Math.max(0, Math.round(rect.left)),
+        y: Math.max(0, Math.round(rect.top)),
+        width: Math.max(0, Math.round(rect.width)),
+        height: Math.max(0, Math.round(rect.height)),
+      };
+    };
+
+    let rafId = 0;
+    const syncBounds = () => {
+      if (rafId) cancelAnimationFrame(rafId);
+      rafId = requestAnimationFrame(() => {
+        rafId = 0;
+        if (!openedNativeTabsRef.current.has(tabId)) return;
+        const bounds = readBounds();
+        void tauriInvoke("browser_tab_set_bounds", { tabId, bounds }).catch(() => {});
+      });
+    };
+
+    if (!openedNativeTabsRef.current.has(tabId) && !openingNativeTabsRef.current.has(tabId)) {
+      openingNativeTabsRef.current.add(tabId);
+      const initialBounds = readBounds();
+      void tauriInvoke("browser_tab_open", { tabId, url: tabUrl, bounds: initialBounds })
+        .then(() => {
+          openingNativeTabsRef.current.delete(tabId);
+          openedNativeTabsRef.current.add(tabId);
+          void tauriInvoke("browser_tab_set_visible", { tabId: null, visible: !browserOccluded }).catch(() => {});
+          syncBounds();
+        })
+        .catch((err) => {
+          openingNativeTabsRef.current.delete(tabId);
+          setOpenTabs((prev) =>
+            prev.map((tab) =>
+              tab.id === tabId ? { ...tab, loading: false, browserError: String(err) } : tab
+            )
+          );
+        });
+    } else if (openedNativeTabsRef.current.has(tabId)) {
+      void tauriInvoke("browser_tab_set_visible", { tabId, visible: !browserOccluded }).catch(() => {});
+      void tauriInvoke("browser_tab_set_visible", { tabId: null, visible: !browserOccluded }).catch(() => {});
+      syncBounds();
+    }
+
+    const hostEl = browserHostRef.current;
+    const resizeObserver = hostEl && typeof ResizeObserver !== "undefined"
+      ? new ResizeObserver(syncBounds)
+      : null;
+    if (hostEl && resizeObserver) resizeObserver.observe(hostEl);
+    window.addEventListener("resize", syncBounds);
+
+    return () => {
+      if (rafId) cancelAnimationFrame(rafId);
+      resizeObserver?.disconnect();
+      window.removeEventListener("resize", syncBounds);
+    };
+  }, [nativeBrowserSupported, open, activeKind, activeTabObj?.id, activeTabObj?.url, browserOccluded, isFullWidth]);
+
+  // Ensure native child WebViews are hidden if DiffDrawer unmounts
+  useEffect(() => {
+    return () => {
+      if (nativeBrowserSupported && openedNativeTabsRef.current.size > 0) {
+        void tauriInvoke("browser_tab_set_visible", { tabId: null, visible: false }).catch(() => {});
+      }
+    };
+  }, [nativeBrowserSupported]);
 
   // Changes state
   const [requestedDiffMode, setDiffMode] = useState<"lastTurn" | "working" | "unstaged" | "staged" | "branch" | "commits">(
@@ -2143,27 +2359,52 @@ export const DiffDrawer: React.FC<DiffDrawerProps> = ({
 
       {/* TAB: IN-APP BROWSER */}
       {activeKind === "browser" && activeTabObj?.url && (
-        <div className="in-app-browser-container">
+        <div className="in-app-browser-container" data-testid="in-app-browser-container">
           <BrowserToolbar
             currentUrl={activeTabObj.url}
             canGoBack={canBrowserGoBack}
             canGoForward={canBrowserGoForward}
+            loading={Boolean(activeTabObj.loading)}
+            nativeEngine={nativeBrowserSupported}
             onBack={() => navigateBrowserHistory(-1)}
             onForward={() => navigateBrowserHistory(1)}
             onReload={handleReloadBrowser}
             onNavigate={handleNavigateUrl}
             onClose={() => handleCloseTab(activeTabId)}
             onNotify={showToast}
+            onPopoverOpenChange={setBrowserToolbarPopoverOpen}
           />
-          <div className="in-app-browser-frame-wrap">
-            <iframe
-              key={`${activeTabObj.id}:${activeTabObj.url}:${browserReloadTokens[activeTabObj.id] || 0}`}
-              src={activeTabObj.url}
-              title={activeTabObj.title}
-              className="in-app-browser-iframe"
-              sandbox="allow-same-origin allow-scripts allow-forms allow-popups"
-            />
-          </div>
+          {nativeBrowserSupported ? (
+            <div
+              ref={browserHostRef}
+              className="in-app-browser-frame-wrap in-app-browser-native-host"
+              data-testid="in-app-browser-native-host"
+              data-browser-tab-id={activeTabObj.id}
+              data-browser-url={activeTabObj.url}
+              data-browser-loading={String(Boolean(activeTabObj.loading))}
+              data-browser-visible={String(nativeBrowserVisible)}
+            >
+              {activeTabObj.browserError ? (
+                <div role="alert" style={{ padding: 16, fontSize: 13 }}>
+                  内置 WebView2 浏览器加载失败：{activeTabObj.browserError}
+                </div>
+              ) : browserOccluded ? (
+                <div role="status" style={{ padding: 16, fontSize: 13, opacity: 0.72 }}>
+                  内置 WebView2 视图已为上层弹窗/菜单暂时隐藏，关闭后自动恢复。
+                </div>
+              ) : null}
+            </div>
+          ) : (
+            <div className="in-app-browser-frame-wrap">
+              <iframe
+                key={`${activeTabObj.id}:${activeTabObj.url}:${browserReloadTokens[activeTabObj.id] || 0}`}
+                src={activeTabObj.url}
+                title={activeTabObj.title}
+                className="in-app-browser-iframe"
+                sandbox="allow-same-origin allow-scripts allow-forms allow-popups"
+              />
+            </div>
+          )}
         </div>
       )}
 

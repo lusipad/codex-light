@@ -16,12 +16,15 @@ export interface BrowserToolbarProps {
   currentUrl?: string;
   canGoBack: boolean;
   canGoForward: boolean;
+  loading?: boolean;
+  nativeEngine?: boolean;
   onBack: () => void;
   onForward: () => void;
   onReload?: () => void;
   onNavigate: (url: string) => void;
   onClose: () => void;
   onNotify: (message: string) => void;
+  onPopoverOpenChange?: (open: boolean) => void;
 }
 
 function normalizeNavigationInput(input: string): string {
@@ -49,12 +52,15 @@ export const BrowserToolbar: React.FC<BrowserToolbarProps> = ({
   currentUrl = "",
   canGoBack,
   canGoForward,
+  loading = false,
+  nativeEngine = false,
   onBack,
   onForward,
   onReload,
   onNavigate,
   onClose,
   onNotify,
+  onPopoverOpenChange,
 }) => {
   const instanceId = useId().replace(/:/g, "");
   const siteTriggerRef = useRef<HTMLButtonElement>(null);
@@ -78,6 +84,7 @@ export const BrowserToolbar: React.FC<BrowserToolbarProps> = ({
 
   const focusMenuItem = (event: React.SyntheticEvent<HTMLElement>) => {
     const toggle = event.nativeEvent as ToggleEvent;
+    onPopoverOpenChange?.(toggle.newState === "open");
     if (toggle.newState === "open") {
       requestAnimationFrame(() => {
         event.currentTarget.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus();
@@ -86,15 +93,15 @@ export const BrowserToolbar: React.FC<BrowserToolbarProps> = ({
   };
 
   return (
-    <div className="browser-nav-bar">
+    <div className="browser-nav-bar" data-testid="browser-toolbar" data-loading={String(loading)}>
       <div className="browser-nav-buttons">
-        <button type="button" className="browser-nav-btn" onClick={onBack} disabled={!canGoBack} title={canGoBack ? "后退" : "没有可后退的地址"} aria-label="后退">
+        <button type="button" className="browser-nav-btn" data-testid="browser-back-btn" onClick={onBack} disabled={!canGoBack} title={canGoBack ? "后退" : "没有可后退的地址"} aria-label="后退">
           <ArrowLeftIcon size={14} />
         </button>
-        <button type="button" className="browser-nav-btn" onClick={onForward} disabled={!canGoForward} title={canGoForward ? "前进" : "没有可前进的地址"} aria-label="前进">
+        <button type="button" className="browser-nav-btn" data-testid="browser-forward-btn" onClick={onForward} disabled={!canGoForward} title={canGoForward ? "前进" : "没有可前进的地址"} aria-label="前进">
           <ArrowRightIcon size={14} />
         </button>
-        <button type="button" className="browser-nav-btn circle-btn" onClick={onReload} disabled={!onReload} title={onReload ? "重新加载" : "当前没有可刷新的网页"} aria-label="重新加载">
+        <button type="button" className="browser-nav-btn circle-btn" data-testid="browser-reload-btn" onClick={onReload} disabled={!onReload} title={onReload ? (loading ? "正在加载，点击重新加载" : "重新加载") : "当前没有可刷新的网页"} aria-label="重新加载">
           <RefreshIcon size={13} />
         </button>
       </div>
@@ -111,6 +118,7 @@ export const BrowserToolbar: React.FC<BrowserToolbarProps> = ({
           <input
             type="text"
             className="browser-address-input"
+            data-testid="browser-address-input"
             placeholder="搜索或输入网址"
             aria-label="搜索或输入网址"
             value={addressInput}
@@ -167,7 +175,11 @@ export const BrowserToolbar: React.FC<BrowserToolbarProps> = ({
         ) : (
           <p>内置工作区新标签页，没有加载远程站点。</p>
         )}
-        <p className="browser-info-note">此处只展示可验证的地址信息，不代表站点安全评估。地址历史记录当前仅包含在此地址栏提交的导航。</p>
+        <p className="browser-info-note">
+          {nativeEngine
+            ? "当前通过隔离的 WebView2 内置浏览器加载（独立资料目录，仅允许 http/https/about:blank，无宿主 IPC 权限）。"
+            : "此处只展示可验证的地址信息，不代表站点安全评估。地址历史记录当前仅包含在此地址栏提交的导航。"}
+        </p>
       </div>
 
       <div

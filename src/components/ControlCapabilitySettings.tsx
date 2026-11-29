@@ -370,9 +370,134 @@ export function AppshotsSettings({ scope, connected, onError }: { scope: string;
   return <AppshotsSettingsView {...settings} />;
 }
 
+interface BrowserServiceInfo {
+  engine: string;
+  supported: boolean;
+  isolatedProfile: boolean;
+  profileDir: string;
+  activeTabId: string | null;
+  openTabIds: string[];
+  openTabCount: number;
+  globalHidden: boolean;
+  capabilities: string[];
+}
+
+interface BrowserClearDataResult {
+  cleared: boolean;
+  method: string;
+  profileDir: string;
+}
+
 export function BrowserUseSettings() {
-  return <div className="settings-scroll-container settings-general-content"><div className="card-section">
-    <p role="status">尚未连接内置浏览器服务，无法读取浏览记录、下载、扩展或站点权限。</p>
-    <p className="card-subtitle-desc">浏览器连接与操控需要实际主机能力支持，当前无法通过设置本地 CDP 端口或开关启用。</p>
-  </div></div>;
+  const [info, setInfo] = useState<BrowserServiceInfo | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [clearing, setClearing] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const mounted = useRef(true);
+
+  const refresh = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const next = await tauriInvoke<BrowserServiceInfo>("browser_service_info");
+      if (!mounted.current) return;
+      setInfo(next);
+    } catch (err) {
+      if (!mounted.current) return;
+      setError(`读取内置浏览器引擎状态失败：${String(err)}`);
+    } finally {
+      if (mounted.current) setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    mounted.current = true;
+    void refresh();
+    return () => {
+      mounted.current = false;
+    };
+  }, [refresh]);
+
+  const handleClearData = async () => {
+    if (clearing) return;
+    setClearing(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await tauriInvoke<BrowserClearDataResult>("browser_clear_data");
+      if (!mounted.current) return;
+      setNotice(`已清除内置浏览器隔离资料数据（${res.method}），不影响主应用登录与本地设置。`);
+      void refresh();
+    } catch (err) {
+      if (mounted.current) setError(`清除内置浏览数据失败：${String(err)}`);
+    } finally {
+      if (mounted.current) setClearing(false);
+    }
+  };
+
+  const statusText = loading && !info
+    ? "正在检测内置 WebView2 浏览器引擎…"
+    : !info
+      ? "尚未连接内置浏览器宿主服务，工作台标签将回退至受限 iframe 预览。"
+      : `引擎已就绪（${info.engine} · 独立资料隔离 · 当前已打开 ${info.openTabCount} 个标签页）。仅放行 http/https/about:blank，第三方页面零 Tauri IPC 权限。`;
+
+  return (
+    <div className="settings-scroll-container settings-general-content" data-testid="browser-use-settings">
+      <div className="card-section">
+        <h3>内置 WebView2 浏览器</h3>
+        <div className="settings-row">
+          <div>
+            <strong>隔离浏览器运行时</strong>
+            <p id="browser-profile-status" role="status" className="card-subtitle-desc">{statusText}</p>
+            {info && (
+              <p className="card-subtitle-desc" data-testid="browser-profile-dir">
+                资料目录：{info.profileDir}
+              </p>
+            )}
+          </div>
+          <div style={{ display: "flex", alignItems: "center", gap: 8, flexShrink: 0, flexWrap: "wrap" }}>
+            <button
+              id="browser-refresh-info"
+              type="button"
+              className="secondary-btn-sm"
+              disabled={loading || clearing}
+              onClick={() => void refresh()}
+            >
+              {loading ? "刷新中…" : "刷新状态"}
+            </button>
+            <button
+              id="browser-clear-data"
+              type="button"
+              className="secondary-btn-sm"
+              disabled={clearing || !info}
+              onClick={() => void handleClearData()}
+            >
+              {clearing ? "清除中…" : "清除浏览数据"}
+            </button>
+          </div>
+        </div>
+        {notice && (
+          <p role="status" data-testid="browser-clear-notice" className="card-subtitle-desc" style={{ marginTop: 10 }}>
+            {notice}
+          </p>
+        )}
+        {error && (
+          <div role="alert" className="error-banner" style={{ marginTop: 12 }}>
+            <span>{error}</span>
+          </div>
+        )}
+      </div>
+
+      <div className="card-section">
+        <h3>安全隔离与能力边界</h3>
+        <p className="card-subtitle-desc">
+          在右侧工作台「新标签页」地址栏输入网址即可打开原生 WebView2 浏览器标签（支持突破 iframe 限制、历史前进/后退与脱敏快照）。
+        </p>
+        <p className="card-subtitle-desc" style={{ marginTop: 6 }}>
+          独立 profile 与主应用完全隔离；模型自主操控外部站点仍需显式工具授权，当前不开放不安全的本地 CDP 端口开关。
+        </p>
+      </div>
+    </div>
+  );
 }

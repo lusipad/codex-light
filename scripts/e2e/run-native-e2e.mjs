@@ -11,11 +11,13 @@
  *   J5: Secondary views routing (Space/Scheduled/Plugins/Explore/GPTs/Images/Code Review), narrow 960x700 & dark zero-overflow, 0 console errors, 0 stray procs
  *   J6: Pets Live Preview Stage (light/dark 0-overflow, state/size/reset), rocky/160/always-visible cold-restart readback, in-app Mini Quick Chat, and Phase B standalone mini-pet window
  *   J7: Win32/UIA Computer Use (window list, PNG+UIA preview, emergency stop, grant/revoke allowlist, --computer-use-mcp) and Appshots target picker -> composer attachment -> preview -> remove
+ *   J8: Builtin WebView2 browser (X-Frame-Options: DENY bypass, password redaction, zero Tauri IPC, back nav, browser-clear-data) and Voice settings (microphone, honest Realtime gate, zh-CN/whisper-local/playSounds cold-restart persistence, composer dictation button)
  */
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
+import http from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -107,27 +109,28 @@ function killPidTree(pid) {
   } catch {}
 }
 
-function sweepStrayProcesses(profileMarker, cdpPort) {
-  const safeMarker = profileMarker.replace(/\\/g, "/").split("/").slice(-2).join("*");
+function sweepStrayProcesses(profileMarker, cdpPort, extraMarkers = [outRoot]) {
+  const markers = [profileMarker, ...(Array.isArray(extraMarkers) ? extraMarkers : [extraMarkers])]
+    .filter(Boolean)
+    .map((m) => path.resolve(String(m)).replace(/\\/g, "/"));
+  const matchClauses = markers
+    .map((m) => `$_.CommandLine.Replace('\\', '/') -like '*${m.replace(/'/g, "''")}*'`)
+    .concat([
+      `$_.CommandLine -like '*--remote-debugging-port=${cdpPort}*'`,
+      `$_.CommandLine.Replace('\\', '/') -like '*${profileMarker.replace(/\\/g, "/").split("/").slice(-2).join("*")}*'`,
+    ])
+    .join(" -or ");
   const ps = `
     $allowed = @('codex-tauri.exe','msedgewebview2.exe','codex.exe')
     $targets = @(Get-CimInstance Win32_Process | Where-Object {
-      $_.ProcessId -ne $PID -and ($allowed -contains $_.Name.ToLowerInvariant()) -and
-      $_.CommandLine -and (
-        $_.CommandLine -like '*${safeMarker}*' -or
-        $_.CommandLine -like '*--remote-debugging-port=${cdpPort}*'
-      )
+      $_.ProcessId -ne $PID -and ($allowed -contains $_.Name.ToLowerInvariant()) -and $_.CommandLine -and (${matchClauses})
     })
     foreach ($p in $targets) {
       try { Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue } catch {}
     }
     Start-Sleep -Milliseconds 350
     $remaining = @(Get-CimInstance Win32_Process | Where-Object {
-      $_.ProcessId -ne $PID -and ($allowed -contains $_.Name.ToLowerInvariant()) -and
-      $_.CommandLine -and (
-        $_.CommandLine -like '*${safeMarker}*' -or
-        $_.CommandLine -like '*--remote-debugging-port=${cdpPort}*'
-      )
+      $_.ProcessId -ne $PID -and ($allowed -contains $_.Name.ToLowerInvariant()) -and $_.CommandLine -and (${matchClauses})
     })
     Write-Output $remaining.Count
   `;
@@ -364,6 +367,7 @@ async function runJourney(id, title, fn) {
 
 let session = null;
 let targetWinChild = null;
+let browserHttpServer = null;
 
 try {
   // === BOOT 1 (Light mode, 1280x860) ===
@@ -1217,7 +1221,205 @@ try {
       previewContainsText,
     };
   });
+
+  // J8: Builtin WebView2 Browser + Voice Settings & Cold Restart
+  await runJourney("J8-browser-and-voice", "Builtin WebView2 browser (X-Frame-Options: DENY, redaction, zero IPC) and Voice settings cold restart", async () => {
+    browserHttpServer = http.createServer((req, res) => {
+      res.setHeader("Content-Type", "text/html; charset=utf-8");
+      res.setHeader("X-Frame-Options", "DENY");
+      res.setHeader("Content-Security-Policy", "frame-ancestors 'none'");
+      if (req.url === "/page2") {
+        res.end(`<!doctype html><html><head><title>E2E Page 2</title></head><body><h1>E2E Browser Page 2</h1><p>Second page content</p></body></html>`);
+      } else {
+        res.end(`<!doctype html><html><head><title>E2E Page 1</title></head><body><h1>E2E Browser Page 1</h1><form><input type="password" value="TOP_SECRET_E2E_PW" /></form><div id="ipc-probe-status">IPC_PROBE_PENDING</div><script>(async()=>{const el=document.getElementById('ipc-probe-status');const inv=window.__TAURI_INTERNALS__&&window.__TAURI_INTERNALS__.invoke;if(typeof inv!=='function'){el.textContent='IPC_ACL_BLOCKED:no-invoke';return;}try{await inv('desktop_state_get',{key:'e2e'});el.textContent='IPC_ACL_BREACH:desktop_state_get';return;}catch{}try{await inv('computer_use_list_windows',{});el.textContent='IPC_ACL_BREACH:computer_use_list_windows';return;}catch{}el.textContent='IPC_ACL_BLOCKED';})();</script></body></html>`);
+      }
+    });
+    await new Promise((resolve) => browserHttpServer.listen(0, "127.0.0.1", resolve));
+    const port = browserHttpServer.address().port;
+    const url1 = `http://127.0.0.1:${port}/page1`;
+    const url2 = `http://127.0.0.1:${port}/page2`;
+
+    async function submitBrowserAddress(cdp, nextUrl) {
+      await cdp.eval(`(() => {
+        const el = document.querySelector('[data-testid="browser-address-input"]');
+        if (!el) return false;
+        el.focus();
+        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+        setter.call(el, ${JSON.stringify(nextUrl)});
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+        return true;
+      })()`);
+      await sleep(100);
+      await cdp.eval(`document.querySelector('[data-testid="browser-address-input"]')?.closest('form')?.requestSubmit()`);
+    }
+
+    // Open DiffDrawer -> '+' new tab -> navigate to /page1
+    const drawerAlreadyOpen = await session.cdp.eval(`!!document.querySelector('aside.diff-drawer')`);
+    if (!drawerAlreadyOpen) {
+      assert.equal(await triggerMenu(session.cdp, "视图", "切换变更面板"), true, "Failed to open DiffDrawer for J8");
+      await waitFor(() => session.cdp.eval(`!!document.querySelector('aside.diff-drawer')`), "DiffDrawer visible for J8", 8000);
+    }
+    await session.cdp.eval(`document.querySelector('button.diff-tab-add-btn[title="新标签页"]')?.click()`);
+    await waitFor(() => session.cdp.eval(`!!document.querySelector('[data-testid="new-tab-page"] [data-testid="browser-address-input"]')`), "NewTabPage browser address input ready", 6000);
+    await submitBrowserAddress(session.cdp, url1);
+
+    const tabId = await waitFor(() => session.cdp.eval(`(() => {
+      const host = document.querySelector('[data-testid="in-app-browser-native-host"]');
+      if (!host) return null;
+      const loading = host.getAttribute('data-browser-loading');
+      const curUrl = host.getAttribute('data-browser-url') || '';
+      const id = host.getAttribute('data-browser-tab-id');
+      return (loading === 'false' && curUrl.includes('/page1') && id) ? id : null;
+    })()`), "native browser tab loaded /page1", 15000);
+
+    let snap1;
+    try {
+      snap1 = await waitFor(() => session.cdp.eval(`(async () => {
+        try {
+          const s = await window.__TAURI_INTERNALS__.invoke('browser_tab_snapshot', { tabId: ${JSON.stringify(tabId)} });
+          window.__e2eLastSnap1 = { ok: true, s };
+          return (s && typeof s.textSnippet === 'string' && s.textSnippet.includes('E2E Browser Page 1') && (s.textSnippet.includes('IPC_ACL_BLOCKED') || s.textSnippet.includes('IPC_ACL_BREACH'))) ? s : null;
+        } catch (err) {
+          window.__e2eLastSnap1 = { ok: false, err: String(err) };
+          return null;
+        }
+      })()`), "browser_tab_snapshot contains E2E Browser Page 1 + IPC ACL result", 12000);
+    } catch (err) {
+      const snapDiag = await session.cdp.eval(`(() => {
+        const host = document.querySelector('[data-testid="in-app-browser-native-host"]');
+        return {
+          tabId: ${JSON.stringify(tabId)},
+          hostAttrs: host ? { url: host.getAttribute('data-browser-url'), loading: host.getAttribute('data-browser-loading'), visible: host.getAttribute('data-browser-visible'), text: host.textContent?.trim() } : null,
+          lastSnap: window.__e2eLastSnap1 ?? null,
+        };
+      })()`);
+      throw new Error(`${err.message}; snapDiag=${JSON.stringify(snapDiag)}`);
+    }
+    assert.equal(snap1.textSnippet.includes("TOP_SECRET_E2E_PW"), false, `Password leaked in snapshot: ${snap1.textSnippet}`);
+    assert.ok(snap1.redactedPasswordCount >= 1, `Expected redactedPasswordCount >= 1, got ${snap1.redactedPasswordCount}`);
+    assert.ok(snap1.textSnippet.includes("IPC_ACL_BLOCKED"), `Expected IPC_ACL_BLOCKED in snapshot: ${snap1.textSnippet}`);
+    assert.equal(snap1.textSnippet.includes("IPC_ACL_BREACH"), false, `Unexpected IPC ACL breach in snapshot: ${snap1.textSnippet}`);
+    await session.cdp.shot("j8-builtin-browser.png");
+
+    // Navigate to /page2 then back to /page1
+    await submitBrowserAddress(session.cdp, url2);
+    await waitFor(() => session.cdp.eval(`(() => {
+      const host = document.querySelector('[data-testid="in-app-browser-native-host"]');
+      const back = document.querySelector('[data-testid="browser-back-btn"]');
+      return host?.getAttribute('data-browser-loading') === 'false'
+        && (host?.getAttribute('data-browser-url') || '').includes('/page2')
+        && back && !back.disabled;
+    })()`), "native browser navigated /page2 with back enabled", 15000);
+    const snap2 = await waitFor(() => session.cdp.eval(`(async () => {
+      try {
+        const s = await window.__TAURI_INTERNALS__.invoke('browser_tab_snapshot', { tabId: ${JSON.stringify(tabId)} });
+        return (s && typeof s.textSnippet === 'string' && s.textSnippet.includes('E2E Browser Page 2')) ? s : null;
+      } catch {
+        return null;
+      }
+    })()`), "browser_tab_snapshot contains E2E Browser Page 2", 12000);
+
+    await session.cdp.eval(`document.querySelector('[data-testid="browser-back-btn"]')?.click()`);
+    await waitFor(() => session.cdp.eval(`(() => {
+      const host = document.querySelector('[data-testid="in-app-browser-native-host"]');
+      return host?.getAttribute('data-browser-loading') === 'false'
+        && (host?.getAttribute('data-browser-url') || '').includes('/page1');
+    })()`), "native browser back to /page1", 15000);
+    const snapBack = await waitFor(() => session.cdp.eval(`(async () => {
+      try {
+        const s = await window.__TAURI_INTERNALS__.invoke('browser_tab_snapshot', { tabId: ${JSON.stringify(tabId)} });
+        return (s && typeof s.textSnippet === 'string' && s.textSnippet.includes('E2E Browser Page 1')) ? s : null;
+      } catch {
+        return null;
+      }
+    })()`), "browser_tab_snapshot after back contains E2E Browser Page 1", 12000);
+
+    // Close browser tab and DiffDrawer cleanly so Settings views render unobstructed
+    await session.cdp.eval(`document.querySelector('button.diff-tab-pill.active .diff-tab-close')?.click()`);
+    await waitFor(() => session.cdp.eval(`!document.querySelector('[data-testid="in-app-browser-native-host"]')`), "browser tab closed cleanly", 8000);
+    await session.cdp.eval(`document.querySelector('aside.diff-drawer button[title="收起右侧工作台 ([|])"]')?.click()`);
+    await waitFor(() => session.cdp.eval(`!document.querySelector('aside.diff-drawer')`), "DiffDrawer closed cleanly", 8000);
+
+    await openSettingsSlug(session.cdp, "browser-use");
+    const browserProfileDir = await waitFor(() => session.cdp.eval(`(() => {
+      const root = document.querySelector('[data-testid="browser-use-settings"]');
+      const dir = document.querySelector('[data-testid="browser-profile-dir"]')?.textContent || '';
+      const status = document.getElementById('browser-profile-status')?.textContent || '';
+      const btn = document.getElementById('browser-clear-data');
+      return (root && dir.includes('browser-profile') && status.includes('已就绪') && btn && !btn.disabled) ? dir.trim() : null;
+    })()`), "browser-use settings ready", 10000);
+    await session.cdp.eval(`document.getElementById('browser-clear-data')?.click()`);
+    const browserClearNotice = await waitFor(() => session.cdp.eval(`document.querySelector('[data-testid="browser-clear-notice"]')?.textContent?.trim() || null`), "browser-clear-notice shown", 10000);
+
+    // Voice settings: microphone, honest offline Realtime gate, zh-CN + whisper-local + playSounds=false, composer button, cold restart
+    await openSettingsSlug(session.cdp, "voice");
+    const voiceGate = await waitFor(() => session.cdp.eval(`(() => {
+      const root = document.querySelector('[data-testid="voice-settings"]');
+      const mic = document.getElementById('voice-microphone');
+      const status = document.getElementById('voice-realtime-status')?.textContent?.trim() || '';
+      const realtimeSection = document.getElementById('voice-realtime-heading')?.closest('section');
+      const fakeRealtimeSwitch = !!realtimeSection?.querySelector('[role="switch"]');
+      return (root && mic && !mic.disabled && status.includes('OPENAI_API_KEY') && !fakeRealtimeSwitch) ? status : null;
+    })()`), "voice settings honest Realtime gate ready", 10000);
+
+    await selectPreferenceOption(session.cdp, "voice-language", "简体中文 (zh-CN)");
+    await waitFor(() => session.cdp.eval(`document.querySelector('#voice-language span')?.textContent?.trim() === '简体中文 (zh-CN)' && !document.getElementById('voice-language')?.disabled`), "voice-language saved as zh-CN", 8000);
+    await selectPreferenceOption(session.cdp, "voice-dictation-engine", "本地离线 (whisper.cpp)");
+    await waitFor(() => session.cdp.eval(`document.querySelector('#voice-dictation-engine span')?.textContent?.trim() === '本地离线 (whisper.cpp)' && !document.getElementById('voice-dictation-engine')?.disabled`), "voice-dictation-engine saved as whisper-local", 8000);
+    await waitFor(() => session.cdp.eval(`!!document.getElementById('voice-play-sounds') && !document.getElementById('voice-play-sounds').disabled`), "#voice-play-sounds enabled", 8000);
+    await session.cdp.eval(`(() => {
+      const sw = document.getElementById('voice-play-sounds');
+      if (sw && sw.checked) sw.click();
+    })()`);
+    await waitFor(() => session.cdp.eval(`document.getElementById('voice-play-sounds')?.checked === false && !document.getElementById('voice-play-sounds')?.disabled`), "voice-play-sounds saved as false", 8000);
+    await session.cdp.shot("j8-voice-settings.png");
+
+    assert.equal(await clickRail(session.cdp, "首页"), true, "Failed returning Home for voice button check");
+    const composerVoiceReady = await waitFor(() => session.cdp.eval(`(() => {
+      const btn = document.querySelector('[data-testid="composer-voice-dictation-btn"]');
+      return !!btn && !btn.disabled;
+    })()`), "composer voice dictation button ready", 8000);
+
+    // Cold restart readback for Voice preferences + confirm main preferences survived browser_clear_data
+    report.consoleErrors.push(...session.cdp.consoleErrors);
+    report.uncaughtExceptions.push(...session.cdp.uncaughtExceptions);
+    session.cdp.close();
+    killPidTree(session.child.pid);
+    session = null;
+    await sleep(800);
+    assert.equal(sweepStrayProcesses(webviewProfile, opts.cdpPort), 0, "Stray processes remained before J8 cold restart");
+
+    session = await launchApp(1280, 860, "dark");
+    await openSettingsSlug(session.cdp, "voice");
+    const voiceAfterRestart = await waitFor(() => session.cdp.eval(`(() => {
+      const lang = document.querySelector('#voice-language span')?.textContent?.trim();
+      const eng = document.querySelector('#voice-dictation-engine span')?.textContent?.trim();
+      const sounds = document.getElementById('voice-play-sounds')?.checked;
+      if (lang !== '简体中文 (zh-CN)' || eng !== '本地离线 (whisper.cpp)' || sounds !== false) return null;
+      return { lang, engine: eng, playSounds: sounds };
+    })()`), "voice settings persisted across cold restart", 10000);
+
+    await openSettingsSlug(session.cdp, "worktrees");
+    const mainPrefsIntact = await waitFor(() => session.cdp.eval(`document.querySelector('#worktree-keep-count')?.value === '12'`), "main preferences survived browser_clear_data", 8000);
+
+    return {
+      tabId,
+      snap1: { url: snap1.url, redactedPasswordCount: snap1.redactedPasswordCount, tauriInternalsPresent: snap1.tauriInternalsPresent },
+      snap2Url: snap2.url,
+      snapBackUrl: snapBack.url,
+      browserProfileDir,
+      browserClearNotice,
+      voiceGate,
+      composerVoiceReady,
+      voiceAfterRestart,
+      mainPrefsIntact,
+    };
+  });
 } finally {
+  if (browserHttpServer) {
+    try { browserHttpServer.close(); } catch {}
+    browserHttpServer = null;
+  }
   if (targetWinChild?.pid) {
     killPidTree(targetWinChild.pid);
     targetWinChild = null;

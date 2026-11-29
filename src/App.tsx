@@ -1,4 +1,5 @@
 import { usePetPreferences } from "./petPreferences";
+import { useVoicePreferences } from "./voicePreferences";
 import { mergeHookRoots } from "./hooksSettingsModel";
 import { createEnvironmentWorktree, type WorktreeCreationOptions } from "./worktreeCreation";
 import { installWorktreeCleanup } from "./worktreeCleanup";
@@ -1498,6 +1499,7 @@ const AppWorkspace: React.FC = () => {
   const petVisibilityInitializedRef = useRef(false);
   const prevStreamingForPetRef = useRef(false);
   const petPreferencesState = usePetPreferences();
+  const voicePreferencesState = useVoicePreferences();
   const [showQuickSearch, setShowQuickSearch] = useState<boolean>(false);
   const [quickSearchMode, setQuickSearchMode] = useState<"root" | "chats" | "files">("root");
   const [quickSearchInitialQuery, setQuickSearchInitialQuery] = useState({ value: "" });
@@ -7620,6 +7622,8 @@ const AppWorkspace: React.FC = () => {
     const draftId = conversation?.clientId ?? (chatRouteLocation ? chatConversation.conversations.find(item => item.clientId === chatRouteLocation.id
       || item.serverId === chatRouteLocation.id)?.clientId ?? chatRouteLocation.id : null);
     return <ComposerBox chatgptMode variant="thread" dictationSessionKey={conversation?.clientId ?? "chatgpt"}
+      voicePreferences={voicePreferencesState.preferences}
+      onDictationRecorded={voicePreferencesState.recordDictation}
       followUpMode={followUpMode}
       composerEnterBehavior={composerEnterBehavior} keyBindings={keyboardState.bindings}
       promptInput={draftId ? chatDrafts[draftId] ?? "" : ""}
@@ -7650,6 +7654,8 @@ const AppWorkspace: React.FC = () => {
     <ComposerBox
       registerAppshotInput={registerAppshotInput}
       dictationSessionKey={promptDraftKey}
+      voicePreferences={voicePreferencesState.preferences}
+      onDictationRecorded={voicePreferencesState.recordDictation}
       composerEnterBehavior={composerEnterBehavior}
       followUpMode={followUpMode}
       contextUsageIndicator={contextUsageVisible && activeThreadId
@@ -8750,6 +8756,8 @@ const AppWorkspace: React.FC = () => {
                 chatgptMode={!!workHomeSession && workHomeModels.isWorkModel === false}
                 registerAppshotInput={registerAppshotInput}
                   dictationSessionKey={homeCloud.active ? "home-cloud" : promptDraftKey}
+                voicePreferences={voicePreferencesState.preferences}
+                onDictationRecorded={voicePreferencesState.recordDictation}
                 composerEnterBehavior={composerEnterBehavior}
                 followUpMode={followUpMode}
                 keyBindings={keyboardState.bindings}

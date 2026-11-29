@@ -1,38 +1,410 @@
-import React from "react";
+import React, { useCallback, useEffect, useState } from "react";
+import { GeneralPreferenceSelect } from "./GeneralPreferenceSelect";
+import {
+  VOICE_ENGINE_OPTIONS,
+  VOICE_LANGUAGE_OPTIONS,
+  checkVoiceRealtimeSession,
+  readVoiceCapabilities,
+  useVoicePreferences,
+  verifyWhisperModel,
+  type VoiceCapabilities,
+  type VoiceDictationEngine,
+  type VoiceRealtimeCheck,
+  type VoiceWhisperVerification,
+} from "../voicePreferences";
 import "./SettingsGeneralRows.css";
 import "./VoiceSettings.css";
 
+function formatEngineLabel(engine: VoiceDictationEngine): string {
+  switch (engine) {
+    case "whisper-local":
+      return "whisper.cpp";
+    case "openai-api":
+      return "OpenAI API";
+    default:
+      return "Web Speech";
+  }
+}
+
+function formatRecordingTime(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return iso;
+  return date.toLocaleString("zh-CN", {
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hour12: false,
+  });
+}
+
 export function VoiceSettings() {
+  const {
+    preferences,
+    ready,
+    savingField,
+    error: prefError,
+    updatePreference,
+    clearRecordings,
+  } = useVoicePreferences();
+
+  const [capabilities, setCapabilities] = useState<VoiceCapabilities | null>(null);
+  const [capLoading, setCapLoading] = useState(false);
+  const [capError, setCapError] = useState<string | null>(null);
+
+  const [cliDraft, setCliDraft] = useState("");
+  const [modelDraft, setModelDraft] = useState("");
+  const [verifying, setVerifying] = useState(false);
+  const [verifyResult, setVerifyResult] = useState<VoiceWhisperVerification | null>(null);
+  const [verifyError, setVerifyError] = useState<string | null>(null);
+
+  const [realtimeChecking, setRealtimeChecking] = useState(false);
+  const [realtimeResult, setRealtimeResult] = useState<VoiceRealtimeCheck | null>(null);
+
+  useEffect(() => {
+    setCliDraft(preferences.whisperCliPath);
+  }, [preferences.whisperCliPath]);
+
+  useEffect(() => {
+    setModelDraft(preferences.whisperModelPath);
+  }, [preferences.whisperModelPath]);
+
+  const refreshCapabilities = useCallback(async () => {
+    setCapLoading(true);
+    setCapError(null);
+    try {
+      const caps = await readVoiceCapabilities();
+      setCapabilities(caps);
+    } catch (err) {
+      setCapError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setCapLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshCapabilities();
+  }, [refreshCapabilities]);
+
+  const microphoneOptions = (() => {
+    const base = capabilities?.microphones?.length
+      ? capabilities.microphones.map((mic) => ({ value: mic.id, label: mic.name }))
+      : [{ value: "system-default", label: "系统默认" }];
+    if (!base.some((item) => item.value === preferences.microphoneId)) {
+      base.push({ value: preferences.microphoneId, label: `${preferences.microphoneId}（未连接）` });
+    }
+    return base;
+  })();
+
+  const handleSaveWhisperPaths = async () => {
+    const cliOk = await updatePreference("whisperCliPath", cliDraft.trim());
+    const modelOk = await updatePreference("whisperModelPath", modelDraft.trim());
+    if (cliOk && modelOk) {
+      await refreshCapabilities();
+    }
+  };
+
+  const handleVerifyWhisper = async () => {
+    const targetModel = modelDraft.trim() || capabilities?.whisperModelPath || "";
+    const targetCli = cliDraft.trim() || capabilities?.whisperCliPath || "";
+    if (!targetModel) {
+      setVerifyResult(null);
+      setVerifyError("请先填写本地 Whisper .bin 模型路径。");
+      return;
+    }
+    setVerifying(true);
+    setVerifyError(null);
+    try {
+      const res = await verifyWhisperModel({ cliPath: targetCli, modelPath: targetModel });
+      setVerifyResult(res);
+      await updatePreference("whisperCliPath", targetCli);
+      await updatePreference("whisperModelPath", targetModel);
+      await refreshCapabilities();
+    } catch (err) {
+      setVerifyResult(null);
+      setVerifyError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setVerifying(false);
+    }
+  };
+
+  const handleCheckRealtime = async () => {
+    setRealtimeChecking(true);
+    try {
+      const createSession = capabilities?.realtimeEligible === true;
+      const result = await checkVoiceRealtimeSession(createSession);
+      setRealtimeResult(result);
+      await refreshCapabilities();
+    } catch (err) {
+      setRealtimeResult({
+        eligible: false,
+        hasApiKey: false,
+        sessionReady: false,
+        model: null,
+        expiresAt: null,
+        message: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setRealtimeChecking(false);
+    }
+  };
+
+  const realtimeEligible = capabilities?.realtimeEligible === true;
+
   return (
-    <div className="settings-scroll-container voice-settings">
+    <div className="settings-scroll-container voice-settings" data-testid="voice-settings">
       <p className="voice-overview">设置语音聊天和听写</p>
 
-      <section className="settings-general-group" aria-labelledby="voice-realtime-heading">
-        <h2 id="voice-realtime-heading" className="voice-section-heading">语音聊天</h2>
+      {(prefError || capError) && (
+        <p className="voice-inline-error" role="alert">
+          {prefError || capError}
+        </p>
+      )}
+
+      {/* ── Section 1: 常规 (matches 16-settings-voice.png General) ── */}
+      <section className="settings-general-group" aria-labelledby="voice-general-heading">
+        <h2 id="voice-general-heading" className="voice-section-heading">常规</h2>
         <div className="settings-general-card">
           <div className="settings-general-row">
             <div className="settings-general-copy">
-              <span className="voice-row-title">语音聊天不可用</span>
-              <p>你的账户或工作空间无法使用语音聊天</p>
+              <label htmlFor="voice-microphone">麦克风</label>
+              <p>用于语音聊天和听写</p>
+            </div>
+            <div className="settings-general-control voice-control-inline">
+              <GeneralPreferenceSelect
+                id="voice-microphone"
+                label="麦克风"
+                value={preferences.microphoneId}
+                options={microphoneOptions}
+                disabled={!ready || savingField === "microphoneId"}
+                onChange={(value) => { void updatePreference("microphoneId", value); }}
+              />
+              <button
+                id="voice-refresh-capabilities"
+                type="button"
+                className="settings-action-pill"
+                disabled={capLoading}
+                onClick={() => { void refreshCapabilities(); }}
+              >
+                {capLoading ? "刷新中…" : "刷新"}
+              </button>
+            </div>
+          </div>
+
+          <div className="settings-general-row">
+            <div className="settings-general-copy">
+              <label htmlFor="voice-language">语言</label>
+              <p>选择你说的语言，或自动检测</p>
+            </div>
+            <div className="settings-general-control">
+              <GeneralPreferenceSelect
+                id="voice-language"
+                label="语言"
+                value={preferences.language}
+                options={VOICE_LANGUAGE_OPTIONS}
+                disabled={!ready || savingField === "language"}
+                onChange={(value) => { void updatePreference("language", value); }}
+              />
             </div>
           </div>
         </div>
       </section>
 
+      {/* ── Section 2: 语音聊天 (honest OpenAI Realtime gate, no fake switch) ── */}
+      <section className="settings-general-group" aria-labelledby="voice-realtime-heading">
+        <h2 id="voice-realtime-heading" className="voice-section-heading">语音聊天</h2>
+        <div className="settings-general-card">
+          <div className="settings-general-row">
+            <div className="settings-general-copy">
+              <span className="voice-row-title">实时语音（OpenAI Realtime API）</span>
+              <p>使用宿主环境变量 OPENAI_API_KEY 签发短期 Realtime 会话，不冒充 ChatGPT 私有语音网关</p>
+              <p
+                id="voice-realtime-status"
+                data-testid="voice-realtime-status"
+                role="status"
+                className={realtimeEligible ? "voice-status-ready" : "voice-status-gated"}
+              >
+                {realtimeResult?.message
+                  ?? (realtimeEligible
+                    ? "已检测到宿主 OPENAI_API_KEY，可点击右侧按钮验证 Realtime 会话签发。"
+                    : "语音聊天不可用：未配置宿主环境变量 OPENAI_API_KEY。")}
+              </p>
+            </div>
+            <div className="settings-general-control">
+              <button
+                id="voice-realtime-check"
+                type="button"
+                className="settings-action-pill"
+                disabled={realtimeChecking}
+                onClick={() => { void handleCheckRealtime(); }}
+              >
+                {realtimeChecking ? "检测中…" : realtimeEligible ? "检测会话" : "重试"}
+              </button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* ── Section 3: 听写 (3-track engine + Whisper config + cues + recent history) ── */}
       <section className="settings-general-group" aria-labelledby="voice-dictation-heading">
         <h2 id="voice-dictation-heading" className="voice-section-heading">听写</h2>
         <div className="settings-general-card">
           <div className="settings-general-row">
             <div className="settings-general-copy">
-              <span className="voice-row-title">语音输入不可用</span>
-              <p>当前配置不支持听写</p>
+              <label htmlFor="voice-dictation-engine">听写引擎</label>
+              <p>所有转写结果仅插入输入框草稿，绝不覆盖手动编辑或自动发送</p>
+            </div>
+            <div className="settings-general-control">
+              <GeneralPreferenceSelect
+                id="voice-dictation-engine"
+                label="听写引擎"
+                value={preferences.dictationEngine}
+                options={VOICE_ENGINE_OPTIONS}
+                disabled={!ready || savingField === "dictationEngine"}
+                onChange={(value) => {
+                  if (value === "whisper-local" || value === "openai-api" || value === "web-speech") {
+                    void updatePreference("dictationEngine", value);
+                  }
+                }}
+              />
             </div>
           </div>
-          <div className="settings-general-row voice-host-boundary-row" role="status">
+
+          <div className="settings-general-row voice-whisper-row">
             <div className="settings-general-copy">
-              <span className="voice-row-title">尚未连接官方语音设置服务</span>
-              <p>无法读取语音语言、声音或实时语音访问权限；官方麦克风设备选择、全局听写快捷键、降低其他应用音量、听写提示音、最近录音和语音词典尚未接入，保持门控隐藏。</p>
-              <p>当前输入框提供浏览器 Web Speech 听写回退，是否可用取决于浏览器或 WebView 及其麦克风权限。该回退仅插入草稿，使用浏览器语言，不会自动发送。</p>
+              <span className="voice-row-title">本地 Whisper CLI 与模型（离线）</span>
+              <p>
+                模型权重不随安装包分发，默认查找目录：
+                <code>{capabilities?.whisperDefaultDir ?? "~/.codex/voice/whisper"}</code>
+              </p>
+              <div className="voice-whisper-fields">
+                <label className="voice-field-label" htmlFor="voice-whisper-cli-path">
+                  <span>whisper-cli 可执行文件路径</span>
+                  <input
+                    id="voice-whisper-cli-path"
+                    type="text"
+                    className="voice-path-input"
+                    value={cliDraft}
+                    placeholder="例如 C:\whisper\whisper-cli.exe（留空使用默认目录）"
+                    disabled={!ready || verifying}
+                    onChange={(event) => setCliDraft(event.target.value)}
+                    onBlur={() => {
+                      if (cliDraft.trim() !== preferences.whisperCliPath) {
+                        void updatePreference("whisperCliPath", cliDraft.trim());
+                      }
+                    }}
+                  />
+                </label>
+                <label className="voice-field-label" htmlFor="voice-whisper-model-path">
+                  <span>Whisper .bin 模型路径</span>
+                  <input
+                    id="voice-whisper-model-path"
+                    type="text"
+                    className="voice-path-input"
+                    value={modelDraft}
+                    placeholder="例如 C:\whisper\ggml-base.bin（留空使用默认目录）"
+                    disabled={!ready || verifying}
+                    onChange={(event) => setModelDraft(event.target.value)}
+                    onBlur={() => {
+                      if (modelDraft.trim() !== preferences.whisperModelPath) {
+                        void updatePreference("whisperModelPath", modelDraft.trim());
+                      }
+                    }}
+                  />
+                </label>
+              </div>
+              <div className="voice-whisper-actions">
+                <button
+                  id="voice-whisper-save"
+                  type="button"
+                  className="settings-action-pill"
+                  disabled={!ready || verifying || savingField === "whisperCliPath" || savingField === "whisperModelPath"}
+                  onClick={() => { void handleSaveWhisperPaths(); }}
+                >
+                  保存路径
+                </button>
+                <button
+                  id="voice-whisper-verify"
+                  type="button"
+                  className="settings-action-pill"
+                  disabled={!ready || verifying}
+                  onClick={() => { void handleVerifyWhisper(); }}
+                >
+                  {verifying ? "校验中…" : "校验本地模型"}
+                </button>
+                <span
+                  id="voice-whisper-status"
+                  data-testid="voice-whisper-status"
+                  role="status"
+                  className={verifyError ? "voice-inline-error" : capabilities?.whisperReady ? "voice-status-ready" : "voice-status-muted"}
+                >
+                  {verifyError
+                    ?? verifyResult?.message
+                    ?? (capabilities?.whisperReady
+                      ? "本地 whisper.cpp 已就绪。"
+                      : "未检测到本地 whisper-cli 或 .bin 模型。")}
+                </span>
+              </div>
+            </div>
+          </div>
+
+          <div className="settings-general-row">
+            <div className="settings-general-copy">
+              <label htmlFor="voice-play-sounds">播放开始和停止提示音</label>
+              <p>开始或结束原生听写录音时播放轻微提示音</p>
+            </div>
+            <div className="settings-general-control">
+              <label className="switch-control">
+                <input
+                  id="voice-play-sounds"
+                  type="checkbox"
+                  role="switch"
+                  checked={preferences.playSounds}
+                  aria-label="播放开始和停止提示音"
+                  disabled={!ready || savingField === "playSounds"}
+                  onChange={(event) => { void updatePreference("playSounds", event.target.checked); }}
+                />
+                <span className="switch-slider" aria-hidden="true" />
+              </label>
+            </div>
+          </div>
+
+          <div className="settings-general-row voice-history-row">
+            <div className="settings-general-copy">
+              <div className="voice-history-header">
+                <div>
+                  <span className="voice-row-title">最近录音</span>
+                  <p>此设备上的最近 20 条本地听写记录</p>
+                </div>
+                <button
+                  id="voice-history-clear"
+                  type="button"
+                  className="settings-action-pill"
+                  disabled={!ready || preferences.recentRecordings.length === 0 || savingField === "recentRecordings"}
+                  onClick={() => { void clearRecordings(); }}
+                >
+                  清除全部
+                </button>
+              </div>
+              <div id="voice-history-list" data-testid="voice-history-list" className="voice-history-list">
+                {preferences.recentRecordings.length === 0 ? (
+                  <p data-testid="voice-history-empty" className="voice-history-empty">
+                    暂无本地听写记录
+                  </p>
+                ) : (
+                  preferences.recentRecordings.map((item) => (
+                    <div key={item.id} data-testid="voice-history-item" className="voice-history-item">
+                      <div className="voice-history-meta">
+                        <span>{formatRecordingTime(item.timestamp)}</span>
+                        <span className="voice-history-badge">{formatEngineLabel(item.engine)}</span>
+                        {item.durationMs > 0 && <span>{(item.durationMs / 1000).toFixed(1)}s</span>}
+                      </div>
+                      <p className="voice-history-text">{item.text}</p>
+                    </div>
+                  ))
+                )}
+              </div>
             </div>
           </div>
         </div>

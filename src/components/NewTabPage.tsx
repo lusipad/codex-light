@@ -71,7 +71,7 @@ export const NewTabPage: React.FC<NewTabPageProps> = ({
   ];
 
   return (
-    <div className="new-tab-page-container">
+    <div className="new-tab-page-container" data-testid="new-tab-page">
       <BrowserToolbar
         canGoBack={false}
         canGoForward={false}
