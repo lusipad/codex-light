@@ -2938,19 +2938,50 @@ const AppWorkspace: React.FC = () => {
     return () => window.removeEventListener("keydown", onWindowCloseShortcut);
   }, [isQuickChatWindow, keyboardState.capturing]);
 
+  const windowClosePrevFocusRef = useRef<HTMLElement | null>(null);
+  const windowCloseSubmittingRef = useRef(windowCloseSubmitting);
+  windowCloseSubmittingRef.current = windowCloseSubmitting;
   useEffect(() => {
     if (!windowCloseConfirmOpen) return;
-    const onEscape = (event: KeyboardEvent) => {
-      if (event.isComposing || event.keyCode === 229 || windowCloseSubmitting) return;
+    windowClosePrevFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const onDialogKeyDown = (event: KeyboardEvent) => {
+      if (event.isComposing || event.keyCode === 229) return;
       if (event.key === "Escape") {
+        if (windowCloseSubmittingRef.current) return;
         event.preventDefault();
         event.stopPropagation();
         setWindowCloseConfirmOpen(false);
+        return;
+      }
+      if (event.key === "Tab") {
+        const dialog = document.getElementById("window-close-confirm-dialog");
+        if (!dialog) return;
+        const focusables = Array.from(
+          dialog.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), [tabindex]:not([tabindex="-1"])'),
+        );
+        if (focusables.length === 0) return;
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        const active = document.activeElement as HTMLElement | null;
+        if (event.shiftKey) {
+          if (!active || !dialog.contains(active) || active === first) {
+            event.preventDefault();
+            last.focus();
+          }
+        } else if (!active || !dialog.contains(active) || active === last) {
+          event.preventDefault();
+          first.focus();
+        }
       }
     };
-    window.addEventListener("keydown", onEscape, true);
-    return () => window.removeEventListener("keydown", onEscape, true);
-  }, [windowCloseConfirmOpen, windowCloseSubmitting]);
+    window.addEventListener("keydown", onDialogKeyDown, true);
+    return () => {
+      window.removeEventListener("keydown", onDialogKeyDown, true);
+      const prev = windowClosePrevFocusRef.current;
+      windowClosePrevFocusRef.current = null;
+      if (prev && prev.isConnected) prev.focus();
+    };
+  }, [windowCloseConfirmOpen]);
 
   useEffect(() => {
     let cancelled = false;
@@ -8813,7 +8844,9 @@ const AppWorkspace: React.FC = () => {
               activeWorkspaceRoot={activeWorkspace?.path || ""}
               petPreferencesState={petPreferencesState}
               petVisible={petVisible && !desktopMiniPetVisible}
+              desktopPetWindowVisible={desktopMiniPetVisible}
               onTogglePetVisible={handleToggleInAppPet}
+              onNewChatInWorktree={(worktreePath) => { void startNewThread(worktreePath); }}
               onRestartAppServer={(cliPath) =>
                 tauriInvoke("app_server_restart", {
                   customCliPath: cliPath || null,

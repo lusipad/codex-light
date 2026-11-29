@@ -84,6 +84,11 @@ export function useAppearancePreferences() {
   const clearReadError = useRef(true);
   const themeQueue = useRef<Promise<unknown>>(Promise.resolve());
   const themeWrites = useRef(0);
+  const queuedThemeByVariant = useRef<Partial<Record<ThemeVariant, {
+    theme: ChromeTheme;
+    codeThemeId: string;
+    promise: Promise<"saved" | "unconfirmed" | "failed">;
+  }>>>({});
   const read = async () => {
     const values = await tauriInvoke<Record<string, unknown>>("appearance_preferences_read");
     if (!values || typeof values !== "object" || Array.isArray(values)) throw new Error("外观配置格式无效");
@@ -101,7 +106,7 @@ export function useAppearancePreferences() {
       if (!cancelled) { preferencesRef.current = snapshot; setPreferences(snapshot); }
     }).catch(reason => { if (!cancelled) setError(`读取外观设置失败：${String(reason)}`); })
       .finally(() => { if (!cancelled) { pending.current = false; setBusy(false); refreshAfterWrite(); } });
-    return () => { cancelled = true; alive.current = false; };
+    return () => { cancelled = true; alive.current = false; queuedThemeByVariant.current = {}; };
   }, [refresh]);
   useEffect(() => applyAppearance(preferences), [preferences]);
   useEffect(() => {
@@ -165,22 +170,39 @@ export function useAppearancePreferences() {
       || (!themePresets(targetVariant).some(preset => preset.id === codeThemeId)
         && preferencesRef.current[codeKey] !== codeThemeId)) return Promise.resolve("failed");
     const desired = normalizeChromeTheme(theme, targetVariant);
+    const existing = queuedThemeByVariant.current[targetVariant];
+    if (existing) {
+      existing.theme = desired;
+      existing.codeThemeId = codeThemeId;
+      return existing.promise;
+    }
+    const entry = {
+      theme: desired,
+      codeThemeId,
+      promise: null as unknown as Promise<"saved" | "unconfirmed" | "failed">,
+    };
+    queuedThemeByVariant.current[targetVariant] = entry;
     themeWrites.current += 1;
     pending.current = true;
     setBusy(true);
     const run = async (): Promise<"saved" | "unconfirmed" | "failed"> => {
+      if (queuedThemeByVariant.current[targetVariant] === entry) {
+        delete queuedThemeByVariant.current[targetVariant];
+      }
       if (!alive.current) return "failed";
+      const nextTheme = entry.theme;
+      const nextCodeThemeId = entry.codeThemeId;
       setError(null);
       const previous = preferencesRef.current;
       let written = false;
       let codeWritten = false;
       let rollbackError: unknown;
       try {
-        await tauriInvoke("appearance_preference_write", { key: themeKey, value: desired });
+        await tauriInvoke("appearance_preference_write", { key: themeKey, value: nextTheme });
         written = true;
-        if (previous[codeKey] !== codeThemeId) {
+        if (previous[codeKey] !== nextCodeThemeId) {
           try {
-            await tauriInvoke("appearance_preference_write", { key: codeKey, value: codeThemeId });
+            await tauriInvoke("appearance_preference_write", { key: codeKey, value: nextCodeThemeId });
             codeWritten = true;
           } catch (reason) {
             try {
@@ -191,7 +213,7 @@ export function useAppearancePreferences() {
           }
         }
         const saved = await read();
-        if (JSON.stringify(saved[themeKey]) !== JSON.stringify(desired) || saved[codeKey] !== codeThemeId) throw new Error("主题读回不一致");
+        if (JSON.stringify(saved[themeKey]) !== JSON.stringify(nextTheme) || saved[codeKey] !== nextCodeThemeId) throw new Error("主题读回不一致");
         if (alive.current) { preferencesRef.current = saved; setPreferences(saved); }
         return "saved";
       } catch (reason) {
@@ -205,6 +227,7 @@ export function useAppearancePreferences() {
       }
     };
     const operation = themeQueue.current.then(run, run);
+    entry.promise = operation;
     themeQueue.current = operation.finally(() => {
       themeWrites.current -= 1;
       if (themeWrites.current === 0) {

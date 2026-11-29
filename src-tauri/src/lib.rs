@@ -1855,6 +1855,7 @@ fn help_link_command(target: &str) -> Result<std::process::Command, String> {
         "changelog" => "https://developers.openai.com/codex/changelog",
         "configuration" => "https://developers.openai.com/codex/config-basic",
         "global-guidance" => "https://developers.openai.com/codex/guides/agents-md/#create-global-guidance",
+        "memories" => "https://developers.openai.com/codex/memories",
         _ => return Err("未知帮助链接".to_string()),
     };
     #[cfg(target_os = "windows")]

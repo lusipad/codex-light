@@ -24,6 +24,7 @@ export const NotificationSettings: React.FC<{ state: NotificationState }> = ({ s
   const restoreSoundFocus = useRef(false);
   const refreshPermission = useRef<(() => Promise<void>) | null>(null);
   const selectedByControl = useRef<NotificationSound | null>(null);
+  const didMountRef = useRef(false);
   const sound = state.preferences["notifications-sound"];
   useEffect(() => {
     alive.current = true;
@@ -51,8 +52,14 @@ export const NotificationSettings: React.FC<{ state: NotificationState }> = ({ s
     };
   }, []);
   useEffect(() => {
-    if (selectedByControl.current !== null && JSON.stringify(selectedByControl.current) === JSON.stringify(sound)) {
-      selectedByControl.current = null;
+    if (!didMountRef.current) {
+      didMountRef.current = true;
+      void stopNotificationSound().catch(() => {});
+      return;
+    }
+    const selected = selectedByControl.current;
+    selectedByControl.current = null;
+    if (selected !== null && JSON.stringify(selected) === JSON.stringify(sound)) {
       return;
     }
     const request = ++operation.current;
@@ -92,7 +99,7 @@ export const NotificationSettings: React.FC<{ state: NotificationState }> = ({ s
         if (!["default", "classic", "none"].includes(value) && value !== sound) return;
         next = value as NotificationSound;
       }
-      selectedByControl.current = next;
+      selectedByControl.current = typeof next === "string" && next === sound ? null : next;
       void playNotificationChime("done", next).catch(error => {
         if (alive.current && request === operation.current) setSoundError(`无法试听提示音：${String(error)}`);
       });
@@ -152,7 +159,7 @@ export const NotificationSettings: React.FC<{ state: NotificationState }> = ({ s
           { value: "import", label: "选择自定义提示音…" }]} /></div>
     </div>
     </div>
-    {soundError && <p className="notification-settings-alert" role="alert">{soundError}</p>}
+    {soundError && !(state.error && soundError === "无法更改通知提示音。请重试") && <p className="notification-settings-alert" role="alert">{soundError}</p>}
     {systemError && <p className="notification-settings-alert" role="alert">{systemError}</p>}
     {state.error && <div className="notification-settings-alert" role="alert"><span>{state.error}</span><button type="button" className="notification-permission-button" disabled={state.busy} onClick={state.reload}>重新读取</button></div>}
   </section>;

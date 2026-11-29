@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { GeneralPreferenceSelect } from "./GeneralPreferenceSelect";
 import {
   VOICE_ENGINE_OPTIONS,
@@ -62,6 +62,20 @@ export function VoiceSettings() {
   const [realtimeChecking, setRealtimeChecking] = useState(false);
   const [realtimeResult, setRealtimeResult] = useState<VoiceRealtimeCheck | null>(null);
 
+  const mountedRef = useRef(true);
+  const capReqSeqRef = useRef(0);
+  const verifyReqSeqRef = useRef(0);
+  const realtimeReqSeqRef = useRef(0);
+  const inFlightWhisperValueRef = useRef<Partial<Record<"whisperCliPath" | "whisperModelPath", string>>>({});
+  const inFlightWhisperPromiseRef = useRef<Partial<Record<"whisperCliPath" | "whisperModelPath", Promise<boolean>>>>({});
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
   useEffect(() => {
     setCliDraft(preferences.whisperCliPath);
   }, [preferences.whisperCliPath]);
@@ -71,15 +85,20 @@ export function VoiceSettings() {
   }, [preferences.whisperModelPath]);
 
   const refreshCapabilities = useCallback(async () => {
+    const seq = ++capReqSeqRef.current;
     setCapLoading(true);
     setCapError(null);
     try {
       const caps = await readVoiceCapabilities();
+      if (!mountedRef.current || seq !== capReqSeqRef.current) return;
       setCapabilities(caps);
     } catch (err) {
+      if (!mountedRef.current || seq !== capReqSeqRef.current) return;
       setCapError(err instanceof Error ? err.message : String(err));
     } finally {
-      setCapLoading(false);
+      if (mountedRef.current && seq === capReqSeqRef.current) {
+        setCapLoading(false);
+      }
     }
   }, []);
 
@@ -97,10 +116,39 @@ export function VoiceSettings() {
     return base;
   })();
 
+  const commitWhisperField = async (
+    field: "whisperCliPath" | "whisperModelPath",
+    rawValue: string,
+  ): Promise<{ ok: boolean; changed: boolean }> => {
+    const trimmed = rawValue.trim();
+    const existingPromise = inFlightWhisperPromiseRef.current[field];
+    if (existingPromise && inFlightWhisperValueRef.current[field] === trimmed) {
+      const ok = await existingPromise;
+      return { ok, changed: ok };
+    }
+    if (inFlightWhisperValueRef.current[field] === undefined && trimmed === preferences[field]) {
+      return { ok: true, changed: false };
+    }
+    inFlightWhisperValueRef.current[field] = trimmed;
+    const promise = updatePreference(field, trimmed);
+    inFlightWhisperPromiseRef.current[field] = promise;
+    try {
+      const ok = await promise;
+      return { ok, changed: ok };
+    } finally {
+      if (inFlightWhisperPromiseRef.current[field] === promise) {
+        delete inFlightWhisperPromiseRef.current[field];
+        delete inFlightWhisperValueRef.current[field];
+      }
+    }
+  };
+
   const handleSaveWhisperPaths = async () => {
-    const cliOk = await updatePreference("whisperCliPath", cliDraft.trim());
-    const modelOk = await updatePreference("whisperModelPath", modelDraft.trim());
-    if (cliOk && modelOk) {
+    const cli = await commitWhisperField("whisperCliPath", cliDraft);
+    if (!mountedRef.current) return;
+    const model = await commitWhisperField("whisperModelPath", modelDraft);
+    if (!mountedRef.current) return;
+    if (cli.ok && model.ok) {
       await refreshCapabilities();
     }
   };
@@ -113,30 +161,49 @@ export function VoiceSettings() {
       setVerifyError("请先填写本地 Whisper .bin 模型路径。");
       return;
     }
+    const seq = ++verifyReqSeqRef.current;
     setVerifying(true);
     setVerifyError(null);
     try {
       const res = await verifyWhisperModel({ cliPath: targetCli, modelPath: targetModel });
+      if (!mountedRef.current || seq !== verifyReqSeqRef.current) return;
       setVerifyResult(res);
-      await updatePreference("whisperCliPath", targetCli);
-      await updatePreference("whisperModelPath", targetModel);
-      await refreshCapabilities();
+      let persistedAny = false;
+      if (res.cliValid) {
+        const cli = await commitWhisperField("whisperCliPath", targetCli);
+        if (!mountedRef.current || seq !== verifyReqSeqRef.current) return;
+        if (cli.ok && cli.changed) persistedAny = true;
+      }
+      if (res.modelValid) {
+        const model = await commitWhisperField("whisperModelPath", targetModel);
+        if (!mountedRef.current || seq !== verifyReqSeqRef.current) return;
+        if (model.ok && model.changed) persistedAny = true;
+      }
+      if (persistedAny || res.cliValid || res.modelValid) {
+        await refreshCapabilities();
+      }
     } catch (err) {
+      if (!mountedRef.current || seq !== verifyReqSeqRef.current) return;
       setVerifyResult(null);
       setVerifyError(err instanceof Error ? err.message : String(err));
     } finally {
-      setVerifying(false);
+      if (mountedRef.current && seq === verifyReqSeqRef.current) {
+        setVerifying(false);
+      }
     }
   };
 
   const handleCheckRealtime = async () => {
+    const seq = ++realtimeReqSeqRef.current;
     setRealtimeChecking(true);
     try {
       const createSession = capabilities?.realtimeEligible === true;
       const result = await checkVoiceRealtimeSession(createSession);
+      if (!mountedRef.current || seq !== realtimeReqSeqRef.current) return;
       setRealtimeResult(result);
       await refreshCapabilities();
     } catch (err) {
+      if (!mountedRef.current || seq !== realtimeReqSeqRef.current) return;
       setRealtimeResult({
         eligible: false,
         hasApiKey: false,
@@ -146,7 +213,9 @@ export function VoiceSettings() {
         message: err instanceof Error ? err.message : String(err),
       });
     } finally {
-      setRealtimeChecking(false);
+      if (mountedRef.current && seq === realtimeReqSeqRef.current) {
+        setRealtimeChecking(false);
+      }
     }
   };
 
@@ -289,9 +358,27 @@ export function VoiceSettings() {
                     placeholder="例如 C:\whisper\whisper-cli.exe（留空使用默认目录）"
                     disabled={!ready || verifying}
                     onChange={(event) => setCliDraft(event.target.value)}
-                    onBlur={() => {
-                      if (cliDraft.trim() !== preferences.whisperCliPath) {
-                        void updatePreference("whisperCliPath", cliDraft.trim());
+                    onBlur={(event) => {
+                      const nextTargetId = (event.relatedTarget as HTMLElement | null)?.id;
+                      if (nextTargetId === "voice-whisper-save" || nextTargetId === "voice-whisper-verify") return;
+                      const trimmed = cliDraft.trim();
+                      if (trimmed !== preferences.whisperCliPath) {
+                        void commitWhisperField("whisperCliPath", trimmed).then((result) => {
+                          if (result.ok && result.changed && mountedRef.current) {
+                            void refreshCapabilities();
+                          }
+                        });
+                      }
+                    }}
+                    onKeyDown={(event) => {
+                      if (event.nativeEvent?.isComposing || event.keyCode === 229 || event.nativeEvent?.keyCode === 229) return;
+                      if (event.key === "Enter") {
+                        event.preventDefault();
+                        if (ready && !verifying) void handleSaveWhisperPaths();
+                      } else if (event.key === "Escape") {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        setCliDraft(preferences.whisperCliPath);
                       }
                     }}
                   />
@@ -306,9 +393,27 @@ export function VoiceSettings() {
                     placeholder="例如 C:\whisper\ggml-base.bin（留空使用默认目录）"
                     disabled={!ready || verifying}
                     onChange={(event) => setModelDraft(event.target.value)}
-                    onBlur={() => {
-                      if (modelDraft.trim() !== preferences.whisperModelPath) {
-                        void updatePreference("whisperModelPath", modelDraft.trim());
+                    onBlur={(event) => {
+                      const nextTargetId = (event.relatedTarget as HTMLElement | null)?.id;
+                      if (nextTargetId === "voice-whisper-save" || nextTargetId === "voice-whisper-verify") return;
+                      const trimmed = modelDraft.trim();
+                      if (trimmed !== preferences.whisperModelPath) {
+                        void commitWhisperField("whisperModelPath", trimmed).then((result) => {
+                          if (result.ok && result.changed && mountedRef.current) {
+                            void refreshCapabilities();
+                          }
+                        });
+                      }
+                    }}
+                    onKeyDown={(event) => {
+                      if (event.nativeEvent?.isComposing || event.keyCode === 229 || event.nativeEvent?.keyCode === 229) return;
+                      if (event.key === "Enter") {
+                        event.preventDefault();
+                        if (ready && !verifying) void handleSaveWhisperPaths();
+                      } else if (event.key === "Escape") {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        setModelDraft(preferences.whisperModelPath);
                       }
                     }}
                   />

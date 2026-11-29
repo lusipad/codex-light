@@ -149,7 +149,14 @@ export function useAgentConfiguration({ cwd, accountIdentity }: { cwd?: string; 
     if (!snapshot || !scope || current.busy || current.reading) return false;
     const field = agentConfigurationFields(snapshot, scope).find(field => field.key === key);
     if (!field || field.disabled || !field.visible || (key === "sandbox_workspace_write.network_access" ? typeof value !== "boolean" : !field.options.some(option => option.value === value))) return false;
-    if (Object.is(getConfigValue(scope.config, key) ?? null, value)) return true;
+    const ownValue = getConfigValue(scope.config, key) ?? null;
+    if (Object.is(ownValue, value)) {
+      if (value === null && field.inherited && field.value != null) {
+        setErrors(previous => ({ ...previous, [key]: "当前值继承自上层配置，无法在当前配置范围重置为“模型默认”，请在上层配置中修改。" }));
+        return false;
+      }
+      return true;
+    }
     const epoch = current.epoch;
     current.busy = true; current.request += 1; setPendingKey(key); setErrors({});
     try {
@@ -174,12 +181,18 @@ export function useAgentConfiguration({ cwd, accountIdentity }: { cwd?: string; 
   const openConfig = async () => {
     const id = current.selectedScopeId, epoch = current.epoch;
     if (!id) return;
+    setErrors(previous => {
+      if (!("_open" in previous)) return previous;
+      const { _open: _, ...rest } = previous;
+      return rest;
+    });
     try { await tauriInvoke("agent_configuration_open", { cwd: cwd ?? null, scopeId: id }); }
     catch (error) { if (valid(epoch)) setErrors(previous => ({ ...previous, _open: String(error) })); }
   };
   const visibleData = current.context === context ? current.data : null;
   const scopes = visibleData?.scopes ?? [];
   const scope = scopes.find(scope => scope.id === selectedScopeId) ?? null;
+  const busy = pendingKey !== null;
   return { data: visibleData, scopes, scope, selectedScopeId, selectScope,
-    fields: visibleData ? agentConfigurationFields(visibleData, scope).map(field => loading ? { ...field, disabled: true } : field) : [], loading, pendingKey, errors, reload, change, openConfig };
+    fields: visibleData ? agentConfigurationFields(visibleData, scope).map(field => loading || busy ? { ...field, disabled: true } : field) : [], loading, busy, pendingKey, errors, reload, change, openConfig };
 }

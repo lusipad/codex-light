@@ -134,6 +134,7 @@ export const KeyboardShortcutsSettings: React.FC<{ state: PreferencesProp }> = (
   const latest = useRef(state);
   const mounted = useRef(true);
   const keystrokesPrev = useRef(false);
+  const keystrokesBlurExit = useRef(false);
   const baseId = useId();
   latest.current = state;
 
@@ -147,7 +148,8 @@ export const KeyboardShortcutsSettings: React.FC<{ state: PreferencesProp }> = (
   useEffect(() => {
     if (editing) captureRef.current?.focus();
     else if (keystrokes) searchRef.current?.focus();
-    else if (keystrokesPrev.current) searchRef.current?.focus();
+    else if (keystrokesPrev.current && !keystrokesBlurExit.current) searchRef.current?.focus();
+    keystrokesBlurExit.current = false;
     keystrokesPrev.current = keystrokes;
   }, [editing, keystrokes]);
 
@@ -197,8 +199,12 @@ export const KeyboardShortcutsSettings: React.FC<{ state: PreferencesProp }> = (
 
   const finish = async (restoreFocus = true) => {
     clearSequence();
-    if (!(await latest.current.setCapturing(false)) || !mounted.current) return;
+    if (!(await latest.current.setCapturing(false)) || !mounted.current) {
+      keystrokesBlurExit.current = false;
+      return;
+    }
     returnFocus.current = restoreFocus ? (editing ? { id: editing.id, index: editing.index } : triggerRef.current) : null;
+    if (keystrokes) setQuery("");
     setEditing(null);
     setKeystrokes(false);
     setConflict(null);
@@ -289,7 +295,11 @@ export const KeyboardShortcutsSettings: React.FC<{ state: PreferencesProp }> = (
       });
       return;
     }
-    if (await applyRowUpdate(editing.id, update)) await finish();
+    if (await applyRowUpdate(editing.id, update)) {
+      await finish();
+    } else if (mounted.current && document.activeElement !== captureRef.current) {
+      await finish(false);
+    }
   };
 
   const capture = (event: React.KeyboardEvent<HTMLInputElement>) => {
@@ -427,7 +437,17 @@ export const KeyboardShortcutsSettings: React.FC<{ state: PreferencesProp }> = (
       </div>
 
       <div className="keyboard-settings-sticky">
-        <div className="keyboard-settings-search-box" data-codex-shortcut-capture={keystrokes || undefined}>
+        <div
+          className="keyboard-settings-search-box"
+          data-codex-shortcut-capture={keystrokes || undefined}
+          onBlur={event => {
+            if (!keystrokes || state.busy) return;
+            if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+              keystrokesBlurExit.current = true;
+              void finish(false);
+            }
+          }}
+        >
           <Search size={14} className="keyboard-settings-search-icon" aria-hidden="true" />
           <input
             ref={searchRef}

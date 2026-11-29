@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { parseAppearanceFontSize, type AppearanceState } from "../appearancePreferences";
 import { copyTextToClipboard } from "../clipboard";
-import { loadThemePreset, parseTheme, resetAdvancedTheme, serializeTheme, themePresets,
+import { loadThemePreset, parseTheme, resetAdvancedTheme, serializeTheme, themePresets, themeVariables,
   type ChromeTheme, type ThemeVariant } from "../appearanceTheme";
 import { AppearanceThemePresetPicker } from "./AppearanceThemePresetPicker";
 import { AppearanceFontPicker } from "./AppearanceFontPicker";
@@ -41,8 +41,10 @@ function FontSizeField({ setting, state, label }: {
   </div>;
 }
 
-function ThemeTextField({ label, value, disabled, colorPending = false, onSave }: {
-  label: string; value: string; disabled: boolean; colorPending?: boolean; onSave: (value: string) => void;
+function ThemeTextField({ label, value, disabled, colorPending = false, onPreview, onSave }: {
+  label: string; value: string; disabled: boolean; colorPending?: boolean;
+  onPreview?: (value: string | null) => void;
+  onSave: (value: string) => void;
 }) {
   const [draft, setDraft] = useState(value);
   const composing = useRef(false);
@@ -53,7 +55,7 @@ function ThemeTextField({ label, value, disabled, colorPending = false, onSave }
     if (!disabled && hex.length === 6 && (colorPending || `#${hex}`.toLowerCase() !== value.toLowerCase())) onSave(`#${hex.toLowerCase()}`);
   };
   return <div className="appearance-value-control appearance-color-control">
-    {<AppearanceColorPicker label={`${label}选择器`} value={value} disabled={disabled} pending={colorPending} onChange={onSave} />}
+    {<AppearanceColorPicker label={`${label}选择器`} value={value} disabled={disabled} pending={colorPending} closeOnDisabled onPreviewChange={onPreview} onChange={onSave} />}
     <input type="text" aria-label={label} value={!composing.current ? draft.toUpperCase() : draft}
       placeholder="#RRGGBB" disabled={disabled}
       spellCheck={false}
@@ -156,14 +158,41 @@ function ThemeCard({ state, variant, advanced = false, showTitle, editRevision, 
   const [importing, setImporting] = useState(false);
   const [loadingPreset, setLoadingPreset] = useState(false);
   const [colorDraft, setColorDraft] = useState<ChromeTheme | null>(null);
+  const [colorPreview, setColorPreview] = useState<ChromeTheme | null>(null);
   const colorSaving = colorDraft !== null;
   const colorWrites = useRef(0), desiredColorTheme = useRef<ChromeTheme | null>(null);
   const presetRequest = useRef(0);
   const pending = useRef(false);
   const alive = useRef(true);
+  const appliedLiveTheme = useRef(false);
   const name = variant === "light" ? "浅色" : "深色";
   const presets = themePresets(variant);
+  const liveTheme = colorPreview ?? colorDraft;
   useEffect(() => { alive.current = true; return () => { alive.current = false; editRevision.current++; }; }, [editRevision]);
+  useEffect(() => {
+    if (typeof document === "undefined" || !document.documentElement?.style) return;
+    const root = document.documentElement;
+    if (liveTheme && variant === state.variant) {
+      appliedLiveTheme.current = true;
+      for (const [key, value] of Object.entries(themeVariables(liveTheme, variant))) {
+        root.style.setProperty(key, value);
+      }
+      return;
+    }
+    if (appliedLiveTheme.current) {
+      appliedLiveTheme.current = false;
+      for (const [key, value] of Object.entries(themeVariables(latestTheme.current, variant))) {
+        root.style.setProperty(key, value);
+      }
+    }
+  }, [liveTheme, variant, state.variant]);
+  useEffect(() => () => {
+    if (!appliedLiveTheme.current || typeof document === "undefined" || !document.documentElement?.style) return;
+    appliedLiveTheme.current = false;
+    for (const [key, value] of Object.entries(themeVariables(latestTheme.current, variant))) {
+      document.documentElement.style.setProperty(key, value);
+    }
+  }, [variant]);
   const persistTheme = async (next: ChromeTheme, nextId = codeThemeId) => {
     if (pending.current || colorWrites.current || state.busy) return false;
     editRevision.current++;
@@ -178,11 +207,21 @@ function ThemeCard({ state, variant, advanced = false, showTitle, editRevision, 
     } finally { pending.current = false; }
   };
   const patch = (value: Partial<ChromeTheme>) => { void persistTheme({ ...theme, ...value }); };
+  const previewColor = (key: "accent" | "surface" | "ink", value: string | null) => {
+    if (value === null) { setColorPreview(null); return; }
+    if (pending.current || (state.busy && !colorWrites.current)) return;
+    setColorPreview(current => ({
+      ...(current ?? desiredColorTheme.current ?? latestTheme.current),
+      [key]: value,
+      ...(key === "accent" ? { accentSource: "custom" as const } : {}),
+    }));
+  };
   const patchColor = (key: "accent" | "surface" | "ink", value: string) => {
     if (pending.current || (state.busy && !colorWrites.current)) return;
     const next = { ...(desiredColorTheme.current ?? latestTheme.current), [key]: value,
       ...(key === "accent" ? { accentSource: "custom" as const } : {}) };
-    desiredColorTheme.current = next; colorWrites.current++; editRevision.current++; setColorDraft(next);
+    desiredColorTheme.current = next; colorWrites.current++; editRevision.current++;
+    setColorPreview(null); setColorDraft(next);
     setNotice(""); setFailure("");
     void state.saveTheme(variant, next, codeThemeId).catch(() => {
       if (alive.current) setFailure("无法应用主题");
@@ -245,7 +284,8 @@ function ThemeCard({ state, variant, advanced = false, showTitle, editRevision, 
         ["ink", "前景", "选择主要文本颜色"],
       ] as const).map(([key, label, desc]) =>
         <div className="appearance-setting-row" key={key}><span>{label}</span><p className="appearance-row-desc">{desc}</p><ThemeTextField label={`${name} ${label}`}
-          value={(colorDraft ?? theme)[key]} colorPending={colorSaving} disabled={state.busy && !colorSaving} onSave={value => patchColor(key, value)} /></div>)}
+          value={(colorPreview ?? colorDraft ?? theme)[key]} colorPending={colorSaving} disabled={state.busy && !colorSaving}
+          onPreview={value => previewColor(key, value)} onSave={value => patchColor(key, value)} /></div>)}
       {fontControl("ui", "字体", "family")}
     </>}
     {advanced && <>
@@ -276,7 +316,12 @@ export const AppearanceSettings: React.FC<{ state: AppearanceState; onNotify?: (
   const [resetting, setResetting] = useState(false);
   const [resetError, setResetError] = useState(false);
   const resetPending = useRef(false);
+  const mountedRef = useRef(true);
   const themeRevisions = useRef({ light: { current: 0 }, dark: { current: 0 } });
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
   const variants: ThemeVariant[] = separateModes ? ["light", "dark"] : [state.variant];
   const hasAdvancedChanges = separateModes || state.preferences.sansFontSize !== 14 || state.preferences.codeFontSize !== 12 ||
     state.preferences["reduced-motion-preference"] !== "system" || (["light", "dark"] as const).some(variant => {
@@ -286,18 +331,26 @@ export const AppearanceSettings: React.FC<{ state: AppearanceState; onNotify?: (
     });
   const reset = async () => {
     if (resetPending.current || state.busy) return;
-    resetPending.current = true; setResetting(true); setResetError(false); setSeparateModes(false);
+    resetPending.current = true; setResetting(true); setResetError(false);
     themeRevisions.current.light.current++; themeRevisions.current.dark.current++;
     let failed = false;
-    for (const variant of ["light", "dark"] as const) {
-      const theme = variant === "light" ? state.preferences.appearanceLightChromeTheme : state.preferences.appearanceDarkChromeTheme;
-      const id = variant === "light" ? state.preferences.appearanceLightCodeThemeId : state.preferences.appearanceDarkCodeThemeId;
-      try { if (await state.saveTheme(variant, resetAdvancedTheme(theme, variant, false), id) !== "saved") failed = true; } catch { failed = true; }
+    try {
+      for (const variant of ["light", "dark"] as const) {
+        const theme = variant === "light" ? state.preferences.appearanceLightChromeTheme : state.preferences.appearanceDarkChromeTheme;
+        const id = variant === "light" ? state.preferences.appearanceLightCodeThemeId : state.preferences.appearanceDarkCodeThemeId;
+        try { if (await state.saveTheme(variant, resetAdvancedTheme(theme, variant, false), id) !== "saved") failed = true; } catch { failed = true; }
+      }
+      for (const [key, value] of [["sansFontSize", 14], ["codeFontSize", 12], ["reduced-motion-preference", "system"]] as const) {
+        try { if (await state.save(key, value) !== "saved") failed = true; } catch { failed = true; }
+      }
+    } finally {
+      resetPending.current = false;
+      if (mountedRef.current) {
+        if (!failed) setSeparateModes(false);
+        setResetError(failed);
+        setResetting(false);
+      }
     }
-    for (const [key, value] of [["sansFontSize", 14], ["codeFontSize", 12], ["reduced-motion-preference", "system"]] as const) {
-      try { if (await state.save(key, value) !== "saved") failed = true; } catch { failed = true; }
-    }
-    setResetError(failed); setResetting(false); resetPending.current = false;
   };
   const controlsState = resetting ? { ...state, busy: true } : state;
   return <div className="appearance-settings">

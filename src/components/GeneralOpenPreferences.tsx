@@ -33,10 +33,26 @@ export const GeneralPermissionsSection: React.FC<GeneralPermissionsSectionProps>
   const agentConfig = useAgentConfiguration({ cwd, accountIdentity });
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [linkError, setLinkError] = useState<string | null>(null);
+  const fullAccessRef = useRef<HTMLInputElement>(null);
+  const confirmDialogRef = useRef<HTMLDivElement>(null);
+  const confirmCancelRef = useRef<HTMLButtonElement>(null);
+  const restoreFocusRef = useRef(false);
+  const priorSafeModeRef = useRef<{ scope: string; mode: string } | null>(null);
   const sandboxField = agentConfig.fields.find(field => field.key === "sandbox_mode") ?? null;
+  const scopeKey = `${cwd ?? ""}\0${accountIdentity ?? ""}`;
+  if (typeof sandboxField?.value === "string" && sandboxField.value !== "danger-full-access") {
+    priorSafeModeRef.current = { scope: scopeKey, mode: sandboxField.value };
+  } else if (priorSafeModeRef.current && priorSafeModeRef.current.scope !== scopeKey) {
+    priorSafeModeRef.current = null;
+  }
   const isFullAccess = sandboxField?.value === "danger-full-access";
   const canEnableFullAccess = Boolean(sandboxField?.options.some(option => option.value === "danger-full-access"));
-  const safeFallbackMode = sandboxField?.options.find(option => option.value === "workspace-write")?.value
+  const priorSafeMode = priorSafeModeRef.current?.scope === scopeKey
+    && sandboxField?.options.some(option => option.value === priorSafeModeRef.current?.mode && option.value !== "danger-full-access")
+    ? priorSafeModeRef.current.mode
+    : null;
+  const safeFallbackMode = priorSafeMode
+    ?? sandboxField?.options.find(option => option.value === "workspace-write")?.value
     ?? sandboxField?.options.find(option => option.value === "read-only")?.value
     ?? null;
   const saving = agentConfig.pendingKey === "sandbox_mode";
@@ -46,6 +62,69 @@ export const GeneralPermissionsSection: React.FC<GeneralPermissionsSectionProps>
     || sandboxField.disabled
     || (isFullAccess ? safeFallbackMode === null : !canEnableFullAccess);
   const errorText = agentConfig.errors.sandbox_mode ?? agentConfig.errors._load ?? linkError;
+
+  const closeConfirmModal = () => {
+    restoreFocusRef.current = true;
+    setConfirmOpen(false);
+  };
+
+  useEffect(() => {
+    if (!confirmOpen || typeof window === "undefined") return;
+    confirmCancelRef.current?.focus();
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.isComposing || event.keyCode === 229) return;
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        restoreFocusRef.current = true;
+        setConfirmOpen(false);
+        return;
+      }
+      if (event.key === "Tab") {
+        const dialog = confirmDialogRef.current;
+        if (!dialog) return;
+        const focusables = Array.from(
+          dialog.querySelectorAll<HTMLElement>(
+            'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+          )
+        );
+        if (focusables.length === 0) {
+          event.preventDefault();
+          return;
+        }
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        const active = typeof document !== "undefined" ? (document.activeElement as HTMLElement | null) : null;
+        event.preventDefault();
+        if (event.shiftKey) {
+          if (!active || active === first || !dialog.contains(active)) {
+            last.focus();
+          } else {
+            const index = focusables.indexOf(active);
+            (focusables[index - 1] ?? last).focus();
+          }
+        } else {
+          if (!active || active === last || !dialog.contains(active)) {
+            first.focus();
+          } else {
+            const index = focusables.indexOf(active);
+            (focusables[index + 1] ?? first).focus();
+          }
+        }
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown, true);
+    return () => window.removeEventListener("keydown", handleKeyDown, true);
+  }, [confirmOpen]);
+
+  useEffect(() => {
+    if (!confirmOpen && restoreFocusRef.current && !toggleDisabled) {
+      restoreFocusRef.current = false;
+      const target = fullAccessRef.current
+        ?? (typeof document !== "undefined" ? document.getElementById("general-full-access") : null);
+      target?.focus();
+    }
+  }, [confirmOpen, toggleDisabled]);
 
   const applySandboxMode = async (nextMode: string) => {
     setLinkError(null);
@@ -120,6 +199,7 @@ export const GeneralPermissionsSection: React.FC<GeneralPermissionsSectionProps>
                 <label className="switch-control">
                   <input
                     id="general-full-access"
+                    ref={fullAccessRef}
                     type="checkbox"
                     role="switch"
                     checked={isFullAccess}
@@ -146,18 +226,19 @@ export const GeneralPermissionsSection: React.FC<GeneralPermissionsSectionProps>
           className="settings-confirm-backdrop"
           role="presentation"
           onClick={event => {
-            if (event.target === event.currentTarget) setConfirmOpen(false);
+            if (event.target === event.currentTarget) closeConfirmModal();
           }}
           onKeyDown={event => {
-            if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+            if (event.nativeEvent.isComposing || event.keyCode === 229 || event.nativeEvent.keyCode === 229) return;
             if (event.key === "Escape") {
               event.preventDefault();
               event.stopPropagation();
-              setConfirmOpen(false);
+              closeConfirmModal();
             }
           }}
         >
           <div
+            ref={confirmDialogRef}
             className="settings-confirm-dialog"
             role="dialog"
             aria-modal="true"
@@ -170,10 +251,11 @@ export const GeneralPermissionsSection: React.FC<GeneralPermissionsSectionProps>
             </p>
             <div className="settings-confirm-actions">
               <button
+                ref={confirmCancelRef}
                 type="button"
                 className="settings-confirm-cancel"
                 autoFocus
-                onClick={() => setConfirmOpen(false)}
+                onClick={closeConfirmModal}
               >
                 取消
               </button>
@@ -182,7 +264,7 @@ export const GeneralPermissionsSection: React.FC<GeneralPermissionsSectionProps>
                 className="settings-confirm-submit"
                 disabled={saving}
                 onClick={() => {
-                  setConfirmOpen(false);
+                  closeConfirmModal();
                   void applySandboxMode("danger-full-access");
                 }}
               >
@@ -275,8 +357,11 @@ export const GeneralOpenPreferences: React.FC<{ bottomPanelLauncher?: BottomPane
         <div className="bottom-panel-launcher-setting">
           <label className="switch-control">
             <input id="bottom-panel-launcher" type="checkbox" role="switch" checked={bottomPanelLauncher.visible}
-              aria-describedby="bottom-panel-launcher-description" aria-disabled={bottomPanelLauncher.busy}
-              onChange={event => bottomPanelLauncher.save(event.target.checked)} />
+              aria-describedby="bottom-panel-launcher-description" disabled={bottomPanelLauncher.busy}
+              aria-disabled={bottomPanelLauncher.busy}
+              onChange={event => {
+                if (!bottomPanelLauncher.busy) bottomPanelLauncher.save(event.target.checked);
+              }} />
             <span className="switch-slider" aria-hidden="true" />
           </label>
         </div>

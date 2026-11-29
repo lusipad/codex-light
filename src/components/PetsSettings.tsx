@@ -90,18 +90,27 @@ function writeDesktopMiniPetVisible(visible: boolean): void {
   }
 }
 
-export function PetsSettings({ state, visible, onSetVisible }: {
-  state: PetPreferencesState; visible: boolean; onSetVisible: (visible: boolean) => void;
+export function PetsSettings({ state, visible, desktopWindowVisible: desktopWindowVisibleProp, onSetVisible }: {
+  state: PetPreferencesState; visible: boolean; desktopWindowVisible?: boolean; onSetVisible: (visible: boolean) => void;
 }) {
   const { preferences, pets, ready, busy, error, save, load } = state;
   const [folderError, setFolderError] = useState<string | null>(null);
   const [previewState, setPreviewState] = useState<BuiltInPetState>("idle");
-  const [desktopWindowVisible, setDesktopWindowVisible] = useState<boolean>(readDesktopMiniPetVisible());
+  const [localDesktopWindowVisible, setLocalDesktopWindowVisible] = useState<boolean>(
+    desktopWindowVisibleProp ?? readDesktopMiniPetVisible()
+  );
   const [desktopWindowBusy, setDesktopWindowBusy] = useState(false);
   const [desktopWindowError, setDesktopWindowError] = useState<string | null>(null);
+  const mountedRef = useRef(true);
   const folderGeneration = useRef(0);
   const desktopPendingRef = useRef(false);
-  useEffect(() => () => { folderGeneration.current++; }, []);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      folderGeneration.current++;
+    };
+  }, []);
   const [sizeDraft, setSizeDraft] = useState(preferences.petSize);
   useEffect(() => { setSizeDraft(preferences.petSize); }, [preferences.petSize, ready]);
 
@@ -113,7 +122,7 @@ export function PetsSettings({ state, visible, onSetVisible }: {
       if (!disposed) {
         const nextVisible = Boolean(payload?.visible);
         writeDesktopMiniPetVisible(nextVisible);
-        setDesktopWindowVisible(nextVisible);
+        setLocalDesktopWindowVisible(nextVisible);
       }
     }).then((stop) => {
       if (disposed) stop();
@@ -125,6 +134,7 @@ export function PetsSettings({ state, visible, onSetVisible }: {
     };
   }, []);
 
+  const desktopWindowVisible = desktopWindowVisibleProp ?? localDesktopWindowVisible;
   const selected = preferences.selectedAvatarId ?? "codex";
   const selectedCustomPet = pets.find(pet => pet.id === selected) ?? null;
   const selectedBuiltInMeta = PET_SPECIES_LIST.find(pet => pet.id === selected) ?? null;
@@ -147,12 +157,12 @@ export function PetsSettings({ state, visible, onSetVisible }: {
       try {
         await tauriInvoke("mini_pet_window_hide");
         writeDesktopMiniPetVisible(false);
-        setDesktopWindowVisible(false);
+        if (mountedRef.current) setLocalDesktopWindowVisible(false);
       } catch {
         // continue toggling in-app mini
       }
     }
-    onSetVisible(next);
+    if (mountedRef.current) onSetVisible(next);
   };
 
   const handleToggleDesktopWindow = async (next: boolean) => {
@@ -166,13 +176,14 @@ export function PetsSettings({ state, visible, onSetVisible }: {
         : await tauriInvoke<boolean>("mini_pet_window_hide");
       const nowVisible = result === true;
       writeDesktopMiniPetVisible(nowVisible);
-      setDesktopWindowVisible(nowVisible);
+      if (!mountedRef.current) return;
+      setLocalDesktopWindowVisible(nowVisible);
       if (nowVisible && visible) onSetVisible(false);
     } catch (cause) {
-      setDesktopWindowError(`无法切换桌面置顶浮窗：${String(cause)}`);
+      if (mountedRef.current) setDesktopWindowError(`无法切换桌面置顶浮窗：${String(cause)}`);
     } finally {
       desktopPendingRef.current = false;
-      setDesktopWindowBusy(false);
+      if (mountedRef.current) setDesktopWindowBusy(false);
     }
   };
 

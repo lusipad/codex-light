@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import { isTauriRuntime, tauriInvoke } from "../bridge";
 import { memoryPreferenceValues, useMemoryPreferences } from "../memoryPreferences";
 import "./MemorySettings.css";
 
@@ -28,6 +29,7 @@ export function MemorySettings({ active, accountIdentity, connectionIdentity, on
   const state = useMemoryPreferences({ active, accountIdentity, connectionIdentity });
   const values = memoryPreferenceValues(state.data);
   const [confirm, setConfirm] = useState(false);
+  const [linkError, setLinkError] = useState<string | null>(null);
   const dialog = useRef<HTMLDialogElement>(null);
   const deleteButton = useRef<HTMLButtonElement>(null);
   const cancelButton = useRef<HTMLButtonElement>(null);
@@ -36,9 +38,20 @@ export function MemorySettings({ active, accountIdentity, connectionIdentity, on
   const epoch = useRef(0);
   const busy = state.loading || state.pending !== null;
   useEffect(() => {
-    epoch.current++; setConfirm(false);
+    epoch.current++; setConfirm(false); setLinkError(null);
     return () => { epoch.current++; };
   }, [accountIdentity, connectionIdentity, active]);
+  const openMemoryDocs = async (event: React.MouseEvent<HTMLAnchorElement>) => {
+    if (typeof isTauriRuntime !== "function" || !isTauriRuntime()) return;
+    event.preventDefault();
+    setLinkError(null);
+    const version = epoch.current;
+    try {
+      await tauriInvoke("open_help_link", { target: "memories" });
+    } catch (cause) {
+      if (version === epoch.current) setLinkError(`无法打开说明文档：${String(cause)}`);
+    }
+  };
   useEffect(() => {
     onNavigationGuardChange?.(active ? () => latest.current.canNavigate() : null);
     return () => onNavigationGuardChange?.(null);
@@ -68,10 +81,11 @@ export function MemorySettings({ active, accountIdentity, connectionIdentity, on
       <h3 id="codex-memory-heading">Codex 记忆</h3>
       <p className="memory-settings-subtitle">
         {host ? <>配置 Codex 在 {host} 上管理记忆的方式。</> : <>配置 Codex 管理记忆的方式。</>}{" "}
-        <a href={MEMORY_DOCS_URL} target="_blank" rel="noreferrer">了解更多</a>
+        <a href={MEMORY_DOCS_URL} target="_blank" rel="noreferrer" onClick={openMemoryDocs}>了解更多</a>
       </p>
     </div>
     <div className="memory-settings-content">
+      {linkError && <div role="alert" className="error-banner memory-settings-error"><span>{linkError}</span></div>}
       {state.loading && !state.data && <div role="status" className="memory-settings-loading">
         <MemorySpinnerIcon /><span>正在加载…</span>
       </div>}

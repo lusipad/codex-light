@@ -303,7 +303,14 @@ export function PersonalizationSettings({ active, accountIdentity, connectionIde
         value={draft} onChange={event => setDraftValue(event.target.value)} />}
     </div>}
     <dialog ref={dialog} className="codex-modal-dialog personalization-discard-dialog" aria-labelledby="personalization-discard-title"
-      aria-describedby="personalization-discard-description" onCancel={event => { event.preventDefault(); cancelConfirmation(); }}>
+      aria-describedby="personalization-discard-description"
+      onCancel={event => { event.preventDefault(); cancelConfirmation(); }}
+      onKeyDown={event => {
+        if ((event.key === "Enter" || event.key === "Escape") && (event.nativeEvent.isComposing || event.keyCode === 229 || event.nativeEvent.keyCode === 229)) {
+          event.preventDefault();
+        }
+        event.stopPropagation();
+      }}>
       <h3 id="personalization-discard-title">放弃更改？</h3>
       <p id="personalization-discard-description">{confirmation === "reload" ? "重新加载将放弃当前指令草稿。" : "你有未保存的更改。如果现在退出，更改将会丢失。"}</p>
       <div className="personalization-dialog-actions">

@@ -373,7 +373,7 @@ export function AgentSettings({
                 value={state.selectedScopeId}
                 emptyLabel={state.loading ? "正在加载..." : "配置范围不可用。"}
                 options={scopeOptions}
-                disabled={state.loading || !state.scopes.length || state.pendingKey != null}
+                disabled={state.loading || !state.scopes.length || state.pendingKey != null || Boolean(state.busy)}
                 menuClassName="agent-configuration-menu-scope"
                 onSelect={id => {
                   if (id) {
@@ -428,7 +428,7 @@ export function AgentSettings({
           )}
           {state.fields.filter(field => field.visible).map(field => {
             const id = `agent-${field.key}`;
-            const disabled = state.loading || field.disabled || state.pendingKey === field.key;
+            const disabled = state.loading || Boolean(state.busy) || field.disabled || state.pendingKey === field.key;
             const rowLockReason = field.lockedReason && field.lockedReason !== state.scope?.disabledReason
               ? field.lockedReason
               : null;

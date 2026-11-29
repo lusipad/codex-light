@@ -195,11 +195,13 @@ export const MiniPetWidget: React.FC<MiniPetWidgetProps> = ({
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
-    if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
+    if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229 || e.keyCode === 229) return;
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
       if (!e.repeat) void handleSend();
     } else if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
       setExpanded(false);
     }
   };

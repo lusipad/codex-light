@@ -182,6 +182,7 @@ interface SettingsViewProps {
   onPluginNavigationChange?: (navigation: PluginDirectoryNavigation | null) => void;
   initialSection?: SettingsSectionSlug;
   petVisible?: boolean;
+  desktopPetWindowVisible?: boolean;
   onTogglePetVisible: (visible: boolean) => void;
   onRestartAppServer: (customCliPath?: string) => void | Promise<unknown>;
   onConfigUpdated: () => void;
@@ -193,6 +194,7 @@ interface SettingsViewProps {
   onRunEnvironmentCommand: (cwd: string, command: string) => void;
   environmentTarget?: { id: string; cwd: string; configPath: string | null; edit?: boolean };
   onRunEnvironmentAction?: (request: EnvironmentActionRunRequest) => Promise<void>;
+  onNewChatInWorktree?: (worktreePath: string) => void;
 }
 
 export const SettingsView: React.FC<SettingsViewProps> = ({
@@ -223,6 +225,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onPluginNavigationChange,
   initialSection = "general-settings",
   petVisible = false,
+  desktopPetWindowVisible,
   onTogglePetVisible,
   onRestartAppServer,
   onConfigUpdated,
@@ -231,10 +234,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onOpenPluginDirectoryDetail,
   onNotify,
   onOpenLibraryStorage,
+  onNewChatInWorktree,
 }) => {
   const [activeSection, commitActiveSection] =
     useState<SettingsSectionSlug>(initialSection === "providers-models" ? "agent" : initialSection === "experimental" ? "general-settings" : initialSection);
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const navGroupsRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const activeSectionRef = useRef(activeSection);
   activeSectionRef.current = activeSection;
@@ -269,7 +274,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     const apply = () => {
       if (section !== "plugins-settings" && parsePluginManagementLocation(window.location.href)) {
         const url = new URL(window.location.href); url.pathname = "/";
-        for (const key of ["hostId", "tab", "pluginName", "marketplacePath", "remoteMarketplaceName", "mode", "breadcrumb"]) url.searchParams.delete(key);
+        for (const key of ["hostId", "tab", "pluginName", "marketplacePath", "remoteMarketplaceName", "mode", "breadcrumb", "linkId"]) url.searchParams.delete(key);
         window.history.replaceState(window.history.state, "", `${url.pathname}${url.search}${url.hash}`);
       }
       activeSectionRef.current = section; commitActiveSection(section);
@@ -277,6 +282,34 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     if (personalizationNavigationGuardRef.current?.(apply) === false) return;
     apply();
   }, []);
+  const handleNavSectionClick = useCallback((section: SettingsSectionSlug) => {
+    if (section === activeSectionRef.current) {
+      if (section === "plugins-settings") {
+        const currentLocation = parsePluginManagementLocation(window.location.href);
+        const isSubRoute = currentLocation
+          ? currentLocation.kind !== "root"
+          : /^\/settings\/plugins-settings\//.test(new URL(window.location.href).pathname);
+        if (isSubRoute) {
+          const resetToRoot = () => {
+            window.history.replaceState(window.history.state, "", "/settings/plugins-settings");
+            if (typeof window.dispatchEvent === "function") {
+              const event = typeof PopStateEvent === "function"
+                ? new PopStateEvent("popstate", { state: window.history.state })
+                : typeof Event === "function"
+                  ? new Event("popstate")
+                  : null;
+              if (event) window.dispatchEvent(event);
+            }
+            if (contentRef.current) contentRef.current.scrollTop = 0;
+          };
+          if (personalizationNavigationGuardRef.current?.(resetToRoot) === false) return;
+          resetToRoot();
+        }
+      }
+      return;
+    }
+    setActiveSection(section);
+  }, [setActiveSection]);
   const connectionIdentity = JSON.stringify([appServerStatus.connected, appServerStatus.binaryPath, appServerStatus.appServerVersion, appServerStatus.userAgent]);
   const archivedCloudTasks = useArchivedCloudTasks({ enabled: activeSection === "archived-chats",
     scope: JSON.stringify([connectionIdentity, accountIdentity]), connected: appServerStatus.connected });
@@ -288,6 +321,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
   useEffect(() => {
     if (contentRef.current) contentRef.current.scrollTop = 0;
+    setErrorBanner(null);
   }, [activeSection]);
   useEffect(() => {
     if (activeSection === "plugins-settings" && !parsePluginManagementLocation(window.location.href)) {
@@ -340,6 +374,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         <div className="settings-search-box">
           <Search size={14} aria-hidden="true" />
           <input
+            id="settings-search"
             type="text"
             role="searchbox"
             ref={searchInputRef}
@@ -348,6 +383,30 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             placeholder="搜索"
             value={navSearch}
             onChange={(e) => setNavSearch(e.target.value)}
+            onKeyDown={(event) => {
+              if (event.nativeEvent.isComposing || event.keyCode === 229 || event.nativeEvent.keyCode === 229) return;
+              if (event.key === "Escape") {
+                if (navSearch !== "") {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  setNavSearch("");
+                }
+                return;
+              }
+              if (event.key === "ArrowDown") {
+                event.preventDefault();
+                const first = navGroupsRef.current?.querySelector<HTMLButtonElement>("button[data-settings-panel-slug]")
+                  ?? event.currentTarget.closest?.(".settings-left-nav")?.querySelector<HTMLButtonElement>("button[data-settings-panel-slug]");
+                first?.focus();
+                return;
+              }
+              if (event.key === "Enter" && navSearch.trim() !== "") {
+                event.preventDefault();
+                const first = navGroupsRef.current?.querySelector<HTMLButtonElement>("button[data-settings-panel-slug]")
+                  ?? event.currentTarget.closest?.(".settings-left-nav")?.querySelector<HTMLButtonElement>("button[data-settings-panel-slug]");
+                first?.click();
+              }
+            }}
           />
           {navSearch && <button type="button" aria-label="清除设置搜索" onClick={() => {
             setNavSearch("");
@@ -355,7 +414,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           }}><X size={13} aria-hidden="true" /></button>}
         </div>
 
-        <div className="settings-nav-groups" onKeyDown={event => {
+        <div className="settings-nav-groups" ref={navGroupsRef} onKeyDown={event => {
           if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
           if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
           const current = (event.target as HTMLElement).closest<HTMLButtonElement>("button[data-settings-panel-slug]");
@@ -379,7 +438,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     activeSection === item.slug ? "active" : ""
                   }`}
                   aria-current={activeSection === item.slug ? "page" : undefined}
-                  onClick={() => setActiveSection(item.slug)}
+                  onClick={() => handleNavSectionClick(item.slug)}
                 >
                   {item.slug === "profile" ? (
                     <>
@@ -422,6 +481,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 onClick={event => {
                   if (isTauriRuntime()) {
                     event.preventDefault();
+                    setErrorBanner(null);
                     void tauriInvoke("open_help_link", { target: "configuration" }).catch(error => setErrorBanner(`无法打开文档：${String(error)}`));
                   }
                 }}>了解更多</a>
@@ -444,7 +504,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <div className="settings-general-row">
                   <div className="settings-general-copy">
                     <label htmlFor="general-app-language">应用语言</label>
-                    <p id="general-app-language-description">选择菜单和控件的显示语言</p>
+                    <p id="general-app-language-description">选择菜单和控件的显示语言（偏好会持久保存并同步；当前桌面界面文案为简体中文）</p>
                     {appLanguage?.error && <p role="alert">{appLanguage.error}</p>}
                   </div>
                   <div className="settings-general-control">
@@ -578,7 +638,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <AgentSettings cwd={activeWorkspaceRoot || undefined} accountIdentity={accountIdentity} onConfigUpdated={onConfigUpdated} />
         )}
 
-        {activeSection === "pets" && <PetsSettings state={petPreferencesState} visible={petVisible} onSetVisible={onTogglePetVisible} />}
+        {activeSection === "pets" && (
+          <PetsSettings
+            state={petPreferencesState}
+            visible={petVisible}
+            desktopWindowVisible={desktopPetWindowVisible}
+            onSetVisible={onTogglePetVisible}
+          />
+        )}
 
         {/* SECTION: STORAGE */}
         {activeSection === "storage" && <StorageSettings scope={JSON.stringify([connectionIdentity, accountIdentity])} onOpenLibrary={onOpenLibraryStorage} />}
@@ -648,7 +715,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         {activeSection === "worktrees" && <>
           <WorktreeSettings />
           <WorktreeInventory key={JSON.stringify([connectionIdentity, accountIdentity])}
-            workspaceRoots={workspaceRoots} onOpenThread={archiveViewProps.onSelectThread} />
+            workspaceRoots={workspaceRoots} onOpenThread={archiveViewProps.onSelectThread}
+            onNewChatInWorktree={onNewChatInWorktree} />
         </>}
 
         {/* ── SECTION 18: VOICE (语音输入) ── */}

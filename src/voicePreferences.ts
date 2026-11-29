@@ -220,7 +220,7 @@ async function writeHostValue(key: string, value: unknown): Promise<unknown> {
 export async function readVoicePreferences(): Promise<VoicePreferences> {
   const keys = Object.keys(VOICE_STATE_KEYS) as Array<keyof VoicePreferences>;
   const values = await Promise.all(
-    keys.map((field) => readHostValue(VOICE_STATE_KEYS[field]).catch(() => null)),
+    keys.map((field) => readHostValue(VOICE_STATE_KEYS[field])),
   );
   const raw: Partial<Record<keyof VoicePreferences, unknown>> = {};
   keys.forEach((field, index) => {
@@ -296,16 +296,20 @@ export function useVoicePreferences() {
   const aliveRef = useRef(true);
   const latestPrefsRef = useRef(preferences);
   latestPrefsRef.current = preferences;
+  const reloadSeqRef = useRef(0);
+  const writeQueueRef = useRef<Promise<unknown>>(Promise.resolve());
 
   const reload = useCallback(async () => {
+    const seq = ++reloadSeqRef.current;
     try {
       const loaded = await readVoicePreferences();
-      if (!aliveRef.current) return;
+      if (!aliveRef.current || seq !== reloadSeqRef.current) return;
+      latestPrefsRef.current = loaded;
       setPreferences(loaded);
       setReady(true);
       setError(null);
     } catch (err) {
-      if (!aliveRef.current) return;
+      if (!aliveRef.current || seq !== reloadSeqRef.current) return;
       setError(err instanceof Error ? err.message : String(err));
       setReady(true);
     }
@@ -317,10 +321,14 @@ export function useVoicePreferences() {
     const handleSync = (event: Event) => {
       const detail = (event as CustomEvent<{ field?: keyof VoicePreferences; value?: unknown }>).detail;
       if (!detail?.field || !aliveRef.current) return;
-      setPreferences((prev) => ({
-        ...prev,
-        [detail.field!]: normalizeVoicePreferences({ [detail.field!]: detail.value })[detail.field!],
-      }));
+      setPreferences((prev) => {
+        const next = {
+          ...prev,
+          [detail.field!]: normalizeVoicePreferences({ [detail.field!]: detail.value })[detail.field!],
+        };
+        latestPrefsRef.current = next;
+        return next;
+      });
     };
     window.addEventListener(VOICE_PREFERENCES_EVENT, handleSync);
     return () => {
@@ -330,21 +338,29 @@ export function useVoicePreferences() {
   }, [reload]);
 
   const updatePreference = useCallback(
-    async <K extends keyof VoicePreferences>(field: K, value: VoicePreferences[K]): Promise<boolean> => {
-      setSavingField(field);
-      setError(null);
-      try {
-        const confirmed = await persistVoicePreference(field, value);
-        if (!aliveRef.current) return true;
-        setPreferences((prev) => ({ ...prev, [field]: confirmed }));
-        return true;
-      } catch (err) {
+    <K extends keyof VoicePreferences>(field: K, value: VoicePreferences[K]): Promise<boolean> => {
+      const run = async (): Promise<boolean> => {
         if (!aliveRef.current) return false;
-        setError(err instanceof Error ? err.message : String(err));
-        return false;
-      } finally {
-        if (aliveRef.current) setSavingField((prev) => (prev === field ? null : prev));
-      }
+        setSavingField(field);
+        setError(null);
+        try {
+          const confirmed = await persistVoicePreference(field, value);
+          if (!aliveRef.current) return true;
+          const nextPrefs = { ...latestPrefsRef.current, [field]: confirmed };
+          latestPrefsRef.current = nextPrefs;
+          setPreferences(nextPrefs);
+          return true;
+        } catch (err) {
+          if (!aliveRef.current) return false;
+          setError(err instanceof Error ? err.message : String(err));
+          return false;
+        } finally {
+          if (aliveRef.current) setSavingField((prev) => (prev === field ? null : prev));
+        }
+      };
+      const operation = writeQueueRef.current.then(run, run);
+      writeQueueRef.current = operation;
+      return operation;
     },
     [],
   );
