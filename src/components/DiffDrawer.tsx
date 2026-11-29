@@ -586,7 +586,7 @@ export const DiffDrawer: React.FC<DiffDrawerProps> = ({
   ]);
   const [activeTabId, setActiveTabId] = useState<string>(initialTab);
   const [browserReloadTokens, setBrowserReloadTokens] = useState<Record<string, number>>({});
-  const nativeBrowserSupported = isTauriRuntime();
+  const nativeBrowserSupported = typeof isTauriRuntime === "function" && isTauriRuntime();
   const browserHostRef = useRef<HTMLDivElement>(null);
   const openedNativeTabsRef = useRef<Set<string>>(new Set());
   const openingNativeTabsRef = useRef<Set<string>>(new Set());

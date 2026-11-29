@@ -45,7 +45,7 @@ function mount(name, props, states = {}) {
       if (path === "./MarkdownView") return { MarkdownView: "MarkdownView" };
       if (path === "@tauri-apps/api/core") return { invoke: async (method, args) => { calls.push([method, args]); throw Error("File does not exist"); } };
       if (path === "../fsClient") return { baseNameFsPath: path => path.split(/[\\/]/).at(-1), readFileBytes: async path => { calls.push(["readFileBytes", path]); throw Error("File does not exist"); } };
-      if (path === "../bridge") return { tauriInvoke: async () => { throw Error("Unexpected automatic action"); }, tauriListen: async () => () => {} };
+      if (path === "../bridge") return { isTauriRuntime: () => false, tauriInvoke: async () => { throw Error("Unexpected automatic action"); }, tauriListen: async () => () => {} };
       return {};
     },
   };

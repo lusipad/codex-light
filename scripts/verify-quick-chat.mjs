@@ -74,6 +74,7 @@ const context = { activeWorkContext: null, selectedModelId: "fixture-model", def
   setReasoningEffort() {}, toggleFastMode() {},
   React, ComposerBox: "ComposerBox", ApprovalCenter: "ApprovalCenter", handleSendMessage: () => sends++, handleInterruptTurn: () => interrupts++, handleRespondServerRequest: () => responses++,
   appshotsEntry: { pendingIds: [] },
+  voicePreferencesState: { preferences: {}, recordDictation() {} },
   keyboardState: { bindings: [{ command: "composer.submit", key: "Ctrl+Enter" }] }, queueBusy: false,
   modelSelection: { selectionPending: false, selectionDisabledReason: "", serviceTier: "swift", recentModelConfigurations: [] },
   sendStartPendingRef: { current: new Set() }, threadRequestRef: { current: "t1" } };

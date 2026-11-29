@@ -323,7 +323,15 @@ export const ComposerBox: React.FC<ComposerBoxProps> = ({
   const recognitionRef = useRef<any>(null);
   const nativeDictationRef = useRef<{ token: number; key: string; prefix: string } | null>(null);
   const nativeDictationSeqRef = useRef(0);
-  const activeVoicePrefs = voicePreferences ?? DEFAULT_VOICE_PREFERENCES;
+  const activeVoicePrefs = voicePreferences ?? DEFAULT_VOICE_PREFERENCES ?? {
+    microphoneId: "system-default",
+    language: "auto",
+    dictationEngine: "web-speech" as const,
+    whisperCliPath: "",
+    whisperModelPath: "",
+    playSounds: true,
+    recentRecordings: [],
+  };
   const activeVoicePrefsRef = useRef(activeVoicePrefs);
   activeVoicePrefsRef.current = activeVoicePrefs;
   const onDictationRecordedRef = useRef(onDictationRecorded);
