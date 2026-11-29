@@ -78,7 +78,7 @@ export function ReviewProviderSettings({ scope }: { scope: string }) {
         else void load(true);
       }),
       register("app-server:notification", payload => { if (alive && payload?.method === "account/updated") void load(); }),
-      register("app-server:status", () => { if (alive) void load(); }),
+      register("app-server:status", payload => { if (alive && payload?.connected) void load(); }),
     ]).then(() => { if (alive) void load(); });
     return () => {
       alive = false; ++epoch.current; operation.current?.abort();
@@ -185,6 +185,9 @@ export function ReviewProviderSettings({ scope }: { scope: string }) {
               if (value === "github" || (value === "gitlab" && access.capabilities.gitlab === true))
                 void save({ field: "gitHostingProvider", value });
             }}
+            onReselect={stored !== effective && effective === "github"
+              ? () => void save({ field: "gitHostingProvider", value: "github" })
+              : undefined}
           />
         </div>
       </div>

@@ -149,6 +149,10 @@ export function WorktreeInventory({
   const deleteDialogRef = useRef<HTMLDialogElement>(null);
   const cancelDeleteRef = useRef<HTMLButtonElement>(null);
   const deleteTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const deleteComposingRef = useRef(false);
+  const moreMenuRef = useRef<HTMLDivElement>(null);
+  const activeMoreTriggerRef = useRef<HTMLButtonElement>(null);
+  const moreMenuInitialFocus = useRef<"first" | "last">("first");
 
   const loadPreference = async () => {
     try {
@@ -224,6 +228,7 @@ export function WorktreeInventory({
       statusCheckController.current = null;
       deletionController.current?.abort();
       deletionController.current = null;
+      deleteComposingRef.current = false;
       deleteDialogRef.current?.close();
       if (typeof document !== "undefined") document.removeEventListener("pointerdown", closeMenusOnPointerDown);
       if (typeof window !== "undefined" && typeof window.removeEventListener === "function") {
@@ -231,6 +236,14 @@ export function WorktreeInventory({
       }
     };
   }, []);
+
+  useEffect(() => {
+    if (!openMenuPath) return;
+    const items = Array.from(moreMenuRef.current?.querySelectorAll?.<HTMLButtonElement>('[role="menuitem"]') ?? []);
+    if (!items.length) return;
+    const target = moreMenuInitialFocus.current === "last" ? items[items.length - 1] : items[0];
+    target?.focus();
+  }, [openMenuPath]);
 
   const nextFocusTarget = (trigger: HTMLButtonElement | null): HTMLElement | null => {
     const root = sectionRef.current;
@@ -245,6 +258,7 @@ export function WorktreeInventory({
   const closeDeleteDialog = (restoreFocus = true) => {
     statusCheckController.current?.abort();
     statusCheckController.current = null;
+    deleteComposingRef.current = false;
     deleteDialogRef.current?.close();
     setDeleteTarget(null);
     setDontAskAgain(false);
@@ -252,7 +266,7 @@ export function WorktreeInventory({
     if (restoreFocus) {
       const trigger = deleteTriggerRef.current;
       requestAnimationFrame(() => {
-        if (mounted.current) trigger?.focus();
+        if (mounted.current && trigger && trigger.isConnected !== false) trigger.focus();
       });
     }
   };
@@ -315,7 +329,10 @@ export function WorktreeInventory({
       await refresh();
       if (mounted.current) {
         requestAnimationFrame(() => {
-          if (mounted.current) focusTargetAfter?.focus();
+          if (!mounted.current) return;
+          const fallback = sectionRef.current?.querySelector<HTMLElement>("[data-worktree-inventory-heading]") ?? null;
+          const target = focusTargetAfter && focusTargetAfter.isConnected ? focusTargetAfter : fallback;
+          target?.focus();
         });
       }
     } catch (err) {
@@ -359,7 +376,8 @@ export function WorktreeInventory({
       .catch(() => {
         // Keep generic warning when status check fails.
       });
-    deleteDialogRef.current?.showModal();
+    deleteComposingRef.current = false;
+    if (!deleteDialogRef.current?.open) deleteDialogRef.current?.showModal();
     cancelDeleteRef.current?.focus();
   };
 
@@ -408,8 +426,11 @@ export function WorktreeInventory({
           className="worktree-icon-btn"
           aria-label="刷新"
           title="刷新"
-          disabled={busy}
-          onClick={() => void refresh()}
+          disabled={busy || !!deletingPath}
+          onClick={() => {
+            if (deletionController.current || deletingPath) return;
+            void refresh();
+          }}
         >
           <span className={busy ? "worktree-refresh-spin" : undefined}>
             <RefreshIcon />
@@ -503,32 +524,78 @@ export function WorktreeInventory({
                             <div
                               className="worktree-more-chats"
                               onKeyDown={event => {
+                                if (event.nativeEvent?.isComposing || event.keyCode === 229) return;
                                 if (event.key === "Escape" && menuOpen) {
                                   event.preventDefault();
                                   event.stopPropagation();
                                   setOpenMenuPath(null);
+                                  activeMoreTriggerRef.current?.focus();
                                 }
                               }}
                             >
                               <button
+                                ref={menuOpen ? activeMoreTriggerRef : undefined}
                                 type="button"
                                 className="worktree-more-chats-btn"
                                 aria-label={menuLabel}
                                 title={menuLabel}
                                 aria-haspopup="menu"
                                 aria-expanded={menuOpen}
-                                onClick={() => setOpenMenuPath(menuOpen ? null : record.path)}
+                                onClick={() => {
+                                  moreMenuInitialFocus.current = "first";
+                                  setOpenMenuPath(menuOpen ? null : record.path);
+                                }}
+                                onKeyDown={event => {
+                                  if (event.nativeEvent?.isComposing || event.keyCode === 229) return;
+                                  if (!menuOpen && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
+                                    event.preventDefault();
+                                    event.stopPropagation();
+                                    moreMenuInitialFocus.current = event.key === "ArrowUp" ? "last" : "first";
+                                    setOpenMenuPath(record.path);
+                                  }
+                                }}
                               >
                                 <span>{menuLabel}</span>
                                 <ChevronDownIcon size={14} />
                               </button>
                               {menuOpen && (
-                                <div role="menu" className="worktree-more-chats-menu">
+                                <div
+                                  ref={moreMenuRef}
+                                  role="menu"
+                                  className="worktree-more-chats-menu"
+                                  onKeyDown={event => {
+                                    if (event.nativeEvent?.isComposing || event.keyCode === 229) return;
+                                    if (event.key === "Tab") {
+                                      setOpenMenuPath(null);
+                                      activeMoreTriggerRef.current?.focus();
+                                      return;
+                                    }
+                                    if (event.key === "Escape") {
+                                      event.preventDefault();
+                                      event.stopPropagation();
+                                      setOpenMenuPath(null);
+                                      activeMoreTriggerRef.current?.focus();
+                                      return;
+                                    }
+                                    if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
+                                    event.preventDefault();
+                                    event.stopPropagation();
+                                    const items = Array.from(event.currentTarget.querySelectorAll?.<HTMLButtonElement>('[role="menuitem"]') ?? []);
+                                    if (!items.length) return;
+                                    const currentIndex = items.indexOf(event.target as HTMLButtonElement);
+                                    const nextIndex = event.key === "Home" ? 0
+                                      : event.key === "End" ? items.length - 1
+                                      : currentIndex < 0 ? 0
+                                      : (currentIndex + (event.key === "ArrowDown" ? 1 : -1) + items.length) % items.length;
+                                    items[nextIndex]?.focus();
+                                  }}
+                                >
                                   {otherChats.map(chat => (
                                     <button
                                       key={chat.id}
                                       type="button"
                                       role="menuitem"
+                                      tabIndex={-1}
                                       className="worktree-chat-menu-item"
                                       onClick={() => {
                                         setOpenMenuPath(null);
@@ -604,12 +671,23 @@ export function WorktreeInventory({
         className="codex-modal-dialog worktree-delete-dialog"
         aria-labelledby="worktree-delete-title"
         aria-describedby="worktree-delete-description"
+        onCompositionStart={() => { deleteComposingRef.current = true; }}
+        onCompositionEnd={() => { deleteComposingRef.current = false; }}
         onCancel={event => {
           event.preventDefault();
+          const native = event.nativeEvent as { isComposing?: boolean; keyCode?: number } | undefined;
+          if (deleteComposingRef.current || native?.isComposing || native?.keyCode === 229 || (event as unknown as { keyCode?: number }).keyCode === 229) return;
           closeDeleteDialog(true);
         }}
+        onMouseDown={event => {
+          if (event.target !== event.currentTarget || deleteComposingRef.current) return;
+          const rect = event.currentTarget.getBoundingClientRect();
+          if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) {
+            closeDeleteDialog(true);
+          }
+        }}
         onKeyDown={event => {
-          if (event.key === "Enter" && (event.nativeEvent.isComposing || event.keyCode === 229)) {
+          if ((deleteComposingRef.current || event.nativeEvent?.isComposing || event.keyCode === 229) && (event.key === "Enter" || event.key === "Escape")) {
             event.preventDefault();
             event.stopPropagation();
           }

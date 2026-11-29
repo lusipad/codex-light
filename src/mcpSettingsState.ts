@@ -26,7 +26,7 @@ export function serializeMcpDraft(draft: McpDraft): Record<string, unknown> {
   const result: Record<string, unknown> = {};
   if (draft.transport === "stdio") {
     result.command = draft.command;
-    if (draft.args.length) result.args = [...draft.args];
+    if (draft.args.some(value => value.length > 0)) result.args = [...draft.args];
     const env = { ...draft.unknownMaps.env, ...Object.fromEntries(draft.env.filter(row => row.key.length > 0).map(row => [row.key, row.value])) };
     if (Object.keys(env).length) result.env = env;
     const envVars = draft.envVars.map(value => value.trim()).filter(Boolean);

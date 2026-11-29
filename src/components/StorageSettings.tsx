@@ -1,9 +1,22 @@
 import React, { useEffect, useRef, useState } from "react";
-import { tauriListen } from "../bridge";
+import { isTauriRuntime, tauriInvoke, tauriListen } from "../bridge";
 import { serviceErrorMessage, serviceIdentity } from "../chatgptService";
 import { formatStorageBytes, readStorageUsage, storageFullness, type StorageUsage } from "../storageUsage";
 import "./SettingsGeneralRows.css";
 import "./StorageSettings.css";
+
+interface LocalStorageStats {
+  codexHome: string;
+  totalBytes: number;
+  sessionsBytes: number;
+  worktreesBytes: number;
+  skillsBytes: number;
+  automationsBytes: number;
+  configBytes: number;
+  worktreeCount: number;
+  skillCount: number;
+  automationCount: number;
+}
 
 // Official 26.1120.6357.0 spinner (979387.c58778aac3.js#FyDI)
 function SpinnerIcon() {
@@ -91,9 +104,14 @@ export function StorageSettings({ scope, onOpenLibrary }: { scope: string; onOpe
   const [syncError, setSyncError] = useState("");
   const [loading, setLoading] = useState(true);
   const [retry, setRetry] = useState(0);
+  const [localStats, setLocalStats] = useState<LocalStorageStats | null>(null);
+  const [localError, setLocalError] = useState("");
+  const [localLoading, setLocalLoading] = useState(false);
+  const [localRetry, setLocalRetry] = useState(0);
   const currentScope = useRef(scope);
   currentScope.current = scope;
   const epoch = useRef(0);
+  const localEpoch = useRef(0);
   const usage = snapshot?.scope === scope ? snapshot.usage : null;
 
   useEffect(() => {
@@ -130,7 +148,18 @@ export function StorageSettings({ scope, onOpenLibrary }: { scope: string; onOpe
     setSyncError("");
     void Promise.all([
       register("app-server:notification", payload => { if (payload?.method === "account/updated") refreshIdentity(); }),
-      register("app-server:status", refreshIdentity),
+      register("app-server:status", payload => {
+        if (!alive || currentScope.current !== scope) return;
+        if (payload?.connected) {
+          refreshIdentity();
+        } else {
+          ++epoch.current;
+          controller?.abort();
+          setSnapshot(null);
+          setError("服务连接已断开，重连后将自动重新读取云端存储配额。");
+          setLoading(false);
+        }
+      }),
       register("chatgpt-service:invalidated", () => {
         if (!alive || currentScope.current !== scope) return;
         identityInvalidated = true; ++epoch.current; controller?.abort();
@@ -139,6 +168,34 @@ export function StorageSettings({ scope, onOpenLibrary }: { scope: string; onOpe
     ]).then(() => { if (alive) void load(); });
     return () => { alive = false; ++epoch.current; controller?.abort(); stops.forEach(stop => stop()); };
   }, [scope, retry]);
+
+  useEffect(() => {
+    if (typeof isTauriRuntime !== "function" || !isTauriRuntime()) return;
+    let alive = true;
+    const ticket = ++localEpoch.current;
+    setLocalLoading(true);
+    setLocalError("");
+    void tauriInvoke<LocalStorageStats>("storage_stats_get")
+      .then(stats => {
+        if (!alive || localEpoch.current !== ticket) return;
+        if (!stats || typeof stats.totalBytes !== "number") {
+          setLocalError("本地存储统计响应格式无效。");
+          return;
+        }
+        setLocalStats(stats);
+      })
+      .catch(cause => {
+        if (!alive || localEpoch.current !== ticket) return;
+        setLocalError(serviceErrorMessage(cause));
+      })
+      .finally(() => {
+        if (alive && localEpoch.current === ticket) setLocalLoading(false);
+      });
+    return () => {
+      alive = false;
+      ++localEpoch.current;
+    };
+  }, [localRetry]);
 
   const fullness = usage ? storageFullness(usage) : null;
 
@@ -301,6 +358,119 @@ export function StorageSettings({ scope, onOpenLibrary }: { scope: string; onOpe
             </section>
           )}
         </>
+      )}
+
+      {(localLoading || localStats || localError) && (
+        <section className="settings-general-group" aria-labelledby="storage-local-heading">
+          <div className="storage-section-header">
+            <div className="storage-section-heading">
+              <h3 id="storage-local-heading">本地设备存储</h3>
+              <p className="storage-section-desc">本地 Codex 数据目录占用的磁盘空间（独立于云端配额）</p>
+            </div>
+            <button
+              type="button"
+              className="secondary-btn"
+              disabled={localLoading}
+              onClick={() => setLocalRetry(value => value + 1)}
+            >
+              {localLoading ? "统计中…" : "刷新本地统计"}
+            </button>
+          </div>
+
+          <div className="settings-general-card">
+            {localLoading && !localStats && (
+              <div className="settings-general-row" role="status">
+                <div className="storage-row-leading">
+                  <span className="storage-row-icon"><SpinnerIcon /></span>
+                  <div className="settings-general-copy">
+                    <span>正在统计本地磁盘占用…</span>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {localError && (
+              <div className="settings-general-row storage-alert-row" role="alert">
+                <div className="storage-row-leading">
+                  <span className="storage-row-icon is-danger"><ErrorCircleIcon /></span>
+                  <div className="settings-general-copy">
+                    <span>无法读取本地设备存储统计</span>
+                    <p>{localError}</p>
+                  </div>
+                </div>
+                <div className="settings-general-control">
+                  <button
+                    type="button"
+                    className="secondary-btn-sm"
+                    disabled={localLoading}
+                    onClick={() => setLocalRetry(value => value + 1)}
+                  >
+                    重试本地统计
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {localStats && (
+              <>
+                <div className="settings-general-row">
+                  <div className="settings-general-copy">
+                    <span>本地总占用</span>
+                    <p>{localStats.codexHome}</p>
+                  </div>
+                  <div className="settings-general-control">
+                    <span className="storage-quota-primary">{formatStorageBytes(localStats.totalBytes)}</span>
+                  </div>
+                </div>
+                <div className="settings-general-row">
+                  <div className="settings-general-copy">
+                    <span>会话与日志</span>
+                    <p>本地对话记录、rollout 与运行日志</p>
+                  </div>
+                  <div className="settings-general-control">
+                    <span className="storage-quota-remaining">{formatStorageBytes(localStats.sessionsBytes)}</span>
+                  </div>
+                </div>
+                <div className="settings-general-row">
+                  <div className="settings-general-copy">
+                    <span>工作树</span>
+                    <p>已检测到 {localStats.worktreeCount} 个工作树</p>
+                  </div>
+                  <div className="settings-general-control">
+                    <span className="storage-quota-remaining">{formatStorageBytes(localStats.worktreesBytes)}</span>
+                  </div>
+                </div>
+                <div className="settings-general-row">
+                  <div className="settings-general-copy">
+                    <span>已安装技能</span>
+                    <p>已安装 {localStats.skillCount} 个本地技能</p>
+                  </div>
+                  <div className="settings-general-control">
+                    <span className="storage-quota-remaining">{formatStorageBytes(localStats.skillsBytes)}</span>
+                  </div>
+                </div>
+                <div className="settings-general-row">
+                  <div className="settings-general-copy">
+                    <span>自动化任务</span>
+                    <p>已配置 {localStats.automationCount} 个自动化任务</p>
+                  </div>
+                  <div className="settings-general-control">
+                    <span className="storage-quota-remaining">{formatStorageBytes(localStats.automationsBytes)}</span>
+                  </div>
+                </div>
+                <div className="settings-general-row">
+                  <div className="settings-general-copy">
+                    <span>配置与状态</span>
+                    <p>config.toml 与桌面状态文件</p>
+                  </div>
+                  <div className="settings-general-control">
+                    <span className="storage-quota-remaining">{formatStorageBytes(localStats.configBytes)}</span>
+                  </div>
+                </div>
+              </>
+            )}
+          </div>
+        </section>
       )}
     </div>
   );

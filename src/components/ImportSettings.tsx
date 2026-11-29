@@ -121,6 +121,40 @@ function ImportTrayIcon() {
 
 export function ImportSettings({ state, cwd }: { state: ExternalImportsState; cwd: string }) {
   const busy = state.phase === "detecting" || state.phase === "importing";
+  const [confirmOpen, setConfirmOpen] = React.useState(false);
+  const confirmDialogRef = React.useRef<HTMLDialogElement>(null);
+  const cancelConfirmRef = React.useRef<HTMLButtonElement>(null);
+  const importButtonRef = React.useRef<HTMLButtonElement>(null);
+
+  const closeConfirm = (restoreFocus: boolean) => {
+    setConfirmOpen(false);
+    if (restoreFocus) {
+      const focusTrigger = () => importButtonRef.current?.focus();
+      if (typeof requestAnimationFrame === "function") requestAnimationFrame(focusTrigger);
+      else focusTrigger();
+    }
+  };
+
+  React.useEffect(() => {
+    const el = confirmDialogRef.current;
+    if (!el) return;
+    if (confirmOpen) {
+      if (!el.open && typeof el.showModal === "function") el.showModal();
+      cancelConfirmRef.current?.focus();
+    } else if (el.open && typeof el.close === "function") {
+      el.close();
+    }
+    return () => {
+      if (el.open && typeof el.close === "function") el.close();
+    };
+  }, [confirmOpen]);
+
+  React.useEffect(() => {
+    if (confirmOpen && (busy || state.uncertain || state.selected.length === 0)) {
+      setConfirmOpen(false);
+    }
+  }, [confirmOpen, busy, state.uncertain, state.selected.length]);
+
   const groups = IMPORT_PROVIDERS.map(provider => ({
     provider,
     choices: state.choices.filter(choice => choice.provider === provider),
@@ -150,7 +184,7 @@ export function ImportSettings({ state, cwd }: { state: ExternalImportsState; cw
           <button
             type="button"
             className="secondary-btn"
-            disabled={busy || state.uncertain}
+            disabled={busy}
             onClick={() => void state.detect(cwd, true)}
           >
             {state.phase === "detecting" ? "正在检测…" : "检测可导入内容"}
@@ -204,7 +238,7 @@ export function ImportSettings({ state, cwd }: { state: ExternalImportsState; cw
                 <button
                   type="button"
                   className="secondary-btn-sm"
-                  disabled={busy || state.uncertain}
+                  disabled={busy}
                   onClick={() => void state.detect(cwd, true)}
                 >
                   重试
@@ -221,6 +255,16 @@ export function ImportSettings({ state, cwd }: { state: ExternalImportsState; cw
                   <span>上次导入结果尚未确认，已阻止重复提交。</span>
                   <p>请核对目标数据及后台任务，避免重复写入。</p>
                 </div>
+              </div>
+              <div className="settings-general-control">
+                <button
+                  type="button"
+                  className="secondary-btn-sm"
+                  disabled={busy}
+                  onClick={() => void state.detect(cwd, true)}
+                >
+                  重新检测并解除锁定
+                </button>
               </div>
             </div>
           )}
@@ -250,7 +294,7 @@ export function ImportSettings({ state, cwd }: { state: ExternalImportsState; cw
                 <button
                   type="button"
                   className="secondary-btn-sm"
-                  disabled={busy || state.uncertain}
+                  disabled={busy}
                   onClick={() => void state.detect(cwd, true)}
                 >
                   再次检查
@@ -331,13 +375,10 @@ export function ImportSettings({ state, cwd }: { state: ExternalImportsState; cw
               </button>
               <button
                 type="button"
+                ref={importButtonRef}
                 className="primary-btn"
                 disabled={busy || state.uncertain}
-                onClick={() => {
-                  if (window.confirm(`将导入选中的 ${state.selected.length} 项内容，可能写入目标配置与文件。是否继续？`)) {
-                    void state.start();
-                  }
-                }}
+                onClick={() => setConfirmOpen(true)}
               >
                 导入所选内容（{state.selected.length}）
               </button>
@@ -407,6 +448,63 @@ export function ImportSettings({ state, cwd }: { state: ExternalImportsState; cw
           })}
         </section>
       )}
+
+      <dialog
+        ref={confirmDialogRef}
+        className="codex-modal-dialog import-confirm-dialog"
+        aria-labelledby="import-confirm-title"
+        aria-describedby="import-confirm-description"
+        style={{ width: "min(420px, calc(100vw - 32px))", padding: 24, margin: "auto" }}
+        onCancel={event => {
+          event.preventDefault();
+          closeConfirm(true);
+        }}
+        onKeyDown={event => {
+          if (event.key === "Escape") {
+            if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) {
+              event.preventDefault();
+              event.stopPropagation();
+              return;
+            }
+            event.preventDefault();
+            event.stopPropagation();
+            closeConfirm(true);
+          } else if (event.key === "Enter" && (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229)) {
+            event.preventDefault();
+            event.stopPropagation();
+          }
+        }}
+      >
+        <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+          <h3 id="import-confirm-title" style={{ margin: 0, fontSize: 15, fontWeight: 500 }}>确认导入所选内容？</h3>
+          <p id="import-confirm-description" style={{ margin: 0, fontSize: 13, color: "var(--text-secondary)" }}>
+            将导入选中的 {state.selected.length} 项内容，可能写入目标配置与文件。是否继续？
+          </p>
+          <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 4 }}>
+            <button
+              type="button"
+              ref={cancelConfirmRef}
+              className="secondary-btn"
+              onClick={() => closeConfirm(true)}
+            >
+              取消
+            </button>
+            <button
+              type="button"
+              className="primary-btn"
+              disabled={busy || state.uncertain || state.selected.length === 0}
+              onClick={() => {
+                setConfirmOpen(false);
+                if (!busy && !state.uncertain && state.selected.length > 0) {
+                  void state.start();
+                }
+              }}
+            >
+              确认导入
+            </button>
+          </div>
+        </div>
+      </dialog>
     </div>
   );
 }

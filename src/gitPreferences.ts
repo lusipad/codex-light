@@ -16,6 +16,12 @@ export const GIT_DEFAULTS = {
 };
 export type GitPreferences = typeof GIT_DEFAULTS;
 export type GitKey = keyof GitPreferences;
+export type GitPreservedDraft = {
+  value: string;
+  saved: string;
+  state: "pending" | "error";
+  promise: Promise<boolean>;
+};
 
 const isTextGitKey = (key: GitKey): key is "git-branch-prefix" | "git-commit-instructions" | "git-pr-instructions" =>
   key === "git-branch-prefix" || key === "git-commit-instructions" || key === "git-pr-instructions";
@@ -64,6 +70,7 @@ export function useGitPreferences() {
   const [error, setError] = useState<string | null>(null);
   const loading = useRef(false), readyRef = useRef(false), instructionsLoaded = useRef(false), mounted = useRef(true);
   const pending = useRef(new Map<GitKey, { value: GitPreferences[GitKey]; promise: Promise<boolean> }>());
+  const preservedDrafts = useRef(new Map<GitKey, GitPreservedDraft>());
   const errorKey = useRef<GitKey | null>(null);
   const generation = useRef(0);
   const reload = async () => {
@@ -119,6 +126,6 @@ export function useGitPreferences() {
     pending.current.set(key, { value, promise });
     return promise;
   };
-  return { preferences, ready, instructionsReady: instructionsLoaded.current && !loading.current, busy, error, reload, save };
+  return { preferences, ready, instructionsReady: instructionsLoaded.current && !loading.current, busy, error, reload, save, preservedDrafts: preservedDrafts.current };
 }
 export type GitPreferencesState = ReturnType<typeof useGitPreferences>;

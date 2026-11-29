@@ -11,6 +11,8 @@ export interface AppshotsSettingsViewProps {
   hotkeyPending: boolean;
   hotkeyError: string | null;
   destination: string;
+  destinationPending?: boolean;
+  destinationError?: string | null;
   miniFeature: boolean | null;
   onHotkeyChange: (value: "DoubleAlt" | "DoubleShift" | null) => void;
   onDestinationChange: (value: "automatic" | "last-chat" | "new-chat") => void;
@@ -70,13 +72,14 @@ export function AppshotsSettingsView(props: AppshotsSettingsViewProps) {
       <div className="appshots-settings-row">
         <div className="appshots-settings-copy"><label htmlFor="appshots-destination">应用快照目标位置</label>
           <p>选择使用快捷键时将应用快照发送到哪里</p>
+          {props.destinationError && <p className="appshots-settings-error" role="alert">{props.destinationError}</p>}
         </div>
         <div className="appshots-settings-control"><GeneralPreferenceSelect id="appshots-destination" label="应用快照目标位置"
-          value={props.destination} placeholder="自动" options={destinations} className="appshots-destination-select"
+          value={props.destination} placeholder="自动" options={destinations} disabled={Boolean(props.destinationPending)} className="appshots-destination-select"
           onChange={value => {
-            if (value === "automatic" || value === "last-chat" || value === "new-chat") props.onDestinationChange(value);
+            if (!props.destinationPending && (value === "automatic" || value === "last-chat" || value === "new-chat")) props.onDestinationChange(value);
           }} onReselect={() => {
-            if (props.destination === "automatic" || props.destination === "last-chat" || props.destination === "new-chat") props.onDestinationChange(props.destination);
+            if (!props.destinationPending && (props.destination === "automatic" || props.destination === "last-chat" || props.destination === "new-chat")) props.onDestinationChange(props.destination);
           }} /></div>
       </div>
     </div></div>

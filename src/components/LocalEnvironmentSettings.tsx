@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import { isTauriRuntime, tauriInvoke } from "../bridge";
 import {
   ENVIRONMENT_SVG_PATHS,
   LOCAL_ENVIRONMENTS_DOCS_URL,
@@ -88,11 +89,24 @@ export function LocalEnvironmentSettings({ cwd, projects, connectionIdentity = "
   const generation = useRef(0), detailRequest = useRef(0), mounted = useRef(false), operation = useRef(false), actionId = useRef(0);
   const requests = useRef(new Map<string, number>()), pendingAction = useRef<NavigationAction | null>(null);
   const dialog = useRef<HTMLDialogElement>(null), keepEditing = useRef<HTMLButtonElement>(null), nameInput = useRef<HTMLInputElement>(null);
-  const varsRef = useRef<HTMLDivElement>(null);
+  const varsRef = useRef<HTMLDivElement>(null), varsTriggerRef = useRef<HTMLButtonElement>(null);
+  const iconTriggerRefs = useRef(new Map<string, HTMLButtonElement>()), iconMenuRef = useRef<HTMLDivElement>(null);
+  const rowButtons = useRef(new Map<string, HTMLButtonElement>()), lastOpenedRowKey = useRef<string | null>(null);
+  const discardComposing = useRef(false);
 
   const updateView = (next: View | null) => { current.current = next; setView(next); };
   const valid = (ticket: number, key: string) => mounted.current && generation.current === ticket && currentContext.current === key;
   const focusEditor = () => { const ticket = generation.current, key = currentContext.current; requestAnimationFrame(() => { if (valid(ticket, key)) nameInput.current?.focus(); }); };
+  const restoreListFocus = () => {
+    const rowKey = lastOpenedRowKey.current;
+    if (!rowKey) return;
+    const ticket = generation.current, key = currentContext.current;
+    requestAnimationFrame(() => {
+      if (!valid(ticket, key) || current.current !== null) return;
+      const target = rowButtons.current.get(rowKey);
+      if (target && target.isConnected !== false) target.focus();
+    });
+  };
   const isDirty = (value: View | null = current.current) => Boolean(value?.editing && (!value.snapshot || Boolean(value.snapshot.schemaError) || JSON.stringify(value.draft) !== JSON.stringify(value.initial)));
   const dirty = () => isDirty(current.current);
   const guard: Guard = action => {
@@ -102,7 +116,7 @@ export function LocalEnvironmentSettings({ cwd, projects, connectionIdentity = "
   };
   const navigate = (action: () => void) => { if (guard(action)) action(); };
   const resetTransient = () => { setError(null); setMessage(null); setSelectionFailed(false); setSaveConflict(false); setSaveFailed(false); setVarsOpen(false); setOpenIconPicker(null); };
-  const back = () => navigate(() => { detailRequest.current++; updateView(null); resetTransient(); });
+  const back = () => navigate(() => { detailRequest.current++; updateView(null); resetTransient(); restoreListFocus(); });
 
   const loadProject = async (project: Project) => {
     const ticket = generation.current, key = currentContext.current, request = (requests.current.get(project.path) ?? 0) + 1;
@@ -156,7 +170,7 @@ export function LocalEnvironmentSettings({ cwd, projects, connectionIdentity = "
     resetTransient();
     setConfirmation(false);
     cancelNavigation(pendingAction);
-    if (!dirty()) updateView(null);
+    if (!dirty()) { lastOpenedRowKey.current = null; updateView(null); }
     projectList.forEach(project => { void loadProject(project); });
     return () => { mounted.current = false; generation.current++; detailRequest.current++; operation.current = false; cancelNavigation(pendingAction); };
   }, [context]);
@@ -167,7 +181,28 @@ export function LocalEnvironmentSettings({ cwd, projects, connectionIdentity = "
     window.addEventListener("beforeunload", beforeUnload);
     return () => window.removeEventListener("beforeunload", beforeUnload);
   }, []);
-  useEffect(() => { if (confirmation) { dialog.current?.showModal(); keepEditing.current?.focus(); } else dialog.current?.close(); }, [confirmation]);
+  useEffect(() => {
+    const element = dialog.current;
+    discardComposing.current = false;
+    if (confirmation) {
+      if (!element?.open) element?.showModal();
+      keepEditing.current?.focus();
+    } else {
+      element?.close();
+    }
+    return () => {
+      discardComposing.current = false;
+      element?.close();
+    };
+  }, [confirmation]);
+
+  useEffect(() => {
+    if (!openIconPicker) return;
+    const items = Array.from(iconMenuRef.current?.querySelectorAll?.<HTMLButtonElement>('[role="menuitemradio"]') ?? []);
+    if (!items.length) return;
+    const activeItem = items.find(item => item.getAttribute?.("aria-checked") === "true") ?? items[0];
+    activeItem?.focus();
+  }, [openIconPicker]);
 
   useEffect(() => {
     if ((!varsOpen && !openIconPicker) || typeof document === "undefined") return;
@@ -177,7 +212,17 @@ export function LocalEnvironmentSettings({ cwd, projects, connectionIdentity = "
       if (openIconPicker && !(target instanceof Element && target.closest(".local-environment-icon-picker"))) setOpenIconPicker(null);
     };
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") { setVarsOpen(false); setOpenIconPicker(null); }
+      if (event.isComposing || event.keyCode === 229) return;
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        const activeIconId = openIconPicker;
+        const wasVarsOpen = varsOpen;
+        setVarsOpen(false);
+        setOpenIconPicker(null);
+        if (activeIconId) iconTriggerRefs.current.get(activeIconId)?.focus();
+        else if (wasVarsOpen) varsTriggerRef.current?.focus();
+      }
     };
     document.addEventListener("pointerdown", onPointerDown);
     document.addEventListener("keydown", onKeyDown);
@@ -194,6 +239,7 @@ export function LocalEnvironmentSettings({ cwd, projects, connectionIdentity = "
 
   const create = (project: Project) => navigate(() => {
     detailRequest.current++;
+    lastOpenedRowKey.current = null;
     const draft = environmentDraft();
     updateView({ project, snapshot: null, editing: true, draft, initial: null });
     setLoadingDetail(false);
@@ -357,6 +403,7 @@ export function LocalEnvironmentSettings({ cwd, projects, connectionIdentity = "
   const renderVarsPopover = () => (
     <div className="local-environment-vars-wrap" ref={varsRef}>
       <button
+        ref={varsTriggerRef}
         type="button"
         className="secondary-btn-sm"
         aria-expanded={varsOpen}
@@ -458,7 +505,22 @@ export function LocalEnvironmentSettings({ cwd, projects, connectionIdentity = "
         <>
           <p className="local-environment-subtitle">
             本地环境用于指导 ChatGPT 如何为项目设置工作树。
-            <a href={LOCAL_ENVIRONMENTS_DOCS_URL} target="_blank" rel="noreferrer">了解更多</a>
+            <a
+              href={LOCAL_ENVIRONMENTS_DOCS_URL}
+              target="_blank"
+              rel="noreferrer"
+              onClick={event => {
+                if (!isTauriRuntime?.()) return;
+                event.preventDefault();
+                const ticket = generation.current, key = currentContext.current;
+                setError(null);
+                void tauriInvoke("review_link_open", { url: LOCAL_ENVIRONMENTS_DOCS_URL }).catch(cause => {
+                  if (valid(ticket, key)) setError(`无法打开文档链接：${String(cause)}`);
+                });
+              }}
+            >
+              了解更多
+            </a>
           </p>
 
           <section className="local-environment-section">
@@ -582,14 +644,16 @@ export function LocalEnvironmentSettings({ cwd, projects, connectionIdentity = "
                               (catalog.selection.explicit ? catalog.selection.configPath === snapshot.path : catalog.list?.defaultPath === snapshot.path) &&
                               !snapshot.schemaError
                             );
+                            const rowKey = `${project.path}\0${snapshot.path}`;
                             return (
                               <div className="local-environment-index-row" key={snapshot.path}>
                                 <button
+                                  ref={node => { if (node) rowButtons.current.set(rowKey, node); else rowButtons.current.delete(rowKey); }}
                                   type="button"
                                   className="local-environment-open"
                                   data-environment-open={snapshot.path}
                                   aria-label={`查看 ${hasError ? snapshot.fileName : displayName}`}
-                                  onClick={() => navigate(() => { void loadDetail(project, snapshot.path); })}
+                                  onClick={() => navigate(() => { lastOpenedRowKey.current = rowKey; void loadDetail(project, snapshot.path); })}
                                 >
                                   <span className="local-environment-open-main">
                                     <strong className={hasError ? "is-error" : undefined}>{displayName}</strong>
@@ -631,14 +695,16 @@ export function LocalEnvironmentSettings({ cwd, projects, connectionIdentity = "
                                   (catalog.selection.explicit ? catalog.selection.configPath === snapshot.path : catalog.list?.defaultPath === snapshot.path) &&
                                   !snapshot.schemaError
                                 );
+                                const rowKey = `${project.path}\0${snapshot.path}`;
                                 return (
                                   <div className="local-environment-index-row" key={snapshot.path}>
                                     <button
+                                      ref={node => { if (node) rowButtons.current.set(rowKey, node); else rowButtons.current.delete(rowKey); }}
                                       type="button"
                                       className="local-environment-open"
                                       data-environment-open={snapshot.path}
                                       aria-label={`查看来自 ${sourceFolder} 的 ${hasError ? snapshot.fileName : displayName}`}
-                                      onClick={() => navigate(() => { void loadDetail(project, snapshot.path); })}
+                                      onClick={() => navigate(() => { lastOpenedRowKey.current = rowKey; void loadDetail(project, snapshot.path); })}
                                     >
                                       <span className="local-environment-open-main">
                                         <strong className={hasError ? "is-error" : undefined}>{displayName}</strong>
@@ -830,6 +896,7 @@ export function LocalEnvironmentSettings({ cwd, projects, connectionIdentity = "
                               <div className="local-environment-action-name-row">
                                 <div className="local-environment-icon-picker">
                                   <button
+                                    ref={node => { if (node) iconTriggerRefs.current.set(action.id, node); else iconTriggerRefs.current.delete(action.id); }}
                                     type="button"
                                     className="local-environment-icon-btn"
                                     aria-label={`操作 ${index + 1} 图标：${iconLabel}`}
@@ -837,20 +904,61 @@ export function LocalEnvironmentSettings({ cwd, projects, connectionIdentity = "
                                     aria-expanded={pickerOpen}
                                     disabled={busy}
                                     onClick={() => setOpenIconPicker(pickerOpen ? null : action.id)}
+                                    onKeyDown={event => {
+                                      if (event.nativeEvent?.isComposing || event.keyCode === 229) return;
+                                      if (!pickerOpen && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
+                                        event.preventDefault();
+                                        event.stopPropagation();
+                                        setOpenIconPicker(action.id);
+                                      }
+                                    }}
                                   >
                                     <ActionGlyph icon={iconValue} size={20} />
                                   </button>
                                   {pickerOpen && (
-                                    <div className="local-environment-icon-menu" role="menu" aria-label={`操作 ${index + 1} 图标`}>
+                                    <div
+                                      ref={iconMenuRef}
+                                      className="local-environment-icon-menu"
+                                      role="menu"
+                                      aria-label={`操作 ${index + 1} 图标`}
+                                      onKeyDown={event => {
+                                        if (event.nativeEvent?.isComposing || event.keyCode === 229) return;
+                                        if (event.key === "Escape") {
+                                          event.preventDefault();
+                                          event.stopPropagation();
+                                          setOpenIconPicker(null);
+                                          iconTriggerRefs.current.get(action.id)?.focus();
+                                          return;
+                                        }
+                                        if (event.key === "Tab") {
+                                          setOpenIconPicker(null);
+                                          iconTriggerRefs.current.get(action.id)?.focus();
+                                          return;
+                                        }
+                                        if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
+                                        event.preventDefault();
+                                        event.stopPropagation();
+                                        const items = Array.from(event.currentTarget.querySelectorAll?.<HTMLButtonElement>('[role="menuitemradio"]') ?? []);
+                                        if (!items.length) return;
+                                        const currentIndex = items.indexOf(event.target as HTMLButtonElement);
+                                        const nextIndex = event.key === "Home" ? 0
+                                          : event.key === "End" ? items.length - 1
+                                          : currentIndex < 0 ? 0
+                                          : (currentIndex + (event.key === "ArrowDown" ? 1 : -1) + items.length) % items.length;
+                                        items[nextIndex]?.focus();
+                                      }}
+                                    >
                                       {environmentIconOptions.map(option => (
                                         <button
                                           key={option.value}
                                           type="button"
                                           role="menuitemradio"
+                                          tabIndex={-1}
                                           aria-checked={iconValue === option.value}
                                           onClick={() => {
                                             change({ ...draft, actions: draft.actions.map((item, i) => i === index ? { ...item, icon: option.value } : item) });
                                             setOpenIconPicker(null);
+                                            iconTriggerRefs.current.get(action.id)?.focus();
                                           }}
                                         >
                                           <ActionGlyph icon={option.value} size={20} />
@@ -998,11 +1106,21 @@ export function LocalEnvironmentSettings({ cwd, projects, connectionIdentity = "
         ref={dialog}
         className="local-environment-discard"
         aria-labelledby="local-environment-discard-title"
+        onCompositionStart={() => { discardComposing.current = true; }}
+        onCompositionEnd={() => { discardComposing.current = false; }}
         onCancel={event => {
           event.preventDefault();
+          const native = event.nativeEvent as { isComposing?: boolean; keyCode?: number } | undefined;
+          if (operation.current || native?.isComposing || native?.keyCode === 229 || (event as unknown as { keyCode?: number }).keyCode === 229) return;
           setConfirmation(false);
           cancelNavigation(pendingAction);
           focusEditor();
+        }}
+        onKeyDown={event => {
+          if ((discardComposing.current || event.nativeEvent?.isComposing || event.keyCode === 229) && (event.key === "Escape" || event.key === "Enter")) {
+            event.preventDefault();
+            event.stopPropagation();
+          }
         }}
       >
         <h3 id="local-environment-discard-title">是否放弃本地环境草稿？</h3>
@@ -1012,7 +1130,9 @@ export function LocalEnvironmentSettings({ cwd, projects, connectionIdentity = "
             ref={keepEditing}
             type="button"
             className="secondary-btn"
+            disabled={busy}
             onClick={() => {
+              if (operation.current) return;
               setConfirmation(false);
               cancelNavigation(pendingAction);
               focusEditor();
@@ -1023,7 +1143,9 @@ export function LocalEnvironmentSettings({ cwd, projects, connectionIdentity = "
           <button
             type="button"
             className="local-environment-danger-btn"
+            disabled={busy}
             onClick={() => {
+              if (operation.current) return;
               const action = takeNavigation(pendingAction);
               if (current.current) updateView({ ...current.current, editing: false, draft: null, initial: null });
               setConfirmation(false);

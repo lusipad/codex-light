@@ -9,6 +9,7 @@ import "./McpSettings.css";
 type Guard = (action: () => void) => boolean;
 const DOCS = "https://developers.openai.com/codex/mcp/";
 const RESERVED_SERVER_KEYS = new Set(["codex_app", "codex_apps"]);
+const HTTP_URL_PATTERN = /^https?:\/\/[^/\s]+(?:[/?#][^\s]*)?$/i;
 
 function BackArrowIcon() {
   return <svg width={16} height={16} viewBox="0 0 16 16" fill="none" aria-hidden="true">
@@ -74,7 +75,7 @@ export function McpSettings({ cwd, connectionIdentity, onConfigUpdated, onRestar
   const [linkError, setLinkError] = useState<string | null>(null);
   const latest = useRef(state); latest.current = state;
   const pendingAction = useRef<(() => void) | null>(null), epoch = useRef(0);
-  const dialog = useRef<HTMLDialogElement>(null), addButton = useRef<HTMLButtonElement>(null), nameInput = useRef<HTMLInputElement>(null), backButton = useRef<HTMLButtonElement>(null);
+  const dialog = useRef<HTMLDialogElement>(null), cancelDialogButton = useRef<HTMLButtonElement>(null), addButton = useRef<HTMLButtonElement>(null), nameInput = useRef<HTMLInputElement>(null), backButton = useRef<HTMLButtonElement>(null);
   const entryButtons = useRef(new Map<string, HTMLButtonElement>());
   const previousEditor = useRef<{ context: string; name: string | null } | null>(null);
   const context = JSON.stringify([cwd, connectionIdentity]);
@@ -116,7 +117,17 @@ export function McpSettings({ cwd, connectionIdentity, onConfigUpdated, onRestar
     if (guard(action)) action();
   }, [context, createRequest]);
   useEffect(() => {
-    if (confirmation) dialog.current?.showModal(); else dialog.current?.close();
+    const el = dialog.current;
+    if (!el) return;
+    if (confirmation) {
+      if (!el.open && typeof el.showModal === "function") el.showModal();
+      cancelDialogButton.current?.focus();
+    } else if (el.open && typeof el.close === "function") {
+      el.close();
+    }
+    return () => {
+      if (el.open && typeof el.close === "function") el.close();
+    };
   }, [confirmation]);
   useEffect(() => {
     if (state.editor) {
@@ -241,7 +252,12 @@ export function McpSettings({ cwd, connectionIdentity, onConfigUpdated, onRestar
         <div className="mcp-list-group">{rows(true)}</div>
       </section>}
       {state.data && !state.data.userLayer && <p role="status" className="mcp-settings-description">MCP 服务器设置不可用</p>}
-    </> : draft && <section className="mcp-settings-detail">
+    </> : draft && <section className="mcp-settings-detail" onKeyDown={event => {
+      if ((event.key === "Escape" || event.key === "Enter") && (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229)) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+    }}>
       <div className="mcp-settings-toolbar">
         <button type="button" className="mcp-ghost-btn" ref={backButton} disabled={state.busy || state.restarting}
           onClick={() => { if (guard(state.discard)) state.discard(); }}><BackArrowIcon /><span>返回</span></button>
@@ -288,7 +304,9 @@ export function McpSettings({ cwd, connectionIdentity, onConfigUpdated, onRestar
           {arrayField("envVars", "环境变量传递", "添加变量")}
           <div className="mcp-detail-card"><div className="mcp-detail-field-row"><label htmlFor="mcp-detail-cwd">工作目录</label><input id="mcp-detail-cwd" placeholder="~/code" value={draft.cwd} onChange={event => change("cwd", event.target.value)} /></div></div>
         </> : <>
-          <div className="mcp-detail-card"><div className="mcp-detail-field-row"><label htmlFor="mcp-detail-url">URL</label><input id="mcp-detail-url" placeholder="https://mcp.example.com/mcp" value={draft.url} onChange={event => change("url", event.target.value)} /></div></div>
+          <div className="mcp-detail-card"><div className="mcp-detail-field-row"><label htmlFor="mcp-detail-url">URL</label><input id="mcp-detail-url" placeholder="https://mcp.example.com/mcp" value={draft.url} onChange={event => change("url", event.target.value)} />
+            {draft.url.trim().length > 0 && !HTTP_URL_PATTERN.test(draft.url.trim()) && <p role="status" className="mcp-settings-description">建议使用以 http:// 或 https:// 开头的流式 HTTP URL。</p>}
+          </div></div>
           <div className="mcp-detail-card"><div className="mcp-detail-field-row"><label htmlFor="mcp-detail-bearer">Bearer 令牌环境变量</label><input id="mcp-detail-bearer" placeholder="MCP_BEARER_TOKEN" value={draft.bearer} onChange={event => change("bearer", event.target.value)} /></div></div>
           {mapField("headers", "http_headers", "标头", "添加标头")}
           {mapField("envHeaders", "env_http_headers", "来自环境变量的标头", "添加变量")}
@@ -296,9 +314,16 @@ export function McpSettings({ cwd, connectionIdentity, onConfigUpdated, onRestar
       </fieldset>
       <div className="mcp-detail-save"><button type="button" className="primary-btn" disabled={disabled || state.externalChange || !state.dirty || Boolean(duplicateKey) || !draft.label.trim() || !(draft.transport === "stdio" ? draft.command.trim() : draft.url.trim())} onClick={() => void state.save()}>保存</button></div>
     </section>}
-    <dialog ref={dialog} className="codex-modal-dialog mcp-discard-dialog" aria-labelledby="mcp-discard-title" aria-describedby="mcp-discard-description" onCancel={event => { event.preventDefault(); setConfirmation(null); cancelNavigation(pendingAction); restoreFocus(true); }}>
+    <dialog ref={dialog} className="codex-modal-dialog mcp-discard-dialog" aria-labelledby="mcp-discard-title" aria-describedby="mcp-discard-description"
+      onCancel={event => { event.preventDefault(); setConfirmation(null); cancelNavigation(pendingAction); restoreFocus(true); }}
+      onKeyDown={event => {
+        if ((event.key === "Escape" || event.key === "Enter") && (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229)) {
+          event.preventDefault();
+          event.stopPropagation();
+        }
+      }}>
       <h3 id="mcp-discard-title">放弃未保存的更改？</h3><p id="mcp-discard-description">{confirmation === "reload" ? "重新读取将替换当前 MCP 草稿。" : "你有未保存的设置更改。不保存就离开？"}</p>
-      <div className="mcp-detail-save"><button type="button" className="secondary-btn" autoFocus onClick={() => { setConfirmation(null); cancelNavigation(pendingAction); restoreFocus(true); }}>继续编辑</button>
+      <div className="mcp-detail-save"><button type="button" ref={cancelDialogButton} className="secondary-btn" onClick={() => { setConfirmation(null); cancelNavigation(pendingAction); restoreFocus(true); }}>继续编辑</button>
         <button type="button" className="primary-btn" onClick={() => {
           if (currentContext.current !== context || !state.canNavigate()) return;
           const action = takeNavigation(pendingAction), replace = confirmation === "reload"; setConfirmation(null);

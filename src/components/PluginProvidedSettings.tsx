@@ -20,23 +20,27 @@ export async function readPluginProvidedSettingsViews(detail: PluginDetail): Pro
 }
 
 export function PluginProvidedSettings({ detail, identity }: { detail: PluginDetail; identity: string }) {
+  const installed = detail.summary.installed;
+  const mcpServersKey = JSON.stringify(detail.mcpServers ?? []);
   const scope = JSON.stringify([identity, detail.marketplacePath, detail.marketplaceName, detail.summary.id]);
-  const current = useRef(scope); current.current = scope;
+  const discoveryKey = JSON.stringify([scope, installed, mcpServersKey]);
+  const current = useRef(discoveryKey); current.current = discoveryKey;
+  const latestDetail = useRef(detail); latestDetail.current = detail;
   const [revision, setRevision] = useState(0);
-  const [state, setState] = useState<{ scope: string; detail: PluginDetail; views: PluginProvidedSettingsView[]; error: boolean } | null>(null);
+  const [state, setState] = useState<{ key: string; views: PluginProvidedSettingsView[]; error: boolean } | null>(null);
   useEffect(() => {
-    if (!detail.summary.installed) return;
+    if (!installed) return;
     let alive = true;
     setState(null);
-    void readPluginProvidedSettingsViews(detail).then(views => {
-      if (alive && current.current === scope) setState({ scope, detail, views, error: false });
+    void readPluginProvidedSettingsViews(latestDetail.current).then(views => {
+      if (alive && current.current === discoveryKey) setState({ key: discoveryKey, views, error: false });
     }).catch(() => {
-      if (alive && current.current === scope) setState({ scope, detail, views: [], error: true });
+      if (alive && current.current === discoveryKey) setState({ key: discoveryKey, views: [], error: true });
     });
     return () => { alive = false; };
-  }, [scope, detail, revision]);
-  const visible = state?.scope === scope && state.detail === detail ? state : null;
-  if (!detail.summary.installed || !visible || !visible.error && !visible.views.length) return null;
+  }, [discoveryKey, installed, revision]);
+  const visible = state?.key === discoveryKey ? state : null;
+  if (!installed || !visible || !visible.error && !visible.views.length) return null;
   return <section aria-label="设置"><h2>设置</h2>
     {visible.error ? <div role="alert"><p>无法加载或保存设置。请重试。</p><button type="button" className="secondary-btn-sm" onClick={() => setRevision(value => value + 1)}>重试</button></div>
       : visible.views.map(view => <div key={JSON.stringify([view.hostId, view.server, view.readTool])}>

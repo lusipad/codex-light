@@ -84,6 +84,7 @@ export function WorktreeSettings() {
   const confirmDialog = useRef<HTMLDialogElement>(null);
   const cancelDisable = useRef<HTMLButtonElement>(null);
   const autoCleanupControl = useRef<HTMLButtonElement>(null);
+  const disableComposing = useRef(false);
   const [snapshotInfoOpen, setSnapshotInfoOpen] = useState(false);
   const snapshotInfo = useRef<HTMLSpanElement>(null);
   const snapshotInfoTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -125,16 +126,30 @@ export function WorktreeSettings() {
     return value ?? "";
   };
 
-  useEffect(() => {
-    const version = ++generation.current;
-    void readRoot().then(value => {
+  const reloadRoot = async (version = generation.current) => {
+    if (pending.current) return;
+    pending.current = true;
+    setBusy(true);
+    setError(null);
+    try {
+      const value = await readRoot();
       if (version !== generation.current) return;
       setSaved(value);
       setDraft(value);
       setReady(true);
-    }).catch(err => {
+    } catch (err) {
       if (version === generation.current) setError(`读取工作树目录失败：${String(err)}`);
-    });
+    } finally {
+      if (version === generation.current) {
+        pending.current = false;
+        setBusy(false);
+      }
+    }
+  };
+
+  useEffect(() => {
+    const version = ++generation.current;
+    void reloadRoot(version);
     void reloadPreferences(version);
     const closeSnapshotInfo = (event: PointerEvent) => {
       if ((snapshotInfoVisible.current || snapshotInfoTimer.current !== null) && !snapshotInfo.current?.contains(event.target as Node)) {
@@ -154,7 +169,9 @@ export function WorktreeSettings() {
     }
     return () => {
       generation.current += 1;
+      pending.current = false;
       preferencePending.current = false;
+      disableComposing.current = false;
       confirmDialog.current?.close();
       if (snapshotInfoTimer.current !== null) clearTimeout(snapshotInfoTimer.current);
       snapshotInfoTimer.current = null;
@@ -257,6 +274,7 @@ export function WorktreeSettings() {
   };
 
   const closeDisable = () => {
+    disableComposing.current = false;
     confirmDialog.current?.close();
     setConfirmDisable(false);
     const version = generation.current;
@@ -276,18 +294,31 @@ export function WorktreeSettings() {
         aria-labelledby="worktree-preferences-title"
         aria-busy={preferenceBusy}
         onKeyDown={event => {
-          if (!ready || busy || draft === saved || confirmDisable || event.nativeEvent.isComposing || event.keyCode === 229) return;
+          if (confirmDisable || event.nativeEvent?.isComposing || event.keyCode === 229) return;
           if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "s") {
+            const canSaveRoot = ready && !busy && draft !== saved;
+            const canSaveCount = Boolean(!preferencePending.current && latestPreferences.current?.preferences.autoCleanupEnabled && latestCountDraft.current !== null);
+            if (!canSaveRoot && !canSaveCount) return;
             event.preventDefault();
             event.stopPropagation();
-            void save();
+            if (canSaveRoot) void save();
+            if (canSaveCount) saveCount();
           }
         }}
       >
         <div className="worktree-section-header">
           <h2 id="worktree-preferences-title">创建与清理</h2>
         </div>
-        {error && <p role="alert" className="error-banner">{error}</p>}
+        {error && (
+          <div role="alert" className="error-banner">
+            <span>{error}</span>
+            {!ready && (
+              <button type="button" className="secondary-btn" disabled={busy} onClick={() => void reloadRoot()}>
+                重试
+              </button>
+            )}
+          </div>
+        )}
         {notice && <p role="status" className="worktree-status-notice">{notice}</p>}
         {preferenceBusy && !preferences && <p role="status" className="worktree-loading-inline">正在加载设置…</p>}
         {preferenceError && (
@@ -338,13 +369,23 @@ export function WorktreeSettings() {
                 type="text"
                 aria-label="工作树根目录"
                 aria-describedby="worktree-root-hint"
+                aria-busy={busy || undefined}
                 value={draft}
-                disabled={!ready || busy}
+                disabled={!ready}
+                readOnly={busy}
                 onChange={event => {
+                  if (busy) return;
                   setDraft(event.target.value);
                   setNotice(null);
                 }}
                 onBlur={() => void save()}
+                onKeyDown={event => {
+                  if (event.key === "Enter" && !event.nativeEvent?.isComposing && event.keyCode !== 229) {
+                    event.preventDefault();
+                    event.stopPropagation?.();
+                    void save();
+                  }
+                }}
               />
             </div>
           </div>
@@ -385,6 +426,7 @@ export function WorktreeSettings() {
                   ref={snapshotInfo}
                   className="worktree-snapshot-info"
                   onKeyDown={event => {
+                    if (event.nativeEvent?.isComposing || event.keyCode === 229) return;
                     if (event.key === "Escape" && (snapshotInfoOpen || snapshotInfoTimer.current !== null)) {
                       event.preventDefault();
                       event.stopPropagation();
@@ -412,7 +454,13 @@ export function WorktreeSettings() {
                     onFocus={event => {
                       if (event.currentTarget.matches(":focus-visible")) setSnapshotInfoOpen(true);
                     }}
-                    onClick={() => setSnapshotInfoOpen(true)}
+                    onClick={() => {
+                      if (snapshotInfoTimer.current !== null) {
+                        clearTimeout(snapshotInfoTimer.current);
+                        snapshotInfoTimer.current = null;
+                      }
+                      setSnapshotInfoOpen(!snapshotInfoVisible.current);
+                    }}
                   >
                     <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
                       <path
@@ -457,7 +505,8 @@ export function WorktreeSettings() {
                   return;
                 }
                 setConfirmDisable(true);
-                confirmDialog.current?.showModal();
+                disableComposing.current = false;
+                if (!confirmDialog.current?.open) confirmDialog.current?.showModal();
                 cancelDisable.current?.focus();
               }}
             >
@@ -525,12 +574,23 @@ export function WorktreeSettings() {
           className="codex-modal-dialog worktree-disable-dialog"
           aria-labelledby="worktree-disable-title"
           aria-describedby="worktree-disable-description"
+          onCompositionStart={() => { disableComposing.current = true; }}
+          onCompositionEnd={() => { disableComposing.current = false; }}
           onCancel={event => {
             event.preventDefault();
+            const native = event.nativeEvent as { isComposing?: boolean; keyCode?: number } | undefined;
+            if (disableComposing.current || native?.isComposing || native?.keyCode === 229 || (event as unknown as { keyCode?: number }).keyCode === 229) return;
             closeDisable();
           }}
+          onMouseDown={event => {
+            if (event.target !== event.currentTarget || disableComposing.current) return;
+            const rect = event.currentTarget.getBoundingClientRect();
+            if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) {
+              closeDisable();
+            }
+          }}
           onKeyDown={event => {
-            if (event.key === "Enter" && (event.nativeEvent.isComposing || event.keyCode === 229)) {
+            if ((disableComposing.current || event.nativeEvent?.isComposing || event.keyCode === 229) && (event.key === "Enter" || event.key === "Escape")) {
               event.preventDefault();
               event.stopPropagation();
             }

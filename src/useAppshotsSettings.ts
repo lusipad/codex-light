@@ -10,6 +10,8 @@ interface SettingsView {
   snapshot: AppshotsSettingsSnapshot | null;
   access: AppshotsAccess | null;
   destination: string;
+  destinationPending: boolean;
+  destinationError: string | null;
   hotkeyPending: boolean;
   hotkeyError: string | null;
   readError: string | null;
@@ -42,11 +44,20 @@ export function useAppshotsSettings({ scope, connected, onError }: {
     const controller = new AbortController(), signal = controller.signal;
     let access: AppshotsAccess | null = null, snapshot: AppshotsSettingsSnapshot | null = null;
     let destination = "automatic", confirmedDestination = "automatic", hotkeyPending = false, hotkeyError: string | null = null;
+    let destinationError: string | null = null;
     let readError: string | null = null;
     let destinationWrites = 0, destinationVersion = 0, readVersion = 0, stateVersion = 0;
     const unlisten: (() => void)[] = [];
     const current = () => lifetime.current === token && !signal.aborted;
-    const publish = () => { if (current()) setView({ token, access, snapshot, destination, hotkeyPending, hotkeyError, readError }); };
+    const publish = () => {
+      if (current()) {
+        setView({
+          token, access, snapshot, destination,
+          destinationPending: destinationWrites > 0, destinationError,
+          hotkeyPending, hotkeyError, readError,
+        });
+      }
+    };
     const report = (cause: unknown) => {
       if (!current()) return;
       readError = serviceErrorMessage(cause);
@@ -104,7 +115,7 @@ export function useAppshotsSettings({ scope, connected, onError }: {
       destination: value => {
         if (!qualified() || !snapshot || !access) return;
         const identity = access.identity, request = ++destinationVersion, startedState = stateVersion;
-        destination = value; destinationWrites++; readVersion++; publish();
+        destination = value; destinationError = null; destinationWrites++; readVersion++; publish();
         const write = async () => {
           if (!current()) return;
           try {
@@ -117,9 +128,11 @@ export function useAppshotsSettings({ scope, connected, onError }: {
             snapshot = snapshot ? { ...next, configuredHotkey: snapshot.configuredHotkey,
               configuredHotkeyDefaulted: snapshot.configuredHotkeyDefaulted } : next;
             destination = confirmedDestination;
+            destinationError = null;
           } catch {
             if (!current() || request !== destinationVersion) return;
             destination = confirmedDestination;
+            destinationError = "无法保存应用快照目标目标";
             notify.current?.("无法保存应用快照目标目标");
           } finally {
             destinationWrites--;
@@ -166,13 +179,23 @@ export function useAppshotsSettings({ scope, connected, onError }: {
     available: current?.access?.enabled === true && current.snapshot?.eligible === true
       && current.snapshot.ownerState === "active" && current.snapshot.supported === true,
     unavailableMessage,
-    onRetry: enabled && current && (current.readError !== null || current.access?.enabled === null)
+    onRetry: enabled && current && (
+      current.readError !== null
+      || current.access?.enabled === null
+      || (current.access?.enabled === true && (
+        current.snapshot?.ownerState === "unavailable"
+        || current.snapshot?.supported === false
+        || current.snapshot?.supported === null
+      ))
+    )
       ? () => setRevision(value => value + 1) : undefined,
     configuredHotkey: current?.snapshot?.configuredHotkey ?? null,
     supported: current?.snapshot?.supported ?? null,
     hotkeyPending: current?.hotkeyPending ?? false,
     hotkeyError: current?.hotkeyError ?? null,
     destination: current?.destination ?? "automatic",
+    destinationPending: current?.destinationPending ?? false,
+    destinationError: current?.destinationError ?? null,
     miniFeature: current?.access?.miniFeature ?? null,
     onHotkeyChange: (value: AppshotsHotkey) => { if (actions.current?.token === token) actions.current.hotkey(value); },
     onDestinationChange: (value: AppshotsDestination) => { if (actions.current?.token === token) actions.current.destination(value); },

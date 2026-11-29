@@ -151,6 +151,10 @@ export function useExternalImports(onImported: () => Promise<void>) {
       if (version !== generation.current) return;
       setChoices(result.flatMap(value => value.status === "fulfilled" ? value.value : []));
       const errors = result.flatMap((value, i) => value.status === "rejected" ? [`${IMPORT_PROVIDERS[i]}：${String(value.reason)}`] : []);
+      if (errors.length === 0 && uncertainRef.current) {
+        uncertainRef.current = false;
+        setUncertain(false);
+      }
       setError(errors.length ? errors.join("\n") : null); setPhase("choosing");
     } finally { if (version === generation.current) locked.current = false; }
   };
@@ -162,18 +166,37 @@ export function useExternalImports(onImported: () => Promise<void>) {
     const chosen = choices.filter(choice => selected.includes(importChoiceId(choice)));
     setPhase("importing"); setError(null); setReports([]); setProgress(0);
     let wrote = false;
+    let completedCount = 0;
     try {
       for (const provider of IMPORT_PROVIDERS) {
-        const items = chosen.filter(choice => choice.provider === provider).map(choice => choice.item);
+        const providerChoices = chosen.filter(choice => choice.provider === provider);
+        const items = providerChoices.map(choice => choice.item);
         if (!items.length) continue;
         const fresh = await detectImportProvider(provider, scope.cwd, scope.includeHome);
         if (!live()) return;
         if (items.some(item => !fresh.some(value => JSON.stringify(value) === JSON.stringify(item)))) {
           throw Error("检测来源已变化，请重新检测并选择后再导入。");
         }
-        const report = await executeExternalImport(provider, items, count => { if (live()) setProgress(count); });
+        const offset = completedCount;
+        const report = await executeExternalImport(provider, items, count => { if (live()) setProgress(offset + count); });
         wrote = true;
         if (!live()) return;
+        completedCount += report.successes.length + report.failures.length;
+        setProgress(completedCount);
+        const failedTypes = new Set(report.failures.map(failure => failure.itemType));
+        const succeededTypes = new Set(report.successes.map(success => success.itemType));
+        const importedIds = new Set(
+          providerChoices
+            .filter(choice =>
+              report.failures.length === 0
+                ? report.successes.length > 0
+                : !failedTypes.has(choice.item.itemType) && succeededTypes.has(choice.item.itemType),
+            )
+            .map(importChoiceId),
+        );
+        if (importedIds.size > 0) {
+          setChoices(previous => previous.filter(choice => !importedIds.has(importChoiceId(choice))));
+        }
         setReports(previous => [...previous, report]);
       }
       if (live()) { setSelected([]); setPhase("finished"); }

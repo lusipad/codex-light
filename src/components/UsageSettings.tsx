@@ -4,6 +4,7 @@ import { isTauriRuntime, tauriInvoke } from "../bridge";
 import "./UsageSettings.css";
 
 const UNIFIED_METER_HELP_URL = "https://help.openai.com/articles/20001625";
+const useSafeEffect: typeof React.useEffect = typeof React.useEffect === "function" ? React.useEffect : () => {};
 
 function GaugeIcon() {
   return (
@@ -150,7 +151,29 @@ function UsageLimit({ window }: { window: UsageWindow }) {
 
 export function UsageSettings({ accountIdentity, connectionIdentity }: { accountIdentity?: string; connectionIdentity: string }) {
   const { data, loading, error, refresh } = useAccountUsage(accountIdentity, connectionIdentity);
-  const [linkError, setLinkError] = useState<string | null>(null);
+  const context = JSON.stringify([accountIdentity, connectionIdentity]);
+  const [linkState] = useState({ epoch: 0, context, mounted: true });
+  const [linkErrorState, setLinkErrorState] = useState<{ context: string; message: string } | null>(null);
+  if (linkState.context !== context) {
+    linkState.context = context;
+    linkState.epoch++;
+  }
+  useSafeEffect(() => {
+    linkState.mounted = true;
+    linkState.context = context;
+    linkState.epoch++;
+    setLinkErrorState(null);
+    return () => {
+      linkState.mounted = false;
+      linkState.epoch++;
+    };
+  }, [context, linkState]);
+  const linkError = linkErrorState?.context === context ? linkErrorState.message : null;
+  const handleRefresh = () => {
+    linkState.epoch++;
+    setLinkErrorState(null);
+    void refresh();
+  };
   const groups = data ? (data.source === "service" ? defaultUsageGroups(data.groups) : data.groups) : [];
   const visibleGroups = groups.filter(group => group.windows.length > 0);
 
@@ -158,7 +181,7 @@ export function UsageSettings({ accountIdentity, connectionIdentity }: { account
     <div className="settings-scroll-container usage-settings" aria-busy={loading}>
       <div className="usage-settings-top">
         <p className="usage-settings-overview">跟踪你的使用情况并查看限额</p>
-        <button type="button" className="usage-refresh-btn" disabled={loading} onClick={() => void refresh()}>
+        <button type="button" className="usage-refresh-btn" disabled={loading} onClick={handleRefresh}>
           刷新
         </button>
       </div>
@@ -176,7 +199,7 @@ export function UsageSettings({ accountIdentity, connectionIdentity }: { account
         <div className="usage-card">
           <div className="usage-row usage-error-row" role="alert">
             <span className="usage-error-text">{error}</span>
-            <button type="button" className="usage-refresh-btn" disabled={loading} onClick={() => void refresh()}>
+            <button type="button" className="usage-refresh-btn" disabled={loading} onClick={handleRefresh}>
               重试
             </button>
           </div>
@@ -219,9 +242,12 @@ export function UsageSettings({ accountIdentity, connectionIdentity }: { account
                   onClick={event => {
                     if (!isTauriRuntime()) return;
                     event.preventDefault();
-                    setLinkError(null);
+                    const version = ++linkState.epoch;
+                    setLinkErrorState(null);
                     void tauriInvoke("review_link_open", { url: UNIFIED_METER_HELP_URL }).catch(cause => {
-                      setLinkError(`无法打开帮助链接：${String(cause)}`);
+                      if (linkState.mounted && linkState.epoch === version && linkState.context === context) {
+                        setLinkErrorState({ context, message: `无法打开帮助链接：${String(cause)}` });
+                      }
                     });
                   }}
                 >

@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { tauriInvoke } from "../bridge";
+import { isTauriRuntime, tauriInvoke } from "../bridge";
 import { usePublicProfileSettings } from "../publicProfileSettings";
 import { cancelNavigation, deferNavigation, takeNavigation } from "../navigationContinuation";
 import "./ProfileSettings.css";
@@ -51,6 +51,7 @@ export function ProfileSettings({ accountIdentity, connectionIdentity, onNavigat
   const [imageErrorUrl, setImageErrorUrl] = useState<string | null>(null);
   const editDialog = useRef<HTMLDialogElement>(null), discardDialog = useRef<HTMLDialogElement>(null);
   const editButton = useRef<HTMLButtonElement>(null), nameInput = useRef<HTMLInputElement>(null);
+  const keepEditingButton = useRef<HTMLButtonElement>(null);
   const pendingAction = useRef<(() => void) | null>(null), epoch = useRef(0);
   const editorContext = JSON.stringify([accountIdentity, connectionIdentity, state.data?.identity?.accountId, state.data?.identity?.userId]);
   const previousEditor = useRef({ editing: false, context: editorContext });
@@ -75,11 +76,25 @@ export function ProfileSettings({ accountIdentity, connectionIdentity, onNavigat
     return () => onNavigationGuardChange?.(null);
   }, [accountIdentity, connectionIdentity, onNavigationGuardChange]);
   useEffect(() => {
-    if (state.editing) { editDialog.current?.showModal(); nameInput.current?.focus(); }
-    else { editDialog.current?.close(); if (previousEditor.current.editing && previousEditor.current.context === editorContext) restoreFocus(); }
+    if (state.editing) {
+      if (!editDialog.current?.open) editDialog.current?.showModal();
+      nameInput.current?.focus();
+    } else {
+      editDialog.current?.close();
+      if (previousEditor.current.editing && previousEditor.current.context === editorContext) restoreFocus();
+    }
     previousEditor.current = { editing: state.editing, context: editorContext };
+    return () => { editDialog.current?.close(); };
   }, [state.editing, editorContext]);
-  useEffect(() => { if (confirmation) discardDialog.current?.showModal(); else discardDialog.current?.close(); }, [confirmation]);
+  useEffect(() => {
+    if (confirmation) {
+      if (!discardDialog.current?.open) discardDialog.current?.showModal();
+      keepEditingButton.current?.focus();
+    } else {
+      discardDialog.current?.close();
+    }
+    return () => { discardDialog.current?.close(); };
+  }, [confirmation]);
   useEffect(() => {
     if (!state.dirty && !state.saving) return;
     const handler = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ""; };
@@ -140,6 +155,7 @@ export function ProfileSettings({ accountIdentity, connectionIdentity, onNavigat
         {profile.username && <p className="public-profile-username">@{profile.username}</p>}
         {profile.bio && <p className="public-profile-bio">{profile.bio}</p>}
         {url && <a className="public-profile-link" href={url} target="_blank" rel="noreferrer" onClick={event => {
+          if (!isTauriRuntime()) return;
           event.preventDefault(); const version = epoch.current; setLinkError(null);
           void tauriInvoke("review_link_open", { url }).catch(cause => { if (version === epoch.current) setLinkError(`无法打开个人资料：${String(cause)}`); });
         }}>查看个人资料</a>}
@@ -161,7 +177,7 @@ export function ProfileSettings({ accountIdentity, connectionIdentity, onNavigat
     <dialog ref={editDialog} className="codex-modal-dialog public-profile-edit-dialog" aria-labelledby="public-profile-edit-title"
       onCancel={event => { event.preventDefault(); if (guard(() => { state.discard(); restoreFocus(); })) { state.discard(); restoreFocus(); } }}
       onKeyDown={event => {
-        if (event.key === "Escape" && (event.nativeEvent.isComposing || event.keyCode === 229)) { event.preventDefault(); event.stopPropagation(); }
+        if (event.key === "Escape" && (event.nativeEvent?.isComposing || event.keyCode === 229)) { event.preventDefault(); event.stopPropagation?.(); }
       }}>
       <h3 id="public-profile-edit-title">编辑个人资料</h3>
       {state.error && <p role="alert" className="error-banner">{state.error}</p>}
@@ -170,22 +186,25 @@ export function ProfileSettings({ accountIdentity, connectionIdentity, onNavigat
       <label htmlFor="public-profile-name">显示名称</label>
       <input id="public-profile-name" ref={nameInput} value={state.draft.displayName} maxLength={64} autoComplete="off" disabled={state.saving || state.pending || !state.canEdit}
         onChange={event => state.setField("displayName", event.target.value)}
-        onKeyDown={event => { if (event.key === "Enter" && !event.nativeEvent.isComposing && event.keyCode !== 229) { event.preventDefault(); void state.save(); } }} />
+        onKeyDown={event => { if (event.key === "Enter" && !event.nativeEvent?.isComposing && event.keyCode !== 229) { event.preventDefault(); void state.save(); } }} />
       {state.editing && !state.draft.displayName.trim() && <p role="alert" className="public-profile-field-error">请输入显示名称</p>}
       <label htmlFor="public-profile-bio">简介</label>
       <textarea id="public-profile-bio" value={state.draft.bio} maxLength={140} rows={3} placeholder="关于你的简短介绍" disabled={state.saving || state.pending || !state.canEdit}
         onChange={event => state.setField("bio", event.target.value)}
-        onKeyDown={event => { if (event.key === "Enter" && !event.nativeEvent.isComposing && event.keyCode !== 229) event.preventDefault(); }} />
+        onKeyDown={event => { if (event.key === "Enter" && !event.nativeEvent?.isComposing && event.keyCode !== 229) event.preventDefault(); }} />
       <p className="public-profile-char-count">{state.draft.bio.length}/140 个字符</p>
       <div className="public-profile-edit-actions"><button type="button" className="secondary-btn" disabled={state.saving} onClick={() => { state.discard(); restoreFocus(); }}>取消</button>
         <button type="button" className="primary-btn" disabled={invalid || state.saving || state.pending || state.externalChange || !state.canEdit} onClick={() => void state.save()}>保存</button></div>
     </dialog>
     <dialog ref={discardDialog} className="codex-modal-dialog public-profile-discard-dialog" aria-labelledby="public-profile-discard-title"
-      onCancel={event => { event.preventDefault(); setConfirmation(null); cancelNavigation(pendingAction); restoreFocus(true); }}>
+      onCancel={event => { event.preventDefault(); setConfirmation(null); cancelNavigation(pendingAction); restoreFocus(true); }}
+      onKeyDown={event => {
+        if (event.key === "Escape" && (event.nativeEvent?.isComposing || event.keyCode === 229)) { event.preventDefault(); event.stopPropagation?.(); }
+      }}>
       <h3 id="public-profile-discard-title">放弃未保存的更改？</h3>
       <p>{confirmation === "reload" ? "重新加载将放弃当前个人资料草稿。" : "离开将放弃当前个人资料草稿。"}</p>
-      <div className="public-profile-edit-actions"><button type="button" className="secondary-btn" autoFocus onClick={() => { setConfirmation(null); cancelNavigation(pendingAction); restoreFocus(true); }}>继续编辑</button>
-        <button type="button" className="primary-btn" onClick={() => {
+      <div className="public-profile-edit-actions"><button ref={keepEditingButton} type="button" className="secondary-btn" autoFocus onClick={() => { setConfirmation(null); cancelNavigation(pendingAction); restoreFocus(true); }}>继续编辑</button>
+        <button type="button" className="primary-btn" disabled={state.saving} onClick={() => {
           if (!state.canNavigate()) return;
           const action = takeNavigation(pendingAction), replace = confirmation === "reload";
           setConfirmation(null);

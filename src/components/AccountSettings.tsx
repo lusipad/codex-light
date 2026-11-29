@@ -110,8 +110,11 @@ export function AccountSettings({ active, accountIdentity = "", connectionIdenti
         {state.phase === "chatgpt" && <p role="status" className="account-settings-status-row"><SpinnerIcon /><span>请继续在浏览器中登录</span></p>}
         {state.methods.api && !apiEntry && state.phase === null && <button type="button" ref={apiEntryButton} className="secondary-btn" disabled={busy || !state.eventsReady} onClick={() => setApiEntry(true)}>输入 API 密钥</button>}
         {state.methods.api && apiEntry && <div className="account-settings-api-entry" onKeyDown={event => {
-          if (event.key === "Escape" && !busy) { event.preventDefault(); cancelApiEntry(); }
-          if (event.key === "Enter" && !event.nativeEvent.isComposing && event.keyCode !== 229 && !busy && apiKey.trim()) { event.preventDefault(); submitApi(); }
+          if (event.key === "Escape") {
+            if (event.nativeEvent?.isComposing || event.keyCode === 229) { event.preventDefault(); event.stopPropagation?.(); return; }
+            if (!busy) { event.preventDefault(); event.stopPropagation?.(); cancelApiEntry(); }
+          }
+          if (event.key === "Enter" && !event.nativeEvent?.isComposing && event.keyCode !== 229 && !busy && apiKey.trim()) { event.preventDefault(); submitApi(); }
         }}>
           <label htmlFor="account-api-key">OpenAI API 密钥</label>
           <input id="account-api-key" ref={apiInput} type="password" autoComplete="off" spellCheck={false} placeholder="sk-…" value={apiKey}

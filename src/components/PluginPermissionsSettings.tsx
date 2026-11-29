@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { tauriInvoke } from "../bridge";
+import { isTauriRuntime, tauriInvoke } from "../bridge";
 import { pluginPermissionOptions } from "../pluginPermissions";
 import { usePluginPermissions } from "../pluginPermissionsState";
 import { GeneralPreferenceSelect } from "./GeneralPreferenceSelect";
@@ -23,7 +23,8 @@ export function PluginPermissionsSettings({ identity, onUnavailable }: { identit
           options={pluginPermissionOptions} placeholder={state.snapshot.value === "full_access" ? "允许使用所有工具" : "默认"}
           disabled={state.loading || state.pending || state.blocked} onChange={value => { void change(value); }} />
       </div>
-      <footer><a href={helpUrl} onClick={event => {
+      <footer><a href={helpUrl} target="_blank" rel="noreferrer" onClick={event => {
+        if (typeof isTauriRuntime !== "function" || !isTauriRuntime()) return;
         event.preventDefault(); const request = ++linkRequest.current, origin = identity; setLinkError(null);
         void tauriInvoke("review_link_open", { url: helpUrl }).catch(() => {
           if (scope.current === origin && request === linkRequest.current) setLinkError("无法打开链接。请重试。");

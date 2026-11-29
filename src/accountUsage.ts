@@ -112,11 +112,14 @@ export function useAccountUsage(accountIdentity: string | undefined, connectionI
   const [error, setError] = useState<string | null>(null);
   const epoch = useRef(0), pending = useRef<AbortController | null>(null);
   const currentIdentity = useRef(identity); currentIdentity.current = identity;
-  const refresh = async () => {
+  const dataIdentity = useRef(identity);
+  const refresh = async (preserveData = false) => {
     const version = ++epoch.current, captured = identity;
     pending.current?.abort(); const controller = new AbortController(); pending.current = controller;
     const current = () => version === epoch.current && currentIdentity.current === captured && !controller.signal.aborted;
-    setData(null); setViewIdentity(captured); setError(null); setLoading(true);
+    if (!preserveData || dataIdentity.current !== captured) setData(null);
+    dataIdentity.current = captured;
+    setViewIdentity(captured); setError(null); setLoading(true);
     try { const result = await loadUsageSnapshot(controller.signal); if (current()) setData(result); }
     catch (cause) { if (current()) setError(cause instanceof Error ? cause.message : "使用情况读取失败，请重试。"); }
     finally { if (current()) setLoading(false); }
@@ -129,16 +132,18 @@ export function useAccountUsage(accountIdentity: string | undefined, connectionI
         if (!disposed) setError("无法监听用量更新，请重新读取。");
       });
     subscribe("app-server:notification", event => {
-      if (!disposed && ["account/updated", "account/rateLimits/updated"].includes(event.method)) void refresh();
+      if (disposed) return;
+      if (event.method === "account/rateLimits/updated") void refresh(true);
+      else if (event.method === "account/updated") void refresh(false);
     });
     subscribe("app-server:status", status => {
       if (disposed) return;
-      if (status.connected) void refresh();
+      if (status.connected) void refresh(false);
       else { epoch.current++; pending.current?.abort(); setData(null); setError("连接已断开，请重新连接后重试。"); setLoading(false); }
     });
-    void refresh();
+    void refresh(false);
     return () => { disposed = true; epoch.current++; pending.current?.abort(); stops.forEach(stop => stop()); };
   }, [identity]);
   const visible = viewIdentity === identity;
-  return { data: visible ? data : null, loading: visible && loading, error: visible ? error : null, refresh };
+  return { data: visible ? data : null, loading: visible && loading, error: visible ? error : null, refresh: () => refresh(false) };
 }

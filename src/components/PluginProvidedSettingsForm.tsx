@@ -8,29 +8,51 @@ interface Props { view: PluginProvidedSettingsView; identity: string; disabled?:
 interface InputProps { id: string; name: string; field: PluginSettingField; value: string | number; disabled: boolean; change: (name: string, value: PluginSettingValue) => Promise<void> }
 
 function SettingInput({ id, name, field, value, disabled, change }: InputProps) {
-  const [draft, setDraft] = useState(String(value));
+  const incoming = String(value);
+  const [syncedValue, setSyncedValue] = useState(incoming);
+  const [draft, setDraft] = useState(incoming);
+  const focused = useRef(false);
   const submitted = useRef<string | null>(null);
+  let effectiveDraft = draft;
+  if (incoming !== syncedValue) {
+    setSyncedValue(incoming);
+    if (!focused.current || submitted.current !== null || draft === syncedValue) {
+      submitted.current = null;
+      if (draft !== incoming) setDraft(incoming);
+      effectiveDraft = incoming;
+    }
+  }
   const numeric = field.type === "number" || field.type === "integer";
   const commit = (input: HTMLInputElement) => {
-    if (disabled || submitted.current === draft) return;
+    if (disabled || submitted.current === effectiveDraft) return;
     input.setCustomValidity("");
-    const actual = numeric ? draft.trim() === "" ? NaN : Number(draft) : draft;
+    const actual = numeric ? effectiveDraft.trim() === "" ? NaN : Number(effectiveDraft) : effectiveDraft;
     if (field.type === "integer" && typeof actual === "number" && Number.isFinite(actual) && !Number.isInteger(actual)) {
       input.setCustomValidity("请输入整数");
     } else if (!isPluginSettingValue(field, actual)) {
       input.setCustomValidity("请输入符合此设置要求的值");
     }
     if (!input.reportValidity() || !isPluginSettingValue(field, actual) || actual === value) return;
-    submitted.current = draft;
+    submitted.current = effectiveDraft;
     void change(name, actual);
   };
   return <input id={id} className="plugin-provided-setting-input" aria-label={field.title} type={numeric ? "number" : "text"}
-    value={draft} disabled={disabled} required={numeric} step={numeric ? "any" : undefined}
+    value={effectiveDraft} disabled={disabled} required={numeric} step={numeric ? "any" : undefined}
     min={numeric ? field.minimum : undefined} max={numeric ? field.maximum : undefined}
     minLength={!numeric ? field.minLength : undefined} maxLength={!numeric ? field.maxLength : undefined}
+    onFocus={() => { focused.current = true; }}
     onChange={event => { event.currentTarget.setCustomValidity(""); submitted.current = null; setDraft(event.currentTarget.value); }}
-    onBlur={event => commit(event.currentTarget)} onKeyDown={event => {
-      if (event.key !== "Enter" || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+    onBlur={event => { focused.current = false; commit(event.currentTarget); }}
+    onKeyDown={event => {
+      if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+      if (event.key === "Escape") {
+        event.preventDefault(); event.stopPropagation();
+        event.currentTarget.setCustomValidity("");
+        submitted.current = null;
+        setDraft(incoming);
+        return;
+      }
+      if (event.key !== "Enter") return;
       event.preventDefault(); event.stopPropagation(); commit(event.currentTarget);
     }} />;
 }
@@ -38,7 +60,7 @@ function SettingInput({ id, name, field, value, disabled, change }: InputProps) 
 export const PluginProvidedSettingsForm: React.FC<Props> = ({ view, identity, disabled = false }) => {
   const state = usePluginProvidedSettingsView(view, identity);
   const id = useId();
-  const busy = disabled || state.loading || !!state.pending || !!state.actionPending || !!state.error;
+  const busy = disabled || state.loading || !!state.pending || !!state.actionPending;
   const locked = busy || state.updateUnavailable;
   const definition = state.definition;
   return <div className="plugin-provided-settings-form" aria-busy={state.loading || !!state.pending || !!state.actionPending}>
@@ -53,13 +75,20 @@ export const PluginProvidedSettingsForm: React.FC<Props> = ({ view, identity, di
       <div className="plugin-provided-settings-rows">{group.items.map((item, index) => {
         if (item.kind === "tool") {
           const result = state.actionResults[item.tool];
+          const actionRunning = state.actionPending === item.tool;
           const tool = view.tools.find(tool => tool.name === item.tool);
           const annotations = tool?.annotations;
           const rawTitle = tool?.title ?? (annotations && typeof annotations === "object" && !Array.isArray(annotations)
             ? (annotations as Record<string, unknown>).title : undefined);
           const actionTitle = typeof rawTitle === "string" && rawTitle.trim() || item.tool;
           return <div className="plugin-provided-setting-row" key={`tool-${index}`}>
-            <div className="plugin-provided-setting-label"><span>{actionTitle}</span>{item.description && <p>{item.description}</p>}</div>
+            <div className="plugin-provided-setting-label">
+              <span>{actionTitle}</span>
+              {item.description && <p>{item.description}</p>}
+              {actionRunning && <p role="status">正在执行…</p>}
+              {!actionRunning && result?.error && <p role="alert">无法完成此操作。请重试。</p>}
+              {!actionRunning && !result?.error && result?.text && <p role="status">{result.text}</p>}
+            </div>
             <button type="button" className="plugin-provided-setting-action" disabled={busy || !state.actionAvailable(item.tool)}
               title={result?.error ? "无法完成此操作。请重试。" : result?.text ?? item.description ?? actionTitle}
               onClick={() => { if (!busy && state.actionAvailable(item.tool)) void state.runAction(item.tool); }}>{actionTitle}</button>
@@ -75,7 +104,7 @@ export const PluginProvidedSettingsForm: React.FC<Props> = ({ view, identity, di
             : field.type === "string" && field.enum ? <GeneralPreferenceSelect id={controlId} label={field.title} value={String(value)} plainItems
               options={field.enum.map(value => ({ value, label: value }))} disabled={locked} className="plugin-provided-setting-select"
               onChange={next => { if (!locked && next !== value && field.enum?.includes(next)) void state.change(name, next); }} />
-              : <SettingInput key={`${name}:${String(value)}:${locked}`} id={controlId} name={name} field={field} value={value as string | number} disabled={locked} change={state.change} />}
+              : <SettingInput key={name} id={controlId} name={name} field={field} value={value as string | number} disabled={locked} change={state.change} />}
         </div>;
       })}</div>
     </section>)}

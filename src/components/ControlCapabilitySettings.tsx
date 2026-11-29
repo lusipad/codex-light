@@ -70,10 +70,13 @@ export function ComputerUseSettings({ onManagePlugins }: { onManagePlugins: () =
   const [preview, setPreview] = useState<ComputerUseWindowState | null>(null);
   const [loading, setLoading] = useState(true);
   const [busyAction, setBusyAction] = useState<string | null>(null);
+  const [showAllWindows, setShowAllWindows] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const mounted = useRef(true);
+  const requestEpoch = useRef(0);
 
   const refresh = useCallback(async () => {
+    const ticket = ++requestEpoch.current;
     setLoading(true);
     setError(null);
     try {
@@ -81,14 +84,14 @@ export function ComputerUseSettings({ onManagePlugins }: { onManagePlugins: () =
         tauriInvoke<ComputerUseServiceInfo>("computer_use_service_info"),
         tauriInvoke<ComputerUseWindowInfo[]>("computer_use_list_windows", { includeSelf: false }),
       ]);
-      if (!mounted.current) return;
+      if (!mounted.current || requestEpoch.current !== ticket) return;
       setInfo(nextInfo);
       setWindows(Array.isArray(nextWindows) ? nextWindows : []);
     } catch (err) {
-      if (!mounted.current) return;
+      if (!mounted.current || requestEpoch.current !== ticket) return;
       setError(`读取电脑操控原生引擎状态失败：${String(err)}`);
     } finally {
-      if (mounted.current) setLoading(false);
+      if (mounted.current && requestEpoch.current === ticket) setLoading(false);
     }
   }, []);
 
@@ -97,29 +100,32 @@ export function ComputerUseSettings({ onManagePlugins }: { onManagePlugins: () =
     void refresh();
     return () => {
       mounted.current = false;
+      requestEpoch.current += 1;
     };
   }, [refresh]);
 
   const handleToggleEmergencyStop = async () => {
-    if (busyAction || !info) return;
+    if (loading || busyAction || !info) return;
+    const ticket = ++requestEpoch.current;
     setBusyAction("stop");
     setError(null);
     try {
       const next = await tauriInvoke<ComputerUseServiceInfo>(
         info.emergencyStopped ? "computer_use_clear_stop" : "computer_use_emergency_stop",
       );
-      if (!mounted.current) return;
+      if (!mounted.current || requestEpoch.current !== ticket) return;
       setInfo(next);
       if (next.emergencyStopped) setPreview(null);
     } catch (err) {
-      if (mounted.current) setError(`切换紧急停止状态失败：${String(err)}`);
+      if (mounted.current && requestEpoch.current === ticket) setError(`切换紧急停止状态失败：${String(err)}`);
     } finally {
-      if (mounted.current) setBusyAction(null);
+      if (mounted.current && requestEpoch.current === ticket) setBusyAction(null);
     }
   };
 
   const handleGrantApp = async (win: ComputerUseWindowInfo) => {
-    if (busyAction || win.elevated) return;
+    if (loading || busyAction || win.elevated) return;
+    const ticket = ++requestEpoch.current;
     setBusyAction(`grant:${win.appId}`);
     setError(null);
     try {
@@ -128,36 +134,38 @@ export function ComputerUseSettings({ onManagePlugins }: { onManagePlugins: () =
         processName: win.processName,
         displayName: win.processName.replace(/\.exe$/i, "") || win.processName,
       });
-      if (!mounted.current) return;
+      if (!mounted.current || requestEpoch.current !== ticket) return;
       setInfo(prev => (prev ? { ...prev, authorizedApps: apps } : prev));
       const allowed = new Set(apps.map(a => a.appId));
       setWindows(prev => prev.map(item => ({ ...item, authorized: !item.elevated && allowed.has(item.appId) })));
     } catch (err) {
-      if (mounted.current) setError(`授权应用失败：${String(err)}`);
+      if (mounted.current && requestEpoch.current === ticket) setError(`授权应用失败：${String(err)}`);
     } finally {
-      if (mounted.current) setBusyAction(null);
+      if (mounted.current && requestEpoch.current === ticket) setBusyAction(null);
     }
   };
 
   const handleRevokeApp = async (appId: string) => {
-    if (busyAction) return;
+    if (loading || busyAction) return;
+    const ticket = ++requestEpoch.current;
     setBusyAction(`revoke:${appId}`);
     setError(null);
     try {
       const apps = await tauriInvoke<ComputerUseAuthorizedApp[]>("computer_use_revoke_app", { appId });
-      if (!mounted.current) return;
+      if (!mounted.current || requestEpoch.current !== ticket) return;
       setInfo(prev => (prev ? { ...prev, authorizedApps: apps } : prev));
       const allowed = new Set(apps.map(a => a.appId));
       setWindows(prev => prev.map(item => ({ ...item, authorized: !item.elevated && allowed.has(item.appId) })));
     } catch (err) {
-      if (mounted.current) setError(`撤销授权失败：${String(err)}`);
+      if (mounted.current && requestEpoch.current === ticket) setError(`撤销授权失败：${String(err)}`);
     } finally {
-      if (mounted.current) setBusyAction(null);
+      if (mounted.current && requestEpoch.current === ticket) setBusyAction(null);
     }
   };
 
   const handlePreviewWindow = async (win: ComputerUseWindowInfo) => {
-    if (busyAction || win.elevated || info?.emergencyStopped) return;
+    if (loading || busyAction || win.elevated || info?.emergencyStopped) return;
+    const ticket = ++requestEpoch.current;
     setBusyAction(`preview:${win.hwnd}`);
     setError(null);
     try {
@@ -166,12 +174,12 @@ export function ComputerUseSettings({ onManagePlugins }: { onManagePlugins: () =
         includeScreenshot: true,
         includeUia: true,
       });
-      if (!mounted.current) return;
+      if (!mounted.current || requestEpoch.current !== ticket) return;
       setPreview(state);
     } catch (err) {
-      if (mounted.current) setError(`读取窗口状态失败：${String(err)}`);
+      if (mounted.current && requestEpoch.current === ticket) setError(`读取窗口状态失败：${String(err)}`);
     } finally {
-      if (mounted.current) setBusyAction(null);
+      if (mounted.current && requestEpoch.current === ticket) setBusyAction(null);
     }
   };
 
@@ -207,7 +215,7 @@ export function ComputerUseSettings({ onManagePlugins }: { onManagePlugins: () =
                 id="computer-use-emergency-stop"
                 type="button"
                 className="secondary-btn-sm"
-                disabled={busyAction !== null}
+                disabled={loading || busyAction !== null}
                 onClick={() => void handleToggleEmergencyStop()}
                 style={info.emergencyStopped ? undefined : { color: "var(--accent-red, #ef4444)" }}
               >
@@ -253,7 +261,7 @@ export function ComputerUseSettings({ onManagePlugins }: { onManagePlugins: () =
                 type="button"
                 className="secondary-btn-sm"
                 data-testid="computer-use-revoke-app"
-                disabled={busyAction !== null}
+                disabled={loading || busyAction !== null}
                 onClick={() => void handleRevokeApp(app.appId)}
               >
                 撤销
@@ -268,45 +276,59 @@ export function ComputerUseSettings({ onManagePlugins }: { onManagePlugins: () =
         {windows.length === 0 ? (
           <p className="card-subtitle-desc">当前未检测到其他可枚举的可见桌面窗口，可点击上方「刷新窗口」重新扫描。</p>
         ) : (
-          windows.slice(0, 20).map(win => (
-            <div
-              key={`${win.hwnd}:${win.pid}:${win.creationTime}`}
-              className="settings-row"
-              data-testid="computer-use-window-row"
-              data-hwnd={String(win.hwnd)}
-              data-elevated={String(win.elevated)}
-            >
-              <div>
-                <strong>{win.title}</strong>
-                <p className="card-subtitle-desc">
-                  {win.processName} · {win.rect.width}×{win.rect.height}
-                  {win.elevated ? " · 提权窗口（已拦截输入）" : win.authorized ? " · 已授权" : " · 未授权"}
-                </p>
+          <>
+            {(showAllWindows ? windows : windows.slice(0, 20)).map(win => (
+              <div
+                key={`${win.hwnd}:${win.pid}:${win.creationTime}`}
+                className="settings-row"
+                data-testid="computer-use-window-row"
+                data-hwnd={String(win.hwnd)}
+                data-elevated={String(win.elevated)}
+              >
+                <div>
+                  <strong>{win.title}</strong>
+                  <p className="card-subtitle-desc">
+                    {win.processName} · {win.rect.width}×{win.rect.height}
+                    {win.elevated ? " · 提权窗口（已拦截输入）" : win.authorized ? " · 已授权" : " · 未授权"}
+                  </p>
+                </div>
+                <div style={{ display: "flex", alignItems: "center", gap: 8, flexShrink: 0 }}>
+                  <button
+                    type="button"
+                    className="secondary-btn-sm"
+                    data-testid="computer-use-preview-window"
+                    disabled={loading || win.elevated || info?.emergencyStopped || busyAction !== null}
+                    title={win.elevated ? "WINDOWS_ELEVATED_TARGET_BLOCKED：提权窗口已拒绝访问" : "捕获截图与 UIA 控件树预览"}
+                    onClick={() => void handlePreviewWindow(win)}
+                  >
+                    {busyAction === `preview:${win.hwnd}` ? "读取中…" : "预览"}
+                  </button>
+                  <button
+                    type="button"
+                    className="secondary-btn-sm"
+                    data-testid="computer-use-toggle-auth"
+                    disabled={loading || win.elevated || busyAction !== null}
+                    title={win.elevated ? "提权窗口不可授权" : win.authorized ? "从白名单撤销" : "批准此应用执行操控"}
+                    onClick={() => void (win.authorized ? handleRevokeApp(win.appId) : handleGrantApp(win))}
+                  >
+                    {win.elevated ? "已拦截" : win.authorized ? "撤销" : "授权"}
+                  </button>
+                </div>
               </div>
-              <div style={{ display: "flex", alignItems: "center", gap: 8, flexShrink: 0 }}>
+            ))}
+            {windows.length > 20 && (
+              <div style={{ marginTop: 10 }}>
                 <button
                   type="button"
                   className="secondary-btn-sm"
-                  data-testid="computer-use-preview-window"
-                  disabled={win.elevated || info?.emergencyStopped || busyAction !== null}
-                  title={win.elevated ? "WINDOWS_ELEVATED_TARGET_BLOCKED：提权窗口已拒绝访问" : "捕获截图与 UIA 控件树预览"}
-                  onClick={() => void handlePreviewWindow(win)}
+                  data-testid="computer-use-toggle-all-windows"
+                  onClick={() => setShowAllWindows(prev => !prev)}
                 >
-                  {busyAction === `preview:${win.hwnd}` ? "读取中…" : "预览"}
-                </button>
-                <button
-                  type="button"
-                  className="secondary-btn-sm"
-                  data-testid="computer-use-toggle-auth"
-                  disabled={win.elevated || busyAction !== null}
-                  title={win.elevated ? "提权窗口不可授权" : win.authorized ? "从白名单撤销" : "批准此应用执行操控"}
-                  onClick={() => void (win.authorized ? handleRevokeApp(win.appId) : handleGrantApp(win))}
-                >
-                  {win.elevated ? "已拦截" : win.authorized ? "撤销" : "授权"}
+                  {showAllWindows ? "收起窗口列表" : `显示全部 (${windows.length})`}
                 </button>
               </div>
-            </div>
-          ))
+            )}
+          </>
         )}
       </div>
 
@@ -392,22 +414,28 @@ export function BrowserUseSettings() {
   const [info, setInfo] = useState<BrowserServiceInfo | null>(null);
   const [loading, setLoading] = useState(true);
   const [clearing, setClearing] = useState(false);
+  const [confirmClearOpen, setConfirmClearOpen] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const mounted = useRef(true);
+  const requestEpoch = useRef(0);
+  const clearButtonRef = useRef<HTMLButtonElement | null>(null);
+  const confirmDialogRef = useRef<HTMLDialogElement | null>(null);
+  const confirmCancelRef = useRef<HTMLButtonElement | null>(null);
 
   const refresh = useCallback(async () => {
+    const ticket = ++requestEpoch.current;
     setLoading(true);
     setError(null);
     try {
       const next = await tauriInvoke<BrowserServiceInfo>("browser_service_info");
-      if (!mounted.current) return;
+      if (!mounted.current || requestEpoch.current !== ticket) return;
       setInfo(next);
     } catch (err) {
-      if (!mounted.current) return;
+      if (!mounted.current || requestEpoch.current !== ticket) return;
       setError(`读取内置浏览器引擎状态失败：${String(err)}`);
     } finally {
-      if (mounted.current) setLoading(false);
+      if (mounted.current && requestEpoch.current === ticket) setLoading(false);
     }
   }, []);
 
@@ -416,21 +444,54 @@ export function BrowserUseSettings() {
     void refresh();
     return () => {
       mounted.current = false;
+      requestEpoch.current += 1;
     };
   }, [refresh]);
 
-  const handleClearData = async () => {
+  useEffect(() => {
+    const dialog = confirmDialogRef.current;
+    if (!dialog) return;
+    if (confirmClearOpen) {
+      if (!dialog.open && typeof dialog.showModal === "function") dialog.showModal();
+      confirmCancelRef.current?.focus?.();
+    } else if (dialog.open && typeof dialog.close === "function") {
+      dialog.close();
+    }
+    return () => {
+      if (dialog.open && typeof dialog.close === "function") dialog.close();
+    };
+  }, [confirmClearOpen]);
+
+  const closeClearConfirm = () => {
     if (clearing) return;
+    setConfirmClearOpen(false);
+    if (typeof requestAnimationFrame === "function") {
+      requestAnimationFrame(() => clearButtonRef.current?.focus?.());
+    } else {
+      clearButtonRef.current?.focus?.();
+    }
+  };
+
+  const handleClearData = async () => {
+    if (loading || clearing) return;
+    const ticket = ++requestEpoch.current;
     setClearing(true);
     setError(null);
     setNotice(null);
     try {
       const res = await tauriInvoke<BrowserClearDataResult>("browser_clear_data");
-      if (!mounted.current) return;
+      if (!mounted.current || requestEpoch.current !== ticket) return;
+      setConfirmClearOpen(false);
       setNotice(`已清除内置浏览器隔离资料数据（${res.method}），不影响主应用登录与本地设置。`);
+      if (typeof requestAnimationFrame === "function") {
+        requestAnimationFrame(() => clearButtonRef.current?.focus?.());
+      }
       void refresh();
     } catch (err) {
-      if (mounted.current) setError(`清除内置浏览数据失败：${String(err)}`);
+      if (mounted.current && requestEpoch.current === ticket) {
+        setConfirmClearOpen(false);
+        setError(`清除内置浏览数据失败：${String(err)}`);
+      }
     } finally {
       if (mounted.current) setClearing(false);
     }
@@ -467,16 +528,75 @@ export function BrowserUseSettings() {
               {loading ? "刷新中…" : "刷新状态"}
             </button>
             <button
+              ref={clearButtonRef}
               id="browser-clear-data"
               type="button"
               className="secondary-btn-sm"
-              disabled={clearing || !info}
-              onClick={() => void handleClearData()}
+              disabled={loading || clearing || !info}
+              onClick={() => {
+                if (!loading && !clearing && info) setConfirmClearOpen(true);
+              }}
             >
               {clearing ? "清除中…" : "清除浏览数据"}
             </button>
           </div>
         </div>
+        {confirmClearOpen && (
+          <dialog
+            ref={confirmDialogRef}
+            id="browser-clear-data-confirm-dialog"
+            className="settings-confirm-dialog"
+            aria-labelledby="browser-clear-data-confirm-title"
+            onCancel={event => {
+              event.preventDefault();
+              if (!clearing) closeClearConfirm();
+            }}
+            onKeyDown={event => {
+              if (event.nativeEvent?.isComposing || event.keyCode === 229) {
+                if (event.key === "Escape" || event.key === "Enter") event.preventDefault();
+                return;
+              }
+              if (event.key === "Escape") {
+                event.preventDefault();
+                event.stopPropagation();
+                if (!clearing) closeClearConfirm();
+              }
+            }}
+            onMouseDown={event => {
+              if (clearing || event.target !== event.currentTarget) return;
+              const rect = event.currentTarget.getBoundingClientRect?.();
+              if (rect && (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom)) {
+                closeClearConfirm();
+              }
+            }}
+          >
+            <h4 id="browser-clear-data-confirm-title">确定要清除内置浏览器数据吗？</h4>
+            <p className="card-subtitle-desc">
+              此操作将清空独立 WebView2 浏览器资料目录中的 Cookie、登录会话、浏览历史与缓存，不会影响主应用登录与本地设置。
+            </p>
+            <div className="settings-confirm-actions">
+              <button
+                ref={confirmCancelRef}
+                id="browser-clear-data-confirm-cancel"
+                type="button"
+                className="settings-confirm-cancel"
+                disabled={clearing}
+                onClick={closeClearConfirm}
+              >
+                取消
+              </button>
+              <button
+                id="browser-clear-data-confirm-submit"
+                type="button"
+                className="settings-confirm-submit"
+                disabled={clearing}
+                onClick={() => void handleClearData()}
+              >
+                {clearing ? "清除中…" : "确认清除"}
+              </button>
+            </div>
+          </dialog>
+        )}
         {notice && (
           <p role="status" data-testid="browser-clear-notice" className="card-subtitle-desc" style={{ marginTop: 10 }}>
             {notice}

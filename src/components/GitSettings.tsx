@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import type { GitPreferencesState, GitPullRequestMergeMethod, ReviewDelivery } from "../gitPreferences";
+import type { GitKey, GitPreferencesState, GitPreservedDraft, GitPullRequestMergeMethod, ReviewDelivery } from "../gitPreferences";
 import "./SettingsGeneralRows.css";
 import "./GitSettings.css";
 
@@ -32,21 +32,50 @@ function CheckmarkIcon() {
 }
 
 export function GitSettings({ state }: { state: GitPreferencesState }) {
-  const [drafts, setDrafts] = useState<Record<InstructionKey, string | null>>({ "git-commit-instructions": null, "git-pr-instructions": null });
-  const [status, setStatus] = useState<Partial<Record<InstructionKey, "saving" | "saved" | "error" | "dirty">>>({});
-  const [branchDraft, setBranchDraft] = useState<string | null>(null);
-  const [branchStatus, setBranchStatus] = useState<"idle" | "saving" | "saved" | "error">("idle");
+  const preserved = state.preservedDrafts;
+  const initialDrafts: Record<InstructionKey, string | null> = { "git-commit-instructions": null, "git-pr-instructions": null };
+  const initialStatus: Partial<Record<InstructionKey, "saving" | "saved" | "error" | "dirty">> = {};
+  for (const { key } of instructions) {
+    const record = preserved?.get(key);
+    if (!record) continue;
+    if (record.value !== state.preferences[key]) {
+      initialDrafts[key] = record.value;
+      initialStatus[key] = record.state === "error" ? "error" : "saving";
+    } else if (record.state === "error") {
+      preserved?.delete(key);
+    }
+  }
+  const savedInitialBranch = state.preferences["git-branch-prefix"] ?? "codex/";
+  const initialBranchRecord = preserved?.get("git-branch-prefix");
+  let initialBranchDraft: string | null = null;
+  let initialBranchStatus: "idle" | "saving" | "saved" | "error" = "idle";
+  if (initialBranchRecord) {
+    if (initialBranchRecord.value !== savedInitialBranch) {
+      initialBranchDraft = initialBranchRecord.value;
+      initialBranchStatus = initialBranchRecord.state === "error" ? "error" : "saving";
+    } else if (initialBranchRecord.state === "error") {
+      preserved?.delete("git-branch-prefix");
+    }
+  }
+
+  const [drafts, setDrafts] = useState<Record<InstructionKey, string | null>>(initialDrafts);
+  const [status, setStatus] = useState<Partial<Record<InstructionKey, "saving" | "saved" | "error" | "dirty">>>(initialStatus);
+  const [branchDraft, setBranchDraft] = useState<string | null>(initialBranchDraft);
+  const [branchStatus, setBranchStatus] = useState<"idle" | "saving" | "saved" | "error">(initialBranchStatus);
   const [mergeMethodSaving, setMergeMethodSaving] = useState(false);
   const [mergeMethodSaved, setMergeMethodSaved] = useState(false);
   const [mergeMethodError, setMergeMethodError] = useState(false);
   const [draftPrSaving, setDraftPrSaving] = useState(false);
   const [draftPrSaved, setDraftPrSaved] = useState(false);
+  const [draftPrError, setDraftPrError] = useState(false);
   const [reviewDeliverySaving, setReviewDeliverySaving] = useState(false);
   const [reviewDeliveryError, setReviewDeliveryError] = useState(false);
 
   const latest = useRef(state); latest.current = state;
   const draft = useRef(drafts); draft.current = drafts;
+  const statusRef = useRef(status); statusRef.current = status;
   const branchDraftRef = useRef<string | null>(branchDraft); branchDraftRef.current = branchDraft;
+  const branchStatusRef = useRef(branchStatus); branchStatusRef.current = branchStatus;
   const mounted = useRef(true);
   const sequence = useRef<Record<InstructionKey, number>>({ "git-commit-instructions": 0, "git-pr-instructions": 0 });
   const branchSequence = useRef(0);
@@ -67,12 +96,14 @@ export function GitSettings({ state }: { state: GitPreferencesState }) {
     if (before?.value === value) return before.promise;
     if (!latest.current.instructionsReady) return Promise.resolve(false);
     if (!before && value === latest.current.preferences[key]) {
+      latest.current.preservedDrafts?.delete(key);
       if (mounted.current && draft.current[key] !== null) {
         draft.current = { ...draft.current, [key]: null }; setDrafts(draft.current);
         setStatus(current => ({ ...current, [key]: undefined }));
       }
       return Promise.resolve(true);
     }
+    latest.current.preservedDrafts?.delete(key);
     const ticket = ++sequence.current[key];
     if (showState && mounted.current) setStatus(current => ({ ...current, [key]: "saving" }));
     const promise = latest.current.save(key, value).then(ok => {
@@ -96,6 +127,7 @@ export function GitSettings({ state }: { state: GitPreferencesState }) {
     if (before?.value === value) return before.promise;
     if (!latest.current.instructionsReady) return Promise.resolve(false);
     if (!before && value === saved) {
+      latest.current.preservedDrafts?.delete("git-branch-prefix");
       if (mounted.current && branchDraftRef.current !== null) {
         branchDraftRef.current = null;
         setBranchDraft(null);
@@ -103,6 +135,7 @@ export function GitSettings({ state }: { state: GitPreferencesState }) {
       }
       return Promise.resolve(true);
     }
+    latest.current.preservedDrafts?.delete("git-branch-prefix");
     const ticket = ++branchSequence.current;
     if (showState && mounted.current) setBranchStatus("saving");
     const promise = latest.current.save("git-branch-prefix", value).then(ok => {
@@ -127,6 +160,7 @@ export function GitSettings({ state }: { state: GitPreferencesState }) {
   };
 
   const change = (key: InstructionKey, value: string) => {
+    latest.current.preservedDrafts?.delete(key);
     draft.current = { ...draft.current, [key]: value }; setDrafts(draft.current);
     window.clearTimeout(timers.current[key]); window.clearTimeout(feedback.current[key]);
     setStatus(current => ({ ...current, [key]: "dirty" }));
@@ -135,13 +169,82 @@ export function GitSettings({ state }: { state: GitPreferencesState }) {
 
   useEffect(() => {
     mounted.current = true;
+    const preservedMap = latest.current.preservedDrafts;
+    const pendingBranchRecord = preservedMap?.get("git-branch-prefix");
+    if (pendingBranchRecord?.state === "pending" && branchDraftRef.current === pendingBranchRecord.value) {
+      const ticket = ++branchSequence.current;
+      const value = pendingBranchRecord.value;
+      const promise = pendingBranchRecord.promise;
+      pendingBranch.current = { value, promise };
+      void promise.then(ok => {
+        if (pendingBranch.current?.promise === promise) pendingBranch.current = null;
+        if (!mounted.current || branchSequence.current !== ticket) return;
+        if (!ok) { setBranchStatus("error"); return; }
+        if (branchDraftRef.current !== null && branchDraftRef.current !== value) { setBranchStatus("idle"); return; }
+        branchDraftRef.current = null;
+        setBranchDraft(null);
+        setBranchStatus("saved");
+        branchFeedback.current = window.setTimeout(() => {
+          if (mounted.current && branchSequence.current === ticket) setBranchStatus("idle");
+        }, 3000);
+      });
+    }
+    for (const { key } of instructions) {
+      const pendingRecord = preservedMap?.get(key);
+      if (pendingRecord?.state === "pending" && draft.current[key] === pendingRecord.value) {
+        const ticket = ++sequence.current[key];
+        const value = pendingRecord.value;
+        const promise = pendingRecord.promise;
+        pending.current.set(key, { value, promise });
+        void promise.then(ok => {
+          if (pending.current.get(key)?.promise === promise) pending.current.delete(key);
+          if (!mounted.current || sequence.current[key] !== ticket) return;
+          if (!ok) { setStatus(current => ({ ...current, [key]: "error" })); return; }
+          if (draft.current[key] !== value) { setStatus(current => ({ ...current, [key]: "dirty" })); return; }
+          draft.current = { ...draft.current, [key]: null }; setDrafts(draft.current);
+          setStatus(current => ({ ...current, [key]: "saved" }));
+          feedback.current[key] = window.setTimeout(() => { if (mounted.current) setStatus(current => ({ ...current, [key]: undefined })); }, 3000);
+        });
+      }
+    }
+    const trackUnmountFlush = (key: GitKey, value: string, saved: string, promise: Promise<boolean>) => {
+      const map = latest.current.preservedDrafts;
+      if (!map) return;
+      const record: GitPreservedDraft = { value, saved, state: "pending", promise };
+      map.set(key, record);
+      void promise.then(ok => {
+        if (map.get(key) !== record) return;
+        if (ok) map.delete(key);
+        else record.state = "error";
+      });
+    };
     return () => {
       mounted.current = false;
       window.clearTimeout(branchFeedback.current);
       window.clearTimeout(mergeMethodFeedback.current);
       window.clearTimeout(draftPrFeedback.current);
-      if (branchDraftRef.current !== null) void flushBranch(false);
-      for (const { key } of instructions) { window.clearTimeout(timers.current[key]); window.clearTimeout(feedback.current[key]); if (draft.current[key] !== null) void flush(key, false); }
+      if (branchDraftRef.current !== null) {
+        const value = branchDraftRef.current;
+        const saved = latest.current.preferences["git-branch-prefix"] ?? "codex/";
+        if (branchStatusRef.current === "error" && !pendingBranch.current) {
+          latest.current.preservedDrafts?.set("git-branch-prefix", { value, saved, state: "error", promise: Promise.resolve(false) });
+        } else {
+          trackUnmountFlush("git-branch-prefix", value, saved, flushBranch(false));
+        }
+      }
+      for (const { key } of instructions) {
+        window.clearTimeout(timers.current[key]);
+        window.clearTimeout(feedback.current[key]);
+        if (draft.current[key] !== null) {
+          const value = draft.current[key]!;
+          const saved = latest.current.preferences[key];
+          if (statusRef.current[key] === "error" && !pending.current.has(key)) {
+            latest.current.preservedDrafts?.set(key, { value, saved, state: "error", promise: Promise.resolve(false) });
+          } else {
+            trackUnmountFlush(key, value, saved, flush(key, false));
+          }
+        }
+      }
     };
   }, []);
 
@@ -204,13 +307,13 @@ export function GitSettings({ state }: { state: GitPreferencesState }) {
               disabled={state.busy}
               onClick={async () => {
                 if (latest.current.instructionsReady) {
-                  const flushed = await Promise.all([
+                  await Promise.all([
                     branchDraftRef.current !== null ? flushBranch() : Promise.resolve(true),
                     ...instructions.map(item => flush(item.key)),
                   ]);
-                  if (!flushed.every(Boolean)) return;
                 }
                 setMergeMethodError(false);
+                setDraftPrError(false);
                 setReviewDeliveryError(false);
                 await latest.current.reload();
               }}
@@ -246,7 +349,19 @@ export function GitSettings({ state }: { state: GitPreferencesState }) {
           <div className="settings-general-copy">
             <label htmlFor="git-branch-prefix">分支前缀</label>
             <p id="git-branch-prefix-desc">ChatGPT 创建新分支时使用的前缀</p>
-            {branchStatus === "error" && <p role="alert">保存分支前缀失败，草稿已保留，请重试。</p>}
+            {branchStatus === "error" && (
+              <p role="alert">
+                保存分支前缀失败，草稿已保留，请重试。{" "}
+                <button
+                  type="button"
+                  className="secondary-btn-sm"
+                  disabled={!state.instructionsReady || branchSaving}
+                  onClick={() => void flushBranch()}
+                >
+                  重试
+                </button>
+              </p>
+            )}
           </div>
           <div className="settings-general-control git-branch-prefix-control">
             <div className="git-saved-anchor git-branch-prefix-field">
@@ -265,11 +380,14 @@ export function GitSettings({ state }: { state: GitPreferencesState }) {
                 className="git-branch-prefix-input"
                 aria-label="分支前缀"
                 aria-describedby="git-branch-prefix-desc"
+                aria-busy={branchSaving || undefined}
                 placeholder="codex/"
                 value={branchValue}
-                disabled={!state.instructionsReady || branchSaving}
+                disabled={!state.instructionsReady}
+                readOnly={branchSaving}
                 onChange={event => {
                   if (branchSaving) return;
+                  latest.current.preservedDrafts?.delete("git-branch-prefix");
                   const next = event.target.value;
                   const stored = next === savedBranchPrefix ? null : next;
                   branchDraftRef.current = stored;
@@ -279,10 +397,28 @@ export function GitSettings({ state }: { state: GitPreferencesState }) {
                 }}
                 onBlur={() => { void flushBranch(); }}
                 onKeyDown={event => {
-                  if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+                  if (event.nativeEvent?.isComposing || event.keyCode === 229) return;
                   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") {
                     event.preventDefault();
+                    event.stopPropagation?.();
                     void flushBranch();
+                    return;
+                  }
+                  if (event.key === "Enter") {
+                    event.preventDefault();
+                    event.stopPropagation?.();
+                    void flushBranch();
+                    return;
+                  }
+                  if (event.key === "Escape" && (branchDraftRef.current !== null || branchStatus === "error")) {
+                    event.preventDefault();
+                    event.stopPropagation?.();
+                    if (branchSaving) return;
+                    latest.current.preservedDrafts?.delete("git-branch-prefix");
+                    window.clearTimeout(branchFeedback.current);
+                    branchDraftRef.current = null;
+                    setBranchDraft(null);
+                    setBranchStatus("idle");
                   }
                 }}
               />
@@ -359,6 +495,7 @@ export function GitSettings({ state }: { state: GitPreferencesState }) {
           <div className="settings-general-copy">
             <label htmlFor="git-create-pull-request-as-draft">创建草稿 Pull Request</label>
             <p id="git-create-pull-request-as-draft-desc">从 ChatGPT 创建 PR 时默认使用草稿 Pull Request</p>
+            {draftPrError && <p role="alert">未成功保存创建草稿 Pull Request 设置。请重试。</p>}
           </div>
           <div className="settings-general-control">
             <div className="git-saved-anchor">
@@ -385,6 +522,7 @@ export function GitSettings({ state }: { state: GitPreferencesState }) {
                   const ticket = ++draftPrSequence.current;
                   window.clearTimeout(draftPrFeedback.current);
                   setDraftPrSaved(false);
+                  setDraftPrError(false);
                   setDraftPrSaving(true);
                   const ok = await state.save("git-create-pull-request-as-draft", e.target.checked);
                   if (!mounted.current || draftPrSequence.current !== ticket) return;
@@ -394,6 +532,8 @@ export function GitSettings({ state }: { state: GitPreferencesState }) {
                     draftPrFeedback.current = window.setTimeout(() => {
                       if (mounted.current && draftPrSequence.current === ticket) setDraftPrSaved(false);
                     }, 3000);
+                  } else {
+                    setDraftPrError(true);
                   }
                 }}
               />

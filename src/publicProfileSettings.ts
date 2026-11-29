@@ -41,7 +41,7 @@ export function usePublicProfileSettings({ accountIdentity, connectionIdentity }
   const refreshQueued = useRef(false);
   const readController = useRef<AbortController | null>(null), writeController = useRef<AbortController | null>(null);
   const refresh = useRef<(replace?: boolean) => Promise<void>>(async () => {});
-  const dirtyNow = () => currentEditing.current && (currentDraft.current.displayName !== baseline.current.displayName || currentDraft.current.bio !== baseline.current.bio);
+  const dirtyNow = () => currentEditing.current && (currentDraft.current.displayName.trim() !== baseline.current.displayName.trim() || currentDraft.current.bio.trim() !== baseline.current.bio.trim());
   const valid = (version: number, key: string) => generation.current === version && currentContext.current === key;
   const setDraftValue = (value: PublicProfileDraft) => { currentDraft.current = value; setDraft(value); };
   const receive = (value: ProfileSnapshot) => { currentData.current = value; setData(value); setViewContext(currentContext.current); };

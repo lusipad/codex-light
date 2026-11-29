@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { listHooks, type HookInfo, type HooksListResult } from "../hooksClient";
 import { writeHookState } from "../hookState";
 import { buildHookSourceSections, groupHookEvents, hookNeedsReview, type HookSourceEntry, type HookSourceId } from "../hooksSettingsModel";
-import { tauriInvoke } from "../bridge";
+import { isTauriRuntime, tauriInvoke } from "../bridge";
 import "./HooksSettings.css";
 
 const HOOKS_DOCS_URL = "https://developers.openai.com/codex/hooks";
@@ -44,9 +44,10 @@ export function HooksSettings({ activeWorkspaceRoot, workspaceRoots, connectionI
   const context = JSON.stringify([activeWorkspaceRoot, cwds, connectionIdentity]);
   const [data, setData] = useState<HooksListResult | null>(null), [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null), [message, setMessage] = useState<string | null>(null);
+  const [linkError, setLinkError] = useState<string | null>(null);
   const [selection, setSelection] = useState<string | null>(null), [expanded, setExpanded] = useState<Record<string, string | null>>({});
   const [issuesExpanded, setIssuesExpanded] = useState(false);
-  const generation = useRef(0), viewGeneration = useRef(0), operation = useRef(false), active = useRef(false);
+  const generation = useRef(0), viewGeneration = useRef(0), operation = useRef(false), active = useRef(false), composing = useRef(false);
   const currentContext = useRef(context); currentContext.current = context;
   const selectedKey = useRef(selection); selectedKey.current = selection;
   const dialog = useRef<HTMLDialogElement>(null), closeButton = useRef<HTMLButtonElement>(null), reloadButton = useRef<HTMLButtonElement>(null);
@@ -67,13 +68,14 @@ export function HooksSettings({ activeWorkspaceRoot, workspaceRoots, connectionI
     }
   };
   useEffect(() => {
-    active.current = true; generation.current++; viewGeneration.current++; operation.current = false;
-    selectedKey.current = null; previous.current = null; setSelection(null); setExpanded({}); setIssuesExpanded(false); setData(null); setError(null); setMessage(null);
+    active.current = true; generation.current++; viewGeneration.current++; operation.current = false; composing.current = false;
+    selectedKey.current = null; previous.current = null; setSelection(null); setExpanded({}); setIssuesExpanded(false); setData(null); setError(null); setMessage(null); setLinkError(null);
     if (cwds.length) void run(() => listHooks(cwds));
     else { setBusy(false); setData({ groups: [], hooks: [], warnings: [], errors: [] }); }
-    return () => { active.current = false; generation.current++; viewGeneration.current++; operation.current = false; };
+    return () => { active.current = false; generation.current++; viewGeneration.current++; operation.current = false; composing.current = false; dialog.current?.close(); };
   }, [context]);
   useEffect(() => {
+    composing.current = false;
     if (selection && selectedKey.current === selection) {
       previous.current = { context, key: selection };
       if (!dialog.current?.open) dialog.current?.showModal(); closeButton.current?.focus();
@@ -105,9 +107,18 @@ export function HooksSettings({ activeWorkspaceRoot, workspaceRoots, connectionI
   const issues = selected ? selected.warnings.length + selected.errors.length : 0;
   return <div className="settings-scroll-container hooks-settings">
     <div className="hooks-settings-header">
-      <p className="hooks-settings-subtitle">通过配置和已启用的插件管理生命周期钩子。<a href={HOOKS_DOCS_URL} target="_blank" rel="noreferrer">了解更多</a></p>
+      <p className="hooks-settings-subtitle">通过配置和已启用的插件管理生命周期钩子。<a href={HOOKS_DOCS_URL} target="_blank" rel="noreferrer" onClick={event => {
+        if (!isTauriRuntime?.()) return;
+        event.preventDefault();
+        const version = generation.current, key = context;
+        setLinkError(null);
+        void tauriInvoke("review_link_open", { url: HOOKS_DOCS_URL }).catch(cause => {
+          if (valid(version, key)) setLinkError(`无法打开文档链接：${String(cause)}`);
+        });
+      }}>了解更多</a></p>
       <button ref={reloadButton} type="button" className="hooks-reload-icon-btn" aria-label="重新加载钩子" title="重新加载钩子" disabled={busy || !cwds.length} onClick={() => void run(() => listHooks(cwds), "钩子已刷新")}><ReloadIcon /></button>
     </div>
+    {linkError && <div role="alert" className="hooks-error-banner"><span>{linkError}</span></div>}
     {!selection && message && <p role="status" className="hooks-status-note">{message}</p>}
     {busy && !data && <div role="status" className="hooks-loading"><span className="hooks-spinner" aria-hidden="true" /><span>正在加载钩子…</span></div>}
     {!selection && error && <div role="alert" className="hooks-card hooks-error-card"><div className="hooks-error-copy"><strong>无法加载钩子</strong><p>{error}</p></div><button type="button" className="hooks-btn-outline hooks-btn-sm" disabled={busy || !cwds.length} onClick={() => void run(() => listHooks(cwds), "钩子已刷新")}>重新加载钩子</button></div>}
@@ -132,7 +143,30 @@ export function HooksSettings({ activeWorkspaceRoot, workspaceRoots, connectionI
         })}
       </div></section>;
     })}
-    <dialog ref={dialog} className="hooks-source-drawer" aria-labelledby="hooks-source-title" onCancel={event => { event.preventDefault(); close(); }} onClick={event => { if (event.target === event.currentTarget) close(); }}>
+    <dialog
+      ref={dialog}
+      className="hooks-source-drawer"
+      aria-labelledby="hooks-source-title"
+      onCompositionStart={() => { composing.current = true; }}
+      onCompositionEnd={() => { composing.current = false; }}
+      onCancel={event => {
+        event.preventDefault();
+        const native = event.nativeEvent as { isComposing?: boolean; keyCode?: number } | undefined;
+        if (busy || operation.current || composing.current || native?.isComposing || native?.keyCode === 229 || (event as unknown as { keyCode?: number }).keyCode === 229) return;
+        close();
+      }}
+      onMouseDown={event => {
+        if (event.target !== event.currentTarget || busy || operation.current || composing.current) return;
+        const rect = event.currentTarget.getBoundingClientRect();
+        if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) close();
+      }}
+      onKeyDown={event => {
+        if ((composing.current || event.nativeEvent?.isComposing || event.keyCode === 229) && (event.key === "Escape" || event.key === "Enter")) {
+          event.preventDefault();
+          event.stopPropagation();
+        }
+      }}
+    >
       <div className="hooks-drawer-content"><header className="hooks-drawer-header"><div className="hooks-drawer-title-wrap"><h2 id="hooks-source-title">{selected && <span className="hooks-drawer-title-icon" aria-hidden="true"><SourceIcon source={selected.source} /></span>}<span>{selected ? sourceTitle(selected) : "钩子"}</span></h2><p>{selected?.source === "project" ? selected.cwd : "所有项目"}</p></div><button ref={closeButton} type="button" className="hooks-btn-outline hooks-btn-sm" onClick={close}>关闭</button></header>
         <div className="hooks-drawer-body">
           {busy && <p role="status" className="hooks-status-note">正在处理…</p>}

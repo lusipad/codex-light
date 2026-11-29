@@ -17,29 +17,54 @@ function CheckmarkIcon() {
   );
 }
 
+type UnmountFlushRecord = {
+  draft: string;
+  saved: string;
+  state: "pending" | "error";
+  promise: Promise<boolean>;
+};
+const unmountFlushes = new Map<string, UnmountFlushRecord>();
+
 export function CodeReviewSettings({ state, providerScope = "local" }: { state: CodeReviewPreferencesState; providerScope?: string }) {
   const current = useRef(state);
   current.current = state;
+  const scopeRef = useRef(providerScope);
+  scopeRef.current = providerScope;
   const mounted = useRef(true);
   const revision = useRef(0);
   const pending = useRef<{ revision: number; promise: Promise<boolean> } | null>(null);
   const feedback = useRef<number | undefined>(undefined);
-  const [status, setStatus] = useState<"idle" | "dirty" | "saving" | "saved" | "error">("idle");
   const dirty = state.draft !== state.preferences.localReviewInstructions;
+  const initialUnmountRecord = (() => {
+    const record = unmountFlushes.get(providerScope);
+    if (!record) return null;
+    if (dirty && record.draft === state.draft && record.saved === state.preferences.localReviewInstructions) return record;
+    if (record.state === "error") unmountFlushes.delete(providerScope);
+    return null;
+  })();
+  const initialStatus: "idle" | "dirty" | "saving" | "saved" | "error" = initialUnmountRecord
+    ? (initialUnmountRecord.state === "error" ? "error" : "saving")
+    : "idle";
+  const [status, setStatus] = useState<"idle" | "dirty" | "saving" | "saved" | "error">(initialStatus);
+  const statusRef = useRef(status);
+  statusRef.current = status;
   const flush = (): Promise<boolean> => {
     const ticket = revision.current;
     if (pending.current?.revision === ticket) return pending.current.promise;
     const latest = current.current;
     if (!latest.ready) return Promise.resolve(false);
     if (!pending.current && latest.draft === latest.preferences.localReviewInstructions) return Promise.resolve(true);
+    unmountFlushes.delete(scopeRef.current);
     window.clearTimeout(feedback.current);
-    if (mounted.current) setStatus("saving");
+    if (mounted.current) { statusRef.current = "saving"; setStatus("saving"); }
     const promise = latest.save({ localReviewInstructions: latest.draft }).then(ok => {
       if (!mounted.current || pending.current?.promise !== promise) return ok;
-      if (revision.current !== ticket) { setStatus("dirty"); return ok; }
-      setStatus(ok ? "saved" : "error");
+      if (revision.current !== ticket) { statusRef.current = "dirty"; setStatus("dirty"); return ok; }
+      const nextStatus = ok ? "saved" : "error";
+      statusRef.current = nextStatus;
+      setStatus(nextStatus);
       if (ok) feedback.current = window.setTimeout(() => {
-        if (mounted.current && revision.current === ticket) setStatus("idle");
+        if (mounted.current && revision.current === ticket) { statusRef.current = "idle"; setStatus("idle"); }
       }, 3000);
       return ok;
     }).finally(() => { if (pending.current?.promise === promise) pending.current = null; });
@@ -47,19 +72,63 @@ export function CodeReviewSettings({ state, providerScope = "local" }: { state: 
     return promise;
   };
   useEffect(() => {
-    if (!dirty || !state.ready || status === "error") return;
+    if (!dirty || !state.ready || status === "error" || status === "saving") return;
     const timer = window.setTimeout(() => {
       void flush();
     }, 3000);
     return () => window.clearTimeout(timer);
-  }, [state.draft, state.ready, dirty, status === "error"]);
+  }, [state.draft, state.ready, dirty, status === "error", status === "saving"]);
   useEffect(() => {
     mounted.current = true;
+    const scope = scopeRef.current;
+    const pendingRecord = unmountFlushes.get(scope);
+    if (
+      pendingRecord?.state === "pending" &&
+      pendingRecord.draft === current.current.draft &&
+      pendingRecord.saved === current.current.preferences.localReviewInstructions &&
+      current.current.draft !== current.current.preferences.localReviewInstructions
+    ) {
+      const mountRevision = revision.current;
+      pending.current = { revision: mountRevision, promise: pendingRecord.promise };
+      void pendingRecord.promise.then(ok => {
+        if (pending.current?.promise === pendingRecord.promise) pending.current = null;
+        if (!mounted.current) return;
+        if (revision.current !== mountRevision) { statusRef.current = "dirty"; setStatus("dirty"); return; }
+        const nextStatus = ok ? "saved" : "error";
+        statusRef.current = nextStatus;
+        setStatus(nextStatus);
+        if (ok) feedback.current = window.setTimeout(() => {
+          if (mounted.current && revision.current === mountRevision) { statusRef.current = "idle"; setStatus("idle"); }
+        }, 3000);
+      });
+    }
     return () => {
       mounted.current = false;
       window.clearTimeout(feedback.current);
       const latest = current.current;
-      if (latest.ready && (pending.current || latest.draft !== latest.preferences.localReviewInstructions)) void flush();
+      const latestScope = scopeRef.current;
+      const hasDirty = latest.draft !== latest.preferences.localReviewInstructions;
+      if (statusRef.current === "error" && !pending.current && hasDirty) {
+        unmountFlushes.set(latestScope, {
+          draft: latest.draft,
+          saved: latest.preferences.localReviewInstructions,
+          state: "error",
+          promise: Promise.resolve(false),
+        });
+        return;
+      }
+      if (latest.ready && (pending.current || hasDirty)) {
+        const flushedDraft = latest.draft;
+        const flushedSaved = latest.preferences.localReviewInstructions;
+        const promise = flush();
+        const record: UnmountFlushRecord = { draft: flushedDraft, saved: flushedSaved, state: "pending", promise };
+        unmountFlushes.set(latestScope, record);
+        void promise.then(ok => {
+          if (unmountFlushes.get(latestScope) !== record) return;
+          if (ok) unmountFlushes.delete(latestScope);
+          else record.state = "error";
+        });
+      }
     };
   }, []);
   const target = state.preferences.githubLinkTarget;
@@ -130,9 +199,12 @@ export function CodeReviewSettings({ state, providerScope = "local" }: { state: 
         onChange={event => {
           const nextValue = event.target.value;
           revision.current += 1;
+          unmountFlushes.delete(scopeRef.current);
           window.clearTimeout(feedback.current);
           const nextDirty = nextValue !== state.preferences.localReviewInstructions;
-          setStatus(pending.current ? "saving" : nextDirty ? "dirty" : "idle");
+          const nextStatus = pending.current ? "saving" : nextDirty ? "dirty" : "idle";
+          statusRef.current = nextStatus;
+          setStatus(nextStatus);
           state.setDraft(nextValue);
         }}
         onKeyDown={event => {
