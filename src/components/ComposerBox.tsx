@@ -293,10 +293,16 @@ export const ComposerBox: React.FC<ComposerBoxProps> = ({
   const [openMenu, setOpenMenu] = useState<
     "project" | "env" | "cloud" | "branch" | "plus" | "permission" | "model" | "model-recent" | null
   >(null);
+  const openMenuRef = useRef(openMenu);
+  openMenuRef.current = openMenu;
+  const workModelPickerRef = useRef(workModelPicker);
+  workModelPickerRef.current = workModelPicker;
   const [newBranchInput, setNewBranchInput] = useState("");
   const [projectQuery, setProjectQuery] = useState("");
   const [cloudQuery, setCloudQuery] = useState("");
   const cloudActive = variant === "home" && homeCloud?.active === true;
+  const cloudActiveRef = useRef(cloudActive);
+  cloudActiveRef.current = cloudActive;
   const [attachmentOrderState, setAttachmentOrderState] = useState<{ scope: string; items: ComposerAttachmentOrderItem[] }>({ scope: attachmentScopeKey, items: [] });
   const attachmentOrder = cloudActive ? attachmentOrderState.items : reconcileComposerAttachmentOrder(
     attachmentOrderState.scope === attachmentScopeKey ? attachmentOrderState.items : [],
@@ -388,6 +394,7 @@ export const ComposerBox: React.FC<ComposerBoxProps> = ({
   useEffect(() => {
     if (openMenu !== "project") setProjectQuery("");
     if (openMenu !== "cloud") setCloudQuery("");
+    if (openMenu !== "branch") setNewBranchInput("");
     if (openMenu === "cloud") void homeCloud?.load();
     if (!openMenu || openMenu === "model" || openMenu === "model-recent") return;
     const updateBounds = () => {
@@ -596,7 +603,58 @@ export const ComposerBox: React.FC<ComposerBoxProps> = ({
   const handleDragLeave = (e: React.DragEvent) => {
     e.preventDefault();
     e.stopPropagation();
+    if (e.relatedTarget && e.currentTarget.contains(e.relatedTarget as Node)) return;
     setIsDragging(false);
+  };
+
+  const handlePaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    if (cloudActive || !onAddAttachedFiles) return;
+    const clipboard = e.clipboardData;
+    if (!clipboard) return;
+    const imageFiles: File[] = [];
+    if (clipboard.items && clipboard.items.length > 0) {
+      for (let i = 0; i < clipboard.items.length; i++) {
+        const item = clipboard.items[i];
+        if (item.kind === "file" && item.type.startsWith("image/")) {
+          const file = item.getAsFile();
+          if (file) imageFiles.push(file);
+        }
+      }
+    }
+    if (imageFiles.length === 0 && clipboard.files && clipboard.files.length > 0) {
+      for (let i = 0; i < clipboard.files.length; i++) {
+        const file = clipboard.files[i];
+        if (file.type.startsWith("image/")) imageFiles.push(file);
+      }
+    }
+    if (imageFiles.length === 0) return;
+    e.preventDefault();
+    const sessionKey = dictationSessionKey;
+    const timestamp = Date.now();
+    imageFiles.forEach((file, index) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        if (dictationContext.current.key !== sessionKey) return;
+        const dataUrl = typeof reader.result === "string" ? reader.result : "";
+        if (!dataUrl) return;
+        const ext = file.type.split("/")[1]?.replace(/[^a-z0-9]/gi, "").toLowerCase() || "png";
+        const name = file.name?.trim() || `pasted-image-${timestamp}${imageFiles.length > 1 ? `-${index + 1}` : ""}.${ext}`;
+        onAddAttachedFilesRef.current?.([{
+          id: `paste:${timestamp}:${index}:${name}`,
+          path: dataUrl,
+          imageDataUrl: dataUrl,
+          name,
+          kind: "image",
+          attachmentType: "image",
+        }]);
+      };
+      reader.onerror = () => {
+        if (dictationContext.current.key === sessionKey) {
+          setDropError("无法读取剪贴板中的图像，请重试或使用附件按钮添加。");
+        }
+      };
+      reader.readAsDataURL(file);
+    });
   };
 
   const handleDrop = (e: React.DragEvent) => {
@@ -630,8 +688,23 @@ export const ComposerBox: React.FC<ComposerBoxProps> = ({
   const [autocompleteMode, setAutocompleteMode] = useState<"slash" | "mention" | null>(null);
   const [autocompleteQuery, setAutocompleteQuery] = useState("");
   const [autocompleteIndex, setAutocompleteIndex] = useState(0);
+  const mentionRangeRef = useRef<{ start: number; end: number } | null>(null);
+  const pendingSlashActionRef = useRef<{ action: string; sessionKey: string } | null>(null);
 
   const boxRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const pending = pendingSlashActionRef.current;
+    if (!pending) return;
+    if (pending.sessionKey !== dictationSessionKey) {
+      pendingSlashActionRef.current = null;
+      return;
+    }
+    if (promptInput === "") {
+      pendingSlashActionRef.current = null;
+      onSlashAction?.(pending.action);
+    }
+  }, [promptInput, dictationSessionKey, onSlashAction]);
 
   useEffect(() => {
     if (!isTauriRuntime()) return;
@@ -640,6 +713,11 @@ export const ComposerBox: React.FC<ComposerBoxProps> = ({
     void import("@tauri-apps/api/webview").then(async ({ getCurrentWebview }) => {
       const off = await getCurrentWebview().onDragDropEvent(({ payload }) => {
         if (disposed) return;
+        if ((typeof cloudActiveRef !== "undefined" && cloudActiveRef.current) ||
+            (typeof document !== "undefined" && document.querySelector?.("dialog[open]"))) {
+          setIsDragging(false);
+          return;
+        }
         if (payload.type === "leave") {
           setIsDragging(false);
           return;
@@ -666,9 +744,21 @@ export const ComposerBox: React.FC<ComposerBoxProps> = ({
 
   useEffect(() => {
     function handleOutsideClick(e: MouseEvent) {
-      if (boxRef.current && !boxRef.current.contains(e.target as Node)) {
-        setOpenMenu(null);
+      const current = openMenuRef.current;
+      if (!current) return;
+      const target = e.target as Node | null;
+      const targetEl = target && "closest" in target ? (target as Element) : target?.parentElement ?? null;
+      if (current === "model" || current === "model-recent") {
+        if (targetEl?.closest(".work-model-picker-menu, .work-model-picker-older, .work-model-picker, .model-selector")) {
+          return;
+        }
+        if (!workModelPickerRef.current) setOpenMenu(null);
+        return;
       }
+      if (target && (menuRef.current?.contains(target) || menuTriggersRef.current[current]?.contains(target))) {
+        return;
+      }
+      setOpenMenu(null);
     }
     document.addEventListener("mousedown", handleOutsideClick);
     return () => document.removeEventListener("mousedown", handleOutsideClick);
@@ -683,16 +773,22 @@ export const ComposerBox: React.FC<ComposerBoxProps> = ({
     if (cloudActive) return;
 
     if (val.startsWith("/") && !val.includes(" ")) {
+      mentionRangeRef.current = null;
       setAutocompleteMode("slash");
       setAutocompleteQuery(val);
       setAutocompleteIndex(0);
     } else {
-      const mentionMatch = val.match(/(?:^|\s)@([^\s@]*)$/);
+      const cursor = typeof e.target.selectionStart === "number" ? e.target.selectionStart : val.length;
+      const beforeCursor = val.slice(0, cursor);
+      const mentionMatch = beforeCursor.match(/(?:^|\s)(@([^\s@]*))$/);
       if (mentionMatch) {
+        const token = mentionMatch[1];
+        mentionRangeRef.current = { start: cursor - token.length, end: cursor };
         setAutocompleteMode("mention");
-        setAutocompleteQuery(mentionMatch[1] || "");
+        setAutocompleteQuery(mentionMatch[2] || "");
         setAutocompleteIndex(0);
       } else {
+        mentionRangeRef.current = null;
         setAutocompleteMode(null);
       }
     }
@@ -707,22 +803,56 @@ export const ComposerBox: React.FC<ComposerBoxProps> = ({
       return;
     }
     if (item.action && onSlashAction) {
-      onSlashAction(item.action);
+      if (item.action === "set_followup_steer" || item.action === "set_followup_queue") {
+        setAutocompleteMode(null);
+        if (promptInput !== "") {
+          pendingSlashActionRef.current = { action: item.action, sessionKey: dictationSessionKey };
+          onPromptInputChange("");
+        } else {
+          onSlashAction(item.action);
+        }
+        return;
+      }
       if (!item.insertText) {
         onPromptInputChange("");
         setAutocompleteMode(null);
+        onSlashAction(item.action);
         return;
       }
+      onPromptInputChange(item.insertText);
+      setAutocompleteMode(null);
+      onSlashAction(item.action);
+      actualTextareaRef.current?.focus();
+      return;
     }
     if (item.type === "slash") {
       onPromptInputChange(item.insertText);
-    } else {
-      onPromptInputChange(
-        promptInput.replace(/@[^\s@]*$/, item.insertText)
-      );
+      setAutocompleteMode(null);
+      actualTextareaRef.current?.focus();
+      return;
     }
+    const range = mentionRangeRef.current;
+    mentionRangeRef.current = null;
     setAutocompleteMode(null);
-    actualTextareaRef.current?.focus();
+    if (range && range.start >= 0 && range.end <= promptInput.length && promptInput.slice(range.start, range.end).startsWith("@")) {
+      const before = promptInput.slice(0, range.start);
+      const after = promptInput.slice(range.end);
+      const insertion = after.startsWith(" ") && item.insertText.endsWith(" ")
+        ? item.insertText.slice(0, -1)
+        : item.insertText;
+      const nextValue = `${before}${insertion}${after}`;
+      const nextCaret = before.length + item.insertText.length;
+      onPromptInputChange(nextValue);
+      requestAnimationFrame(() => {
+        const input = actualTextareaRef.current;
+        if (!input) return;
+        input.focus();
+        input.setSelectionRange?.(nextCaret, nextCaret);
+      });
+    } else {
+      onPromptInputChange(promptInput.replace(/@[^\s@]*$/, item.insertText));
+      actualTextareaRef.current?.focus();
+    }
   };
 
   const autocompleteItems = React.useMemo(() => !cloudActive && autocompleteMode
@@ -826,12 +956,18 @@ export const ComposerBox: React.FC<ComposerBoxProps> = ({
       }
       if (e.key === "ArrowDown") {
         e.preventDefault();
-        setAutocompleteIndex((i) => i + 1);
+        setAutocompleteIndex((i) => {
+          const safe = Math.min(Math.max(0, i), autocompleteItems.length - 1);
+          return (safe + 1) % autocompleteItems.length;
+        });
         return;
       }
       if (e.key === "ArrowUp") {
         e.preventDefault();
-        setAutocompleteIndex((i) => Math.max(0, i - 1));
+        setAutocompleteIndex((i) => {
+          const safe = Math.min(Math.max(0, i), autocompleteItems.length - 1);
+          return (safe - 1 + autocompleteItems.length) % autocompleteItems.length;
+        });
         return;
       }
       if (e.key === "Escape") {
@@ -878,6 +1014,15 @@ export const ComposerBox: React.FC<ComposerBoxProps> = ({
     (activeWorkspace?.path ? baseNameFsPath(activeWorkspace.path) || activeWorkspace.path : "选择项目");
 
   const currentBranch = gitStatus?.branch;
+  const worktreeUnavailableReason = variant === "thread"
+    ? "仅可在新建对话时创建本地工作树"
+    : !activeWorkspace
+      ? "请先选择项目工作区以创建本地工作树"
+      : !gitStatus?.isGitRepo
+        ? "当前项目不是 Git 仓库，无法创建本地工作树"
+        : undefined;
+  const hasDraftContent = Boolean(promptInput.trim() || attachedFiles.length > 0 || appshots.length > 0);
+  const shouldQueueFollowUp = !cloudActive && followUpMode === "queue";
   const filteredWorkspaces = workspaces.filter(ws =>
     `${ws.label} ${ws.path}`.toLocaleLowerCase().includes(projectQuery.trim().toLocaleLowerCase()));
   const cloudItems = homeCloud?.filterItems(cloudQuery);
@@ -943,8 +1088,11 @@ export const ComposerBox: React.FC<ComposerBoxProps> = ({
                   type="button"
                   role="menuitemradio"
                   aria-checked={!cloudActive && useWorktree}
+                  disabled={Boolean(worktreeUnavailableReason)}
+                  title={worktreeUnavailableReason}
                   className={`popover-menu-item ${!cloudActive && useWorktree ? "selected" : ""}`}
                   onClick={() => {
+                    if (worktreeUnavailableReason) return;
                     homeCloud?.setActive(false);
                     onSetUseWorktree(true);
                     closeComposerMenu();
@@ -998,6 +1146,15 @@ export const ComposerBox: React.FC<ComposerBoxProps> = ({
                   placeholder="搜索项目"
                   value={projectQuery}
                   onChange={(event) => setProjectQuery(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229 || event.repeat) return;
+                    if (event.key === "Enter" && filteredWorkspaces.length > 0) {
+                      event.preventDefault();
+                      event.stopPropagation();
+                      onSelectWorkspace(filteredWorkspaces[0].path);
+                      closeComposerMenu();
+                    }
+                  }}
                 />
                 {filteredWorkspaces.map((ws) => {
                   const isCurrent = ws.path === activeWorkspace?.path;
@@ -1135,12 +1292,17 @@ export const ComposerBox: React.FC<ComposerBoxProps> = ({
                   <input
                     type="text"
                     className="popover-search-input"
+                    aria-label="新建分支名称"
                     style={{ marginBottom: 0, flex: 1 }}
                     placeholder="新建分支名 (如 codex/feat)..."
                     value={newBranchInput}
                     onChange={(e) => setNewBranchInput(e.target.value)}
                     onKeyDown={(e) => {
                       if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229 || e.repeat) return;
+                      if (e.key === "Tab" && !e.shiftKey && newBranchInput.trim()) {
+                        e.stopPropagation();
+                        return;
+                      }
                       if (e.key === "Enter" && newBranchInput.trim()) {
                         e.preventDefault();
                         e.stopPropagation();
@@ -1155,6 +1317,12 @@ export const ComposerBox: React.FC<ComposerBoxProps> = ({
                     className="btn-approve"
                     disabled={!newBranchInput.trim()}
                     style={{ padding: "4px 10px", fontSize: "calc(11.5px * var(--font-ui-scale, 1))" }}
+                    onKeyDown={(e) => {
+                      if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
+                      if (e.key === "Tab" && e.shiftKey) {
+                        e.stopPropagation();
+                      }
+                    }}
                     onClick={() => {
                       if (newBranchInput.trim()) {
                         onCreateBranch(newBranchInput.trim());
@@ -1175,9 +1343,16 @@ export const ComposerBox: React.FC<ComposerBoxProps> = ({
         {/* Right indicators on top bar */}
         <div className="composer-context-right">
           {!cloudActive && fastMode && (
-            <span className="composer-mode-badge fast" onClick={onToggleFastMode} title="点击关闭极速模式">
+            <button
+              type="button"
+              className="composer-mode-badge fast"
+              disabled={selectionPending || !!selectionDisabledReason || !!modelReadOnlyReason}
+              onClick={onToggleFastMode}
+              aria-label="关闭极速模式"
+              title="点击关闭极速模式"
+            >
               ⚡ Fast
-            </span>
+            </button>
           )}
         </div>
       </div>}
@@ -1193,9 +1368,34 @@ export const ComposerBox: React.FC<ComposerBoxProps> = ({
           />
         )}
 
-        {/* Attached File Chips */}
-        {!cloudActive && dropError && <div role="alert">{dropError}</div>}
-        {cloudActive && homeCloud?.error && <div role="alert">{homeCloud.error}</div>}
+        {/* Attached File Chips & Inline Alert Banners */}
+        {!cloudActive && dropError && (
+          <div className="composer-inline-alert" role="alert">
+            <span className="composer-inline-alert-text">{dropError}</span>
+            <button
+              type="button"
+              className="composer-inline-alert-dismiss"
+              aria-label="关闭文件拖放错误提示"
+              onClick={() => setDropError(null)}
+            >
+              ×
+            </button>
+          </div>
+        )}
+        {!cloudActive && dictationError && (
+          <div className="composer-inline-alert" role="alert">
+            <span className="composer-inline-alert-text">{dictationError}</span>
+            <button
+              type="button"
+              className="composer-inline-alert-dismiss"
+              aria-label="关闭语音听写错误提示"
+              onClick={() => setDictationError(null)}
+            >
+              ×
+            </button>
+          </div>
+        )}
+        {cloudActive && homeCloud?.error && <div className="composer-inline-alert" role="alert">{homeCloud.error}</div>}
         {cloudActive && homeCloud?.entry && !homeCloud.entry.threadId && <div role="status">云端聊天的创建结果尚未确认。</div>}
         {cloudActive && homeCloud?.busy && <div role="status">正在启动云端聊天…</div>}
         {(variant === "home" || attachedFiles.length > 0 || appshots.length > 0 || pendingAppshotIds.length > 0) && (
@@ -1232,6 +1432,7 @@ export const ComposerBox: React.FC<ComposerBoxProps> = ({
           readOnly={cloudActive && (homeCloud?.busy || !!homeCloud?.entry)}
           onChange={handleInputChange}
           onKeyDown={handleKeyDown}
+          onPaste={handlePaste}
           onCompositionStart={() => { composingRef.current = true; }}
           onCompositionEnd={() => { composingRef.current = false; }}
           onPointerDown={() => setOpenMenu(null)}
@@ -1246,6 +1447,7 @@ export const ComposerBox: React.FC<ComposerBoxProps> = ({
                 ref={(node) => { menuTriggersRef.current.plus = node; }}
                 type="button"
                 className="composer-icon-circle-btn"
+                aria-label="添加文件、照片或切换模式"
                 aria-haspopup="menu"
                 aria-expanded={openMenu === "plus"}
                 aria-controls={openMenu === "plus" ? "composer-plus-menu" : undefined}
@@ -1434,6 +1636,7 @@ export const ComposerBox: React.FC<ComposerBoxProps> = ({
               onClick={toggleDictation}
               disabled={isTranscribing}
               aria-pressed={isDictating}
+              aria-label={isTranscribing ? "正在转写语音" : isDictating ? "停止语音听写" : "语音听写"}
               title={
                 isTranscribing
                   ? "正在转写语音…"
@@ -1448,26 +1651,39 @@ export const ComposerBox: React.FC<ComposerBoxProps> = ({
             >
               <MicIcon size={16} />
             </button>}
-            {!cloudActive && dictationError && <span role="alert">{dictationError}</span>}
 
             {/* Send / Stop / Voice Waveform Button */}
             {isStreaming ? (
+              <>
+                {hasDraftContent && (
+                  <button
+                    type="button"
+                    className="send-action-btn composer-followup-send-btn"
+                    disabled={submissionDisabled}
+                    onClick={() => (shouldQueueFollowUp ? onQueueMessage() : onSendMessage())}
+                    aria-label={shouldQueueFollowUp ? "加入发送队列" : "发送后续引导"}
+                    title={shouldQueueFollowUp ? "加入发送队列" : "发送后续引导"}
+                  >
+                    <SendIcon size={15} />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="stop-action-btn"
+                  onClick={onInterruptTurn}
+                  aria-label="停止当前任务"
+                  title="停止当前任务"
+                >
+                  <StopIcon size={12} />
+                </button>
+              </>
+            ) : !cloudActive && !hasDraftContent ? (
               <button
                 type="button"
-                className="stop-action-btn"
-                onClick={onInterruptTurn}
-                title="停止当前任务"
-              >
-                <StopIcon size={12} />
-              </button>
-            ) : !cloudActive && !promptInput.trim() && attachedFiles.length === 0 && appshots.length === 0 ? (
-              <button
-                type="button"
-                className={`composer-voice-mode-btn ${isDictating ? "dictating" : ""}`}
-                onClick={toggleDictation}
-                aria-pressed={isDictating}
-                aria-label={isDictating ? "停止语音听写" : "语音听写"}
-                title={isDictating ? "停止浏览器听写" : "语音听写（浏览器回退）"}
+                className="composer-voice-mode-btn"
+                disabled
+                aria-label="实时语音对话（当前不可用）"
+                title="实时语音对话当前不可用，请使用左侧麦克风按钮进行语音听写"
               >
                 <VoiceWaveIcon size={16} />
               </button>
@@ -1475,8 +1691,9 @@ export const ComposerBox: React.FC<ComposerBoxProps> = ({
               <button
                 type="button"
                 className="send-action-btn"
-                disabled={cloudActive ? !homeCloud?.canSend : submissionDisabled || !promptInput.trim() && attachedFiles.length === 0 && appshots.length === 0}
+                disabled={cloudActive ? !homeCloud?.canSend : submissionDisabled || !hasDraftContent}
                 onClick={() => onSendMessage()}
+                aria-label="发送消息"
                 title={composerEnterBehavior === "cmdAlways" || (composerEnterBehavior === "cmdIfMultiline" && promptInput.includes("\n")) ? "发送 (Ctrl+Enter)" : "发送 (Enter)"}
               >
                 <SendIcon size={15} />

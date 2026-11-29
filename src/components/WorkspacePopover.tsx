@@ -143,12 +143,19 @@ export const WorkspacePopover: React.FC<WorkspacePopoverProps> = ({
       if (event.altKey || event.ctrlKey || event.metaKey) return;
       if (["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) {
         event.preventDefault();
-        const next = event.key === "Home" ? 0 : event.key === "End" ? entryCount - 1
+        const next = event.key === "Home" ? 0
+          : event.key === "End" ? entryCount - 1
+          : activeIndex < 0 ? (event.key === "ArrowDown" ? 0 : entryCount - 1)
           : Math.max(0, Math.min(entryCount - 1, activeIndex + (event.key === "ArrowDown" ? 1 : -1)));
         setHighlighted(next);
         setNavigated(true);
+        if (document.activeElement === createRef.current || document.activeElement === clearRef.current) {
+          if (next < filtered.length) searchRef.current?.focus();
+          else if (next === filtered.length) createRef.current?.focus();
+          else if (hasProject) clearRef.current?.focus();
+        }
         popoverRef.current?.querySelector<HTMLElement>(`[id="${itemId(next)}"]`)?.scrollIntoView({ block: "nearest" });
-      } else if (event.key === "Enter") {
+      } else if (event.key === "Enter" || (event.key === " " && event.target !== searchRef.current)) {
         event.preventDefault();
         activate(activeIndex);
       }
@@ -170,7 +177,13 @@ export const WorkspacePopover: React.FC<WorkspacePopoverProps> = ({
             const current = activeProjectId ? workspace.id === activeProjectId : workspace.path === activeWorkspacePath;
             return <div key={workspace.id} id={itemId(index)} role="option" aria-selected={activeIndex === index}
               data-current={current || undefined} className="workspace-item-row" title={workspace.path}
-              onPointerMove={() => { setHighlighted(index); setNavigated(true); }}
+              onPointerMove={() => {
+                setHighlighted(index);
+                setNavigated(true);
+                if (document.activeElement === createRef.current || document.activeElement === clearRef.current) {
+                  searchRef.current?.focus();
+                }
+              }}
               onMouseDown={event => event.preventDefault()} onClick={() => activate(index)}>
               <FolderIcon size={16} />
               <span className="workspace-item-name">{label}</span>
@@ -183,6 +196,11 @@ export const WorkspacePopover: React.FC<WorkspacePopoverProps> = ({
           <button ref={createRef} type="button" role="option" aria-selected={activeIndex === filtered.length}
             id={itemId(filtered.length)} className="workspace-action-btn"
             data-highlighted={activeIndex === filtered.length || undefined}
+            onPointerMove={() => {
+              setHighlighted(filtered.length);
+              setNavigated(true);
+              if (document.activeElement === clearRef.current) searchRef.current?.focus();
+            }}
             onFocus={() => { setHighlighted(filtered.length); setNavigated(true); }}
             onClick={() => activate(filtered.length)}>
             <PlusIcon size={16} /><span>新建项目</span>
@@ -190,6 +208,11 @@ export const WorkspacePopover: React.FC<WorkspacePopoverProps> = ({
           {hasProject && <button ref={clearRef} type="button" role="option" aria-selected={activeIndex === filtered.length + 1}
             id={itemId(filtered.length + 1)} className="workspace-action-btn"
             data-highlighted={activeIndex === filtered.length + 1 || undefined}
+            onPointerMove={() => {
+              setHighlighted(filtered.length + 1);
+              setNavigated(true);
+              if (document.activeElement === createRef.current) searchRef.current?.focus();
+            }}
             onFocus={() => { setHighlighted(filtered.length + 1); setNavigated(true); }}
             onClick={() => activate(filtered.length + 1)}>不在项目中工作</button>}
         </div>

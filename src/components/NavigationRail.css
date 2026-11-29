@@ -45,6 +45,8 @@
   position: fixed;
   inset: auto;
   width: 242px;
+  max-height: calc(100vh - 16px);
+  overflow-y: auto;
   margin: 0;
   padding: 6px;
   border: 1px solid var(--border-default);
@@ -88,9 +90,58 @@
 }
 
 .nav-rail-menu-item:hover,
-.nav-rail-menu-item:focus-visible {
+.nav-rail-menu-item:focus-visible,
+.nav-rail-menu-item.active {
   background: var(--bg-hover);
   outline: none;
+}
+
+.nav-rail-menu-item.active {
+  font-weight: 500;
+}
+
+.nav-rail-explore-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.nav-rail-explore-row .nav-rail-menu-item {
+  flex: 1;
+  min-width: 0;
+}
+
+.nav-rail-pin-btn {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  color: var(--text-tertiary);
+  background: transparent;
+  cursor: pointer;
+  opacity: 0.65;
+}
+
+.nav-rail-explore-row:hover .nav-rail-pin-btn,
+.nav-rail-pin-btn:focus-visible,
+.nav-rail-pin-btn.pinned {
+  opacity: 1;
+}
+
+.nav-rail-pin-btn:hover,
+.nav-rail-pin-btn:focus-visible {
+  color: var(--text-primary);
+  background: var(--bg-hover);
+  outline: none;
+}
+
+.nav-rail-pin-btn.pinned {
+  color: var(--accent-blue, var(--text-primary));
 }
 
 .nav-rail-menu-item > span:first-of-type {

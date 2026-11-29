@@ -16,11 +16,98 @@
 }
 
 .composer-popover-menu.model-selector-popover {
-  width: 271px;
-  min-width: 271px;
+  width: min(271px, calc(100vw - 16px));
+  min-width: min(271px, calc(100vw - 16px));
   padding: 4px;
   border-radius: 14px;
   background: var(--bg-tertiary);
+}
+
+.model-selector-error-popover {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  right: 0;
+  z-index: 255;
+  max-width: min(320px, calc(100vw - 24px));
+  padding: 6px 10px;
+  border: 1px solid rgba(239, 68, 68, 0.35);
+  border-radius: 9px;
+  background: var(--bg-tertiary);
+  color: var(--accent-red);
+  box-shadow: var(--shadow-md);
+  font-size: var(--text-xs);
+  line-height: 1.4;
+  white-space: normal;
+  pointer-events: auto;
+}
+
+.model-selector-status,
+.model-selector-alert {
+  padding: 5px 9px;
+  font-size: var(--text-xs);
+  line-height: 1.4;
+  border-radius: 7px;
+}
+
+.model-selector-status {
+  color: var(--text-tertiary);
+}
+
+.model-selector-alert {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--accent-red);
+  background: rgba(239, 68, 68, 0.08);
+}
+
+.model-selector-retry-btn {
+  flex-shrink: 0;
+  padding: 2px 8px;
+  border: 1px solid var(--border-default);
+  border-radius: 6px;
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: var(--text-xs);
+  cursor: pointer;
+}
+
+.model-selector-retry-btn:hover:not(:disabled) {
+  background: var(--bg-hover);
+}
+
+.model-list-header {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 2px 4px;
+}
+
+.model-list-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: var(--text-xs);
+  cursor: pointer;
+}
+
+.model-list-back:hover,
+.model-list-back:focus-visible {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+  outline: none;
+}
+
+.model-list-header .model-list-heading {
+  padding: 4px 4px;
 }
 
 .composer-popover-menu button.popover-menu-item {

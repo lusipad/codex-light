@@ -111,8 +111,42 @@ export const AppTitleBar: React.FC<AppTitleBarProps> = ({
 }) => {
   const instanceId = useId().replace(/:/g, "");
   const triggerRefs = useRef<Record<string, HTMLButtonElement | null>>({});
+  const openSectionIdRef = useRef<string | null>(null);
+  const closedByCommandRef = useRef(false);
+  const switchingMenuRef = useRef(false);
+  const lastEditableRef = useRef<HTMLElement | null>(null);
   const [menuPosition, setMenuPosition] = useState({ top: 0, left: 0 });
   const [maximized, setMaximized] = useState(false);
+
+  const isEditableElement = (node: EventTarget | null): node is HTMLElement => {
+    if (typeof HTMLElement === "undefined" || !(node instanceof HTMLElement)) return false;
+    if (node.closest(".app-titlebar")) return false;
+    if (typeof HTMLTextAreaElement !== "undefined" && node instanceof HTMLTextAreaElement) {
+      return !node.disabled;
+    }
+    if (typeof HTMLInputElement !== "undefined" && node instanceof HTMLInputElement) {
+      const nonTextTypes = new Set([
+        "button", "checkbox", "color", "file", "hidden", "image", "radio", "range", "reset", "submit",
+      ]);
+      return !node.disabled && !nonTextTypes.has(node.type);
+    }
+    return node.isContentEditable;
+  };
+
+  useEffect(() => {
+    if (typeof document === "undefined" || typeof document.addEventListener !== "function") return;
+    const handleFocusIn = (event: FocusEvent) => {
+      const target = event.target;
+      if (typeof HTMLElement !== "undefined" && target instanceof HTMLElement && target.closest(".app-titlebar")) {
+        return;
+      }
+      lastEditableRef.current = isEditableElement(target) ? target : null;
+    };
+    document.addEventListener("focusin", handleFocusIn, true);
+    return () => {
+      document.removeEventListener("focusin", handleFocusIn, true);
+    };
+  }, []);
 
   useEffect(() => {
     if (!("__TAURI_INTERNALS__" in window)) return;
@@ -137,15 +171,101 @@ export const AppTitleBar: React.FC<AppTitleBarProps> = ({
     return () => { disposed = true; unlisten?.(); };
   }, []);
 
+  const openSectionMenu = (sectionId: string) => {
+    if (typeof document === "undefined") return;
+    const trigger = triggerRefs.current[sectionId];
+    const popover = document.getElementById(`${instanceId}-${sectionId}`);
+    if (!trigger || !popover) return;
+    const rect = trigger.getBoundingClientRect();
+    const viewportWidth = typeof window !== "undefined" && Number.isFinite(window.innerWidth) ? window.innerWidth : 1280;
+    setMenuPosition({
+      top: rect.bottom + 4,
+      left: Math.max(8, Math.min(rect.left, viewportWidth - 260)),
+    });
+    if (!popover.matches?.(":popover-open")) {
+      switchingMenuRef.current = true;
+      (popover as any).showPopover?.();
+    }
+  };
+
   const runCommand = (command: string, popover: HTMLElement) => {
-    (popover as any).hidePopover?.();
+    closedByCommandRef.current = true;
+    if (popover.matches?.(":popover-open") ?? true) {
+      (popover as any).hidePopover?.();
+    }
     if (command.startsWith("edit-")) {
       const action = command.slice("edit-".length).replace("select-all", "selectAll");
+      const editable = lastEditableRef.current?.isConnected ? lastEditableRef.current : null;
+      const docSelection = typeof window !== "undefined" ? (window.getSelection?.()?.toString() ?? "") : "";
+      const editableHasSelection = editable != null && (
+        (typeof HTMLTextAreaElement !== "undefined" && editable instanceof HTMLTextAreaElement) ||
+        (typeof HTMLInputElement !== "undefined" && editable instanceof HTMLInputElement)
+      ) && editable.selectionStart !== editable.selectionEnd;
+      const shouldFocusEditable = editable != null && !(command === "edit-copy" && docSelection.length > 0 && !editableHasSelection);
+      if (shouldFocusEditable) {
+        editable.focus({ preventScroll: true });
+      }
+      if (command === "edit-paste") {
+        let completed = false;
+        try {
+          completed = document.execCommand("paste");
+        } catch {
+          completed = false;
+        }
+        if (completed) return;
+        if (editable && typeof navigator !== "undefined" && navigator.clipboard?.readText) {
+          void navigator.clipboard.readText().then((text) => {
+            if (!editable.isConnected) {
+              onCommand("edit-unavailable");
+              return;
+            }
+            editable.focus({ preventScroll: true });
+            let inserted = false;
+            try {
+              inserted = document.execCommand("insertText", false, text);
+            } catch {
+              inserted = false;
+            }
+            if (
+              !inserted &&
+              (editable instanceof HTMLTextAreaElement || editable instanceof HTMLInputElement) &&
+              !editable.readOnly &&
+              !editable.disabled
+            ) {
+              const start = editable.selectionStart ?? editable.value.length;
+              const end = editable.selectionEnd ?? start;
+              const nextValue = editable.value.slice(0, start) + text + editable.value.slice(end);
+              const proto = editable instanceof HTMLTextAreaElement
+                ? HTMLTextAreaElement.prototype
+                : HTMLInputElement.prototype;
+              const setter = Object.getOwnPropertyDescriptor(proto, "value")?.set;
+              if (setter) setter.call(editable, nextValue);
+              else editable.value = nextValue;
+              const caret = start + text.length;
+              editable.setSelectionRange?.(caret, caret);
+              editable.dispatchEvent(new Event("input", { bubbles: true }));
+              inserted = true;
+            }
+            if (!inserted) onCommand("edit-unavailable");
+          }).catch(() => {
+            onCommand("edit-unavailable");
+          });
+          return;
+        }
+        onCommand("edit-unavailable");
+        return;
+      }
       let completed = false;
       try {
         completed = document.execCommand(action);
       } catch {
         completed = false;
+      }
+      if (!completed && command === "edit-select-all" && editable && (
+        editable instanceof HTMLTextAreaElement || editable instanceof HTMLInputElement
+      )) {
+        editable.select();
+        completed = true;
       }
       if (!completed) onCommand("edit-unavailable");
       return;
@@ -153,7 +273,14 @@ export const AppTitleBar: React.FC<AppTitleBarProps> = ({
     onCommand(command);
   };
 
-  const handleMenuKeys = (event: React.KeyboardEvent<HTMLElement>) => {
+  const handleMenuKeys = (event: React.KeyboardEvent<HTMLElement>, sectionIndex: number) => {
+    if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+      event.preventDefault();
+      event.stopPropagation();
+      const nextIndex = (sectionIndex + (event.key === "ArrowRight" ? 1 : -1) + MENU_SECTIONS.length) % MENU_SECTIONS.length;
+      openSectionMenu(MENU_SECTIONS[nextIndex].id);
+      return;
+    }
     if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
     const buttons = Array.from(
       event.currentTarget.querySelectorAll<HTMLButtonElement>("button:not(:disabled)")
@@ -211,7 +338,7 @@ export const AppTitleBar: React.FC<AppTitleBarProps> = ({
       </div>
 
       <nav className="app-titlebar-menus" aria-label="应用程序菜单">
-        {MENU_SECTIONS.map((section) => {
+        {MENU_SECTIONS.map((section, sectionIndex) => {
           const popoverId = `${instanceId}-${section.id}`;
           return (
             <React.Fragment key={section.id}>
@@ -220,9 +347,25 @@ export const AppTitleBar: React.FC<AppTitleBarProps> = ({
                 type="button"
                 className="app-titlebar-menu-trigger"
                 aria-label={section.label}
+                onMouseDown={(event) => {
+                  if (typeof document !== "undefined" && isEditableElement(document.activeElement)) {
+                    lastEditableRef.current = document.activeElement;
+                    event.preventDefault();
+                  }
+                }}
+                onMouseEnter={() => {
+                  const currentOpen = openSectionIdRef.current;
+                  if (currentOpen && currentOpen !== section.id) {
+                    openSectionMenu(section.id);
+                  }
+                }}
                 onClick={(event) => {
                   const rect = event.currentTarget.getBoundingClientRect();
-                  setMenuPosition({ top: rect.bottom + 4, left: rect.left });
+                  const viewportWidth = typeof window !== "undefined" && Number.isFinite(window.innerWidth) ? window.innerWidth : 1280;
+                  setMenuPosition({
+                    top: rect.bottom + 4,
+                    left: Math.max(8, Math.min(rect.left, viewportWidth - 260)),
+                  });
                 }}
                 {...({ popovertarget: popoverId } as any)}
               >
@@ -234,15 +377,32 @@ export const AppTitleBar: React.FC<AppTitleBarProps> = ({
                 role="menu"
                 aria-label={section.label}
                 style={{ top: menuPosition.top, left: menuPosition.left }}
-                onKeyDown={handleMenuKeys}
+                onKeyDown={(event) => handleMenuKeys(event, sectionIndex)}
                 onToggle={(event: any) => {
                   const popover = event.currentTarget as HTMLElement;
                   if (event.newState === "open") {
+                    openSectionIdRef.current = section.id;
+                    closedByCommandRef.current = false;
+                    switchingMenuRef.current = false;
                     requestAnimationFrame(() => {
-                      popover.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus();
+                      if (popover.matches?.(":popover-open")) {
+                        popover.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus();
+                      }
                     });
                   } else {
-                    triggerRefs.current[section.id]?.focus({ preventScroll: true });
+                    if (openSectionIdRef.current === section.id) {
+                      openSectionIdRef.current = null;
+                    }
+                    const skipFocus = closedByCommandRef.current || switchingMenuRef.current;
+                    closedByCommandRef.current = false;
+                    if (!skipFocus) {
+                      const anotherOpen = typeof document !== "undefined" && MENU_SECTIONS.some(
+                        (other) => other.id !== section.id && document.getElementById(`${instanceId}-${other.id}`)?.matches?.(":popover-open")
+                      );
+                      if (!anotherOpen) {
+                        triggerRefs.current[section.id]?.focus({ preventScroll: true });
+                      }
+                    }
                   }
                 }}
                 {...({ popover: "auto" } as any)}
@@ -258,6 +418,11 @@ export const AppTitleBar: React.FC<AppTitleBarProps> = ({
                       role="menuitem"
                       disabled={entry.id === "toggle-sidebar" && !onToggleSidebar}
                       className={`app-titlebar-menu-item ${entry.danger ? "danger" : ""}`}
+                      onMouseDown={(event) => {
+                        if (entry.id.startsWith("edit-")) {
+                          event.preventDefault();
+                        }
+                      }}
                       onClick={(event) => {
                         const popover = event.currentTarget.closest("[popover]") as HTMLElement;
                         runCommand(entry.id, popover);

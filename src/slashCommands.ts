@@ -51,11 +51,10 @@ export const SLASH_COMMANDS: SlashCommand[] = [
     id: "plan",
     command: "/plan",
     title: "Plan mode",
-    description: "开启计划模式，先制定分步实施方案再执行",
+    description: "开启或关闭计划模式，先制定分步实施方案再执行",
     kind: "action",
     action: "toggle_plan",
-    insertText:
-      "/plan 请针对以下需求先制定详尽的分步实施计划，待我确认后再执行：",
+    insertText: "",
   },
   {
     id: "fast",

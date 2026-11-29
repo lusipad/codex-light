@@ -1883,10 +1883,18 @@ const AppWorkspace: React.FC = () => {
   useLayoutEffect(() => { committedWorkDraftPolicy.current = workDraftPolicyKey; }, [workDraftPolicyKey]);
   useLayoutEffect(() => () => { workSendPreparing.current?.abort(); workSendPreparing.current = null; },
     [permissionMode, sessionAllowNetwork, useWorktree, planMode, activeWorkspace?.path, worktreeProjectScope]);
+  const [fullAccessConfirmScope, setFullAccessConfirmScope] = useState<string | null>(null);
   const setPermissionMode = useCallback((mode: "ask" | "auto" | "full") => {
     workPermissionRevision.current++;
     setPermissionModes(previous => ({ ...previous, [permissionScope]: mode }));
   }, [permissionScope]);
+  const handleSelectPermissionMode = useCallback((mode: "ask" | "auto" | "full") => {
+    if (mode === "full" && permissionMode !== "full") {
+      setFullAccessConfirmScope(permissionScope);
+      return;
+    }
+    setPermissionMode(mode);
+  }, [permissionMode, permissionScope, setPermissionMode]);
   const captureThreadExecutionPolicy = useCallback((threadId: string, response: unknown, expectedRevision?: number) => {
     const revision = threadExecutionRevisionsRef.current.get(threadId) ?? 0;
     if (expectedRevision !== undefined && expectedRevision !== revision) return threadExecutionPoliciesRef.current.get(threadId);
@@ -4003,9 +4011,10 @@ const AppWorkspace: React.FC = () => {
         setWorkspaces(updated);
       } catch (err) {
         console.warn("workspace_remove failed:", err);
+        showAppToast(`移除项目失败：${err instanceof Error ? err.message : String(err)}`, "error");
       }
     },
-    []
+    [showAppToast]
   );
 
   const handlePickNewFolder = useCallback(async () => {
@@ -4024,11 +4033,13 @@ const AppWorkspace: React.FC = () => {
           pendingNewThreadProjectRef.current = null;
         }
         setWorkspaces(updated);
+        setProjectsRefreshToken((value) => value + 1);
       }
     } catch (e) {
       console.warn("pick_folder_dialog failed:", e);
+      showAppToast(`打开文件夹失败：${e instanceof Error ? e.message : String(e)}`, "error");
     }
-  }, []);
+  }, [showAppToast]);
 
   const handleCreateHomeProject = useCallback(async (patch: ProjectPatch) => {
     const key = homeProjectCreateKeyRef.current;
@@ -4082,11 +4093,13 @@ const AppWorkspace: React.FC = () => {
           branch,
         });
         setGitStatus(status);
+        refreshGitStatus();
       } catch (e) {
         console.warn("git_branch_checkout failed:", e);
+        showAppToast(`切换分支失败：${e instanceof Error ? e.message : String(e)}`, "error");
       }
     },
-    [activeWorkspace?.path]
+    [activeWorkspace?.path, refreshGitStatus, showAppToast]
   );
 
   const handleCreateBranch = useCallback(
@@ -4102,9 +4115,10 @@ const AppWorkspace: React.FC = () => {
         refreshGitStatus();
       } catch (e) {
         console.warn("git_branch_create failed:", e);
+        showAppToast(`创建分支失败：${e instanceof Error ? e.message : String(e)}`, "error");
       }
     },
-    [activeWorkspace?.path, refreshGitStatus]
+    [activeWorkspace?.path, refreshGitStatus, showAppToast]
   );
 
   const handleAttachFiles = useCallback(async () => {
@@ -4117,8 +4131,9 @@ const AppWorkspace: React.FC = () => {
       }
     } catch (e) {
       console.warn("pick_files_dialog failed:", e);
+      showAppToast(`添加附件失败：${e instanceof Error ? e.message : String(e)}`, "error");
     }
-  }, [setScopedAttachedFiles]);
+  }, [setScopedAttachedFiles, showAppToast]);
 
   const [appshotPickerOpen, setAppshotPickerOpen] = useState(false);
   const [appshotPickerScope, setAppshotPickerScope] = useState<string | null>(null);
@@ -6584,7 +6599,7 @@ const AppWorkspace: React.FC = () => {
     "new-standalone-chat": () => { void startNewThread(undefined, undefined, true); },
     "open-hotkey-window": () => { void handleOpenQuickChat(); },
     "open-model-picker": () => {
-      const trigger = document.querySelector<HTMLButtonElement>(".model-effort-pill");
+      const trigger = document.querySelector<HTMLButtonElement>(".model-effort-pill, .work-model-picker-trigger");
       if (trigger) {
         trigger.focus();
         if (trigger.getAttribute("aria-expanded") !== "true") trigger.click();
@@ -6597,8 +6612,10 @@ const AppWorkspace: React.FC = () => {
     "zoom-in": () => { if (!dispatchImagePreviewZoom({ type: "step-zoom", delta: 1 })) return applyZoom(zoomRef.current + 0.1); },
     "zoom-out": () => { if (!dispatchImagePreviewZoom({ type: "step-zoom", delta: -1 })) return applyZoom(zoomRef.current - 0.1); },
     "zoom-reset": () => { if (!dispatchImagePreviewZoom({ type: "reset-zoom" })) return applyZoom(1); },
-    "open-settings": () =>
-      setActiveRoute((r) => (r === "settings" ? "home" : "settings")),
+    "open-settings": () => {
+      setSettingsInitialSection("general-settings");
+      setActiveRoute((r) => (r === "settings" ? "home" : "settings"));
+    },
     "show-keyboard-shortcuts": () => setShowKeyboardShortcuts((value) => !value),
     "command-palette": () => {
       setQuickSearchInitialQuery({ value: "" });
@@ -6662,11 +6679,16 @@ const AppWorkspace: React.FC = () => {
       }
     },
     escape: () => {
-      const openPopover = document.querySelector<HTMLElement>("[popover]:popover-open");
-      if (openPopover) {
-        (openPopover as any).hidePopover?.();
+      const openPopovers = document.querySelectorAll<HTMLElement>("[popover]:popover-open");
+      if (openPopovers.length > 0) {
+        const innermost = openPopovers[openPopovers.length - 1];
+        (innermost as any).hidePopover?.();
         return;
       }
+      setFullAccessConfirmScope(null);
+      setShowHomeProjectPopover(false);
+      setAppshotPickerOpen(false);
+      setShowTokenMeterPopover(false);
       setShowQuickSearch(false);
       setShowGitMenu(false);
       setShowUsagePopover(false);
@@ -6718,6 +6740,7 @@ const AppWorkspace: React.FC = () => {
       return;
     }
     if (command === "settings") {
+      setSettingsInitialSection("general-settings");
       setActiveRoute("settings");
       return;
     }
@@ -6736,12 +6759,25 @@ const AppWorkspace: React.FC = () => {
       return;
     }
     if (command === "toggle-fullscreen") {
+      if (!("__TAURI_INTERNALS__" in window)) {
+        showAppToast("全屏切换仅在桌面应用中可用", "info");
+        return;
+      }
       const { getCurrentWindow } = await import("@tauri-apps/api/window");
       const appWindow = getCurrentWindow();
       await appWindow.setFullscreen(!(await appWindow.isFullscreen()));
       return;
     }
     if (command === "documentation") {
+      if ("__TAURI_INTERNALS__" in window) {
+        try {
+          await tauriInvoke("open_help_link", { target: "guide" });
+          return;
+        } catch (error) {
+          showAppToast(`无法打开帮助文档：${String(error)}`, "error");
+          return;
+        }
+      }
       window.open("https://developers.openai.com/codex/", "_blank", "noopener,noreferrer");
       return;
     }
@@ -6977,32 +7013,59 @@ const AppWorkspace: React.FC = () => {
     } else if (action === "fork_thread") {
       handleForkThread();
     } else if (action === "rename_thread") {
-      setThreadTitleInput(
-        activeThreadObj?.name || activeThreadObj?.preview || "本地聊天"
-      );
-      setEditingThreadTitle(true);
+      if (activeThreadObj) {
+        setThreadTitleInput(
+          activeThreadObj.name || activeThreadObj.preview || "本地聊天"
+        );
+        setEditingThreadTitle(true);
+      } else {
+        showAppToast("请先打开一个会话再重命名", "info");
+      }
     } else if (action === "archive_thread") {
       if (activeThreadObj) void handleArchiveThread(activeThreadObj);
     } else if (action === "toggle_thread_pin") {
       if (activeThreadId) handleTogglePinThread(activeThreadId);
     } else if (action === "toggle_pet") {
-      setPetVisible((v) => !v);
-    } else if (action === "open_usage_settings" || action === "show_status") {
-      setShowUsagePopover(true);
+      handleToggleInAppPet(!petVisible);
+    } else if (action === "open_usage_settings") {
+      setSettingsInitialSection("usage");
+      setActiveRoute("settings");
+    } else if (action === "show_status") {
+      if (activeRouteRef.current === "thread" && activeThreadId) {
+        setShowTokenMeterPopover(true);
+      } else {
+        showAppToast(
+          `服务状态：${appServerStatus.connected ? "已连接" : "未连接"} · 模型：${selectedModelId || "默认"}`,
+          "info"
+        );
+      }
     } else if (action === "open_model_picker" || action === "open_reasoning_picker") {
-      setShowSessionParamsPopover(true);
+      shortcutHandlersRef.current["open-model-picker"]?.();
     } else if (action === "open_mcp_status") {
       setActiveRoute("plugins");
     } else if (action === "open_project_picker") {
       setActiveRoute("projects");
     } else if (action === "open_memories") {
-      setActiveRoute("projects");
+      setSettingsInitialSection("personalization");
+      setActiveRoute("settings");
     } else if (action === "open_feedback") {
       showAppToast("反馈入口：可在设置 → 常规中查看应用信息", "info");
     } else if (action === "set_followup_queue") {
-      void handleEnqueueFollowup();
+      const trimmed = promptInput.trim();
+      if (trimmed && !trimmed.startsWith("/queue")) {
+        void handleEnqueueFollowup();
+      } else {
+        setFollowUpMode("queue");
+        showAppToast("已切换后续消息模式：排队（Queue）", "info");
+      }
     } else if (action === "set_followup_steer") {
-      if (promptInput.trim()) void handleSteerTurn(promptInput);
+      const trimmed = promptInput.trim();
+      if (trimmed && !trimmed.startsWith("/steer")) {
+        void handleSteerTurn(promptInput);
+      } else {
+        setFollowUpMode("steer");
+        showAppToast("已切换后续消息模式：引导（Steer）", "info");
+      }
     } else if (action === "open_side_chat") {
       setInitialWorkbenchTab("sideChat");
       setShowRightDrawer(true);
@@ -7015,7 +7078,16 @@ const AppWorkspace: React.FC = () => {
         showAppToast("当前无待审批请求", "info");
       }
     } else if (action === "switch_mode_cloud" || action === "switch_mode_local") {
-      showAppToast("远程/云端环境将在后续版本接入", "info");
+      const wantCloud = action === "switch_mode_cloud";
+      if (activeRouteRef.current !== "home") {
+        setActiveRoute("home");
+      }
+      if (wantCloud && !homeCloud.available) {
+        showAppToast("当前账号或连接尚未启用云端环境，请在设置 → Codex 云端查看", "info");
+      } else {
+        homeCloud.setActive(wantCloud);
+        showAppToast(wantCloud ? "已切换为云端任务模式" : "已切换为本地任务模式", "info");
+      }
     } else if (action === "new_standalone_chat") {
       void startNewThread(undefined, undefined, true);
     } else if (action === "open_cloud_environments") {
@@ -7061,6 +7133,11 @@ const AppWorkspace: React.FC = () => {
     setPromptInput,
     showAppToast,
     setFollowupQueue,
+    handleToggleInAppPet,
+    petVisible,
+    appServerStatus.connected,
+    selectedModelId,
+    homeCloud,
   ]);
 
   const unreadInboxCount = useMemo(
@@ -7682,7 +7759,7 @@ const AppWorkspace: React.FC = () => {
       useWorktree={!!threadComposerWorkspace && useWorktree}
       onSetUseWorktree={setUseWorktree}
       permissionMode={permissionMode}
-      onSelectPermissionMode={setPermissionMode}
+      onSelectPermissionMode={handleSelectPermissionMode}
       models={activeWorkRestore ? [] : models}
       workModelPicker={activeRoute === "home" ? homeWorkPicker : undefined}
       modelsLoading={activeWorkRestore ? activeWorkRestore.status === "loading" : modelsLoading}
@@ -7871,9 +7948,21 @@ const AppWorkspace: React.FC = () => {
         appServerConnected={appServerStatus.connected}
         accountInfo={accountInfo}
         petVisible={petVisible || desktopMiniPetVisible}
-        onTogglePet={() => handleToggleInAppPet(!(petVisible && !desktopMiniPetVisible))}
+        onTogglePet={() => {
+          if (desktopMiniPetVisible) {
+            if (isTauriRuntime()) void tauriInvoke("mini_pet_window_hide").catch(() => {});
+            setDesktopMiniPetVisible(false);
+            setPetVisible(false);
+          } else {
+            handleToggleInAppPet(!petVisible);
+          }
+        }}
         onToggleSidebar={() => setSidebarCollapsed((v) => !v)}
-        onNavigate={(route) => { if (route === "library") setLibraryCleanupTab(null); setActiveRoute(route); }}
+        onNavigate={(route) => {
+          if (route === "library") setLibraryCleanupTab(null);
+          if (route === "settings") setSettingsInitialSection("general-settings");
+          setActiveRoute(route);
+        }}
         onOpenUsage={() => {
           setSettingsInitialSection("usage");
           setActiveRoute("settings");
@@ -8232,7 +8321,13 @@ const AppWorkspace: React.FC = () => {
                       setShowRightDrawer(true);
                     }}
                     onOpenSourcesHub={() => setActiveRoute("skills")}
-                    onOpenWorkspaces={() => setShowHomeProjectPopover(true)}
+                    onOpenWorkspaces={() => {
+                      if (activeRouteRef.current === "home") {
+                        setShowHomeProjectPopover(true);
+                      } else {
+                        setActiveRoute("projects");
+                      }
+                    }}
                     onClose={() => setShowSourcesPopover(false)}
                   />
                 )}
@@ -8795,7 +8890,7 @@ const AppWorkspace: React.FC = () => {
               useWorktree={!!homeWorkspace && useWorktree}
               onSetUseWorktree={setUseWorktree}
               permissionMode={permissionMode}
-              onSelectPermissionMode={setPermissionMode}
+              onSelectPermissionMode={handleSelectPermissionMode}
               models={workHomeSession ? workMessagePreparation?.status === "ready" ? workMessagePreparation.hostModels : [] : models}
               workModelPicker={homeWorkPicker}
               modelsLoading={workHomeSession ? !workMessagePreparation && !workMessageError : modelsLoading}
@@ -9727,6 +9822,62 @@ const AppWorkspace: React.FC = () => {
                 onClick={() => void handleConfirmWindowClose()}
               >
                 关闭窗口
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {fullAccessConfirmScope && !isQuickChatWindow && (
+        <div
+          className="settings-confirm-backdrop"
+          role="presentation"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) {
+              setFullAccessConfirmScope(null);
+            }
+          }}
+          onKeyDown={(event) => {
+            if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+            if (event.key === "Escape") {
+              event.preventDefault();
+              event.stopPropagation();
+              setFullAccessConfirmScope(null);
+            }
+          }}
+        >
+          <div
+            id="full-access-confirm-dialog"
+            className="settings-confirm-dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="full-access-confirm-title"
+          >
+            <h4 id="full-access-confirm-title">要开启完整访问权限吗？</h4>
+            <p style={{ margin: "6px 0 12px", fontSize: 13, lineHeight: 1.5, color: "var(--text-secondary)" }}>
+              开启后，Codex 可在无需逐次确认的情况下直接修改工作区文件、运行终端命令并访问网络与已连接应用。请确认仅在可信项目中启用。
+            </p>
+            <div className="settings-confirm-actions">
+              <button
+                id="full-access-confirm-cancel"
+                type="button"
+                className="settings-confirm-cancel"
+                autoFocus
+                onClick={() => setFullAccessConfirmScope(null)}
+              >
+                取消
+              </button>
+              <button
+                id="full-access-confirm-submit"
+                type="button"
+                className="settings-confirm-submit"
+                onClick={() => {
+                  const targetScope = fullAccessConfirmScope;
+                  setFullAccessConfirmScope(null);
+                  workPermissionRevision.current++;
+                  setPermissionModes((previous) => ({ ...previous, [targetScope]: "full" }));
+                }}
+              >
+                开启完整访问
               </button>
             </div>
           </div>

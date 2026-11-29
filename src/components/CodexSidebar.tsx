@@ -42,7 +42,7 @@ import { buildSidebarProjectGroups, sidebarThreadProjects, splitPinnedSidebarPro
 import type { Project } from "../projects";
 
 import { sameCloudRecentIdentity, type CloudRecentAction, type CloudRecentChat } from "../cloudRecentChats";
-import { activityCanMarkRead, type ActivityRecentGroup } from "../threadActivity";
+import { activityCanMarkRead, activityThreadIsRunning, type ActivityRecentGroup } from "../threadActivity";
 
 export interface CodexSidebarProps {
   collapsed: boolean;
@@ -276,17 +276,21 @@ export const CodexSidebar: React.FC<CodexSidebarProps> = ({
     if (chatSortMode !== "manual") return;
     const cancelDrag = cancelThreadDrag;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.code === "Escape") cancelDrag();
+      if ((event.key === "Escape" || event.code === "Escape") && draggedThreadRef.current) {
+        event.preventDefault?.();
+        event.stopPropagation?.();
+        cancelDrag();
+      }
     };
     const onVisibilityChange = () => {
       if (document.visibilityState !== "visible") cancelDrag();
     };
-    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("keydown", onKeyDown, true);
     window.addEventListener("blur", cancelDrag);
     window.addEventListener("resize", cancelDrag);
     document.addEventListener("visibilitychange", onVisibilityChange);
     return () => {
-      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keydown", onKeyDown, true);
       window.removeEventListener("blur", cancelDrag);
       window.removeEventListener("resize", cancelDrag);
       document.removeEventListener("visibilitychange", onVisibilityChange);
@@ -315,6 +319,7 @@ export const CodexSidebar: React.FC<CodexSidebarProps> = ({
   /* ── 自定义分区（threadSection/*） ── */
   const [sections, setSections] = useState<ThreadSection[]>([]);
   const [sectionsAvailable, setSectionsAvailable] = useState(false);
+  const [sectionsLoadState, setSectionsLoadState] = useState<"pending" | "available" | "unavailable">("pending");
   /** 本地乐观覆盖：threadId → sectionId（null 表示移出分区） */
   const [sectionOverrides, setSectionOverrides] = useState<
     Record<string, string | null>
@@ -420,6 +425,7 @@ export const CodexSidebar: React.FC<CodexSidebarProps> = ({
       const list = await listSections();
       setSections(list);
       setSectionsAvailable(true);
+      setSectionsLoadState("available");
       // 清理指向已删除分区的本地覆盖
       setSectionOverrides((prev) => {
         const ids = new Set(list.map((s) => s.id));
@@ -439,6 +445,7 @@ export const CodexSidebar: React.FC<CodexSidebarProps> = ({
       console.warn("threadSection/list failed, custom sections hidden:", e);
       setSections([]);
       setSectionsAvailable(false);
+      setSectionsLoadState("unavailable");
     }
   }, []);
 
@@ -827,6 +834,7 @@ export const CodexSidebar: React.FC<CodexSidebarProps> = ({
 
   const startRenameSection = (section: ThreadSection, e?: React.MouseEvent) => {
     if (e) e.stopPropagation();
+    sectionRenameBlurGuardRef.current = false;
     setRenamingSectionId(section.id);
     setRenamingSectionName(section.name);
   };
@@ -953,6 +961,14 @@ export const CodexSidebar: React.FC<CodexSidebarProps> = ({
     if (!thread) return null;
     const currentSectionId = sectionIdOfThread(thread);
     const hasSections = sections.length > 0;
+    const showMoveToSection = sectionsAvailable || hasSections || sectionsLoadState === "pending";
+    const serverProjects = (projectMembership.localProjects || []).filter((project) => Boolean(project.serverProjectId));
+    const currentProjectGroups = getThreadProjects(thread);
+    const belongsToProject = currentProjectGroups.length > 0 || Boolean(thread.projectId);
+    const currentProjectIds = new Set<string>([
+      ...(thread.projectId ? [thread.projectId] : []),
+      ...currentProjectGroups.flatMap((group) => [group.id, ...(group.serverProjectId ? [group.serverProjectId] : [])]),
+    ]);
 
     return (
       <>
@@ -975,13 +991,23 @@ export const CodexSidebar: React.FC<CodexSidebarProps> = ({
           if (e.nativeEvent?.isComposing) return;
           if (e.key === "Tab") { closeThreadMenu(false); return; }
           if ((e.target as HTMLElement).closest?.("[data-thread-section-submenu]")) return;
-          if (e.key === "ArrowRight" &&
-            (e.target as HTMLElement).closest?.("[data-thread-section-trigger]")) {
-            e.preventDefault();
-            e.stopPropagation();
-            threadMenuSectionFocusRef.current = true;
-            setThreadMenuMoveOpen(true);
-            return;
+          if (e.key === "ArrowRight") {
+            const trigger = (e.target as HTMLElement).closest?.("[data-thread-section-trigger]") as HTMLElement | null;
+            if (trigger) {
+              e.preventDefault();
+              e.stopPropagation();
+              const submenuAttr = trigger.getAttribute?.("data-thread-submenu")
+                || trigger.getAttribute?.("data-thread-section-trigger");
+              const nextType: "sections" | "projects" =
+                submenuAttr === "projects" || trigger === threadMenuProjectTriggerRef.current
+                  ? "projects"
+                  : "sections";
+              threadMenuSectionFocusRef.current = true;
+              setThreadMenuSubmenuType(nextType);
+              setThreadMenuSectionSubmenuPosition(null);
+              setThreadMenuMoveOpen(true);
+              return;
+            }
           }
           if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) return;
           const items = Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>(':scope > button[role^="menuitem"]:not(:disabled)'));
@@ -1046,41 +1072,40 @@ export const CodexSidebar: React.FC<CodexSidebarProps> = ({
         >
           <span className="popover-item-title">{pinnedThreadIds.includes(thread.id) ? "取消置顶" : "置顶"}</span>
         </button>
-        <button
-          type="button"
-          role="menuitem"
-          data-thread-section-trigger
-          ref={threadMenuSectionTriggerRef}
-          aria-expanded={threadMenuMoveOpen}
-          aria-haspopup="menu"
-          className="popover-menu-item"
-          onPointerEnter={(event) => {
-            if (event.pointerType === "touch") return;
-            threadMenuSectionFocusRef.current = false;
-            setThreadMenuSubmenuType("sections");
-            setThreadMenuSectionSubmenuPosition(null);
-            setThreadMenuMoveOpen(true);
-          }}
-          onClick={() => {
-            threadMenuSectionFocusRef.current = true;
-            setThreadMenuSectionSubmenuPosition(null);
-            setThreadMenuSubmenuType("sections");
-            setThreadMenuMoveOpen(true);
-          }}
-        >
-          <span className="popover-item-title">移至分区</span>
-          <ChevronRightIcon size={12} />
-        </button>
-        {onMoveThreadToProject && sidebarThreadProjects(
-          thread,
-          projectGroups,
-          projectMembership,
-          workspaceHints,
-        ).some((group) => Boolean(group.entity?.serverProjectId)) && (
+        {showMoveToSection && (
           <button
             type="button"
             role="menuitem"
-            data-thread-section-trigger
+            data-thread-section-trigger="sections"
+            data-thread-submenu="sections"
+            ref={threadMenuSectionTriggerRef}
+            aria-expanded={threadMenuMoveOpen && threadMenuSubmenuType === "sections"}
+            aria-haspopup="menu"
+            className="popover-menu-item"
+            onPointerEnter={(event) => {
+              if (event.pointerType === "touch") return;
+              threadMenuSectionFocusRef.current = false;
+              setThreadMenuSubmenuType("sections");
+              setThreadMenuSectionSubmenuPosition(null);
+              setThreadMenuMoveOpen(true);
+            }}
+            onClick={() => {
+              threadMenuSectionFocusRef.current = true;
+              setThreadMenuSectionSubmenuPosition(null);
+              setThreadMenuSubmenuType("sections");
+              setThreadMenuMoveOpen(true);
+            }}
+          >
+            <span className="popover-item-title">移至分区</span>
+            <ChevronRightIcon size={12} />
+          </button>
+        )}
+        {onMoveThreadToProject && serverProjects.length > 0 && (
+          <button
+            type="button"
+            role="menuitem"
+            data-thread-section-trigger="projects"
+            data-thread-submenu="projects"
             ref={threadMenuProjectTriggerRef}
             aria-expanded={threadMenuMoveOpen && threadMenuSubmenuType === "projects"}
             aria-haspopup="menu"
@@ -1221,34 +1246,45 @@ export const CodexSidebar: React.FC<CodexSidebarProps> = ({
             )}
             {threadMenuSubmenuType === "projects" && onMoveThreadToProject && (
               <>
-                {(projectMembership.localProjects || [])
-                  .filter((project) => Boolean(project.serverProjectId))
-                  .map((project) => (
+                {serverProjects.map((project) => {
+                  const isCurrentProject = currentProjectIds.has(project.id)
+                    || (project.serverProjectId ? currentProjectIds.has(project.serverProjectId) : false);
+                  return (
                     <button
                       type="button"
                       role="menuitem"
+                      aria-current={isCurrentProject ? "true" : undefined}
                       className="popover-menu-item"
                       key={project.id}
                       onClick={() => {
                         closeThreadMenu(true);
+                        if (isCurrentProject) return;
                         void onMoveThreadToProject(thread.id, project.serverProjectId!);
                       }}
                     >
+                      <span className="sidebar-thread-menu-check" aria-hidden="true">
+                        {isCurrentProject && <CheckIcon size={14} />}
+                      </span>
                       <span className="popover-item-title">{project.name}</span>
                     </button>
-                  ))}
-                <div className="popover-divider" />
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="popover-menu-item"
-                  onClick={() => {
-                    closeThreadMenu(true);
-                    void onMoveThreadToProject(thread.id, null);
-                  }}
-                >
-                  <span className="popover-item-title">聊天</span>
-                </button>
+                  );
+                })}
+                {belongsToProject && (
+                  <>
+                    <div className="popover-divider" />
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="popover-menu-item"
+                      onClick={() => {
+                        closeThreadMenu(true);
+                        void onMoveThreadToProject(thread.id, null);
+                      }}
+                    >
+                      <span className="popover-item-title">聊天</span>
+                    </button>
+                  </>
+                )}
               </>
             )}
         </div>,
@@ -1261,7 +1297,7 @@ export const CodexSidebar: React.FC<CodexSidebarProps> = ({
   const renderThreadRow = (t: ThreadSummary, indented = false, orderContext?: ThreadOrderContext) => {
     const isActive = activeRoute === "thread" && activeThreadId === t.id;
     const hasUnreadRun = activityOnly && activityScheduleUnread?.has(t.id);
-    const isStreaming = (t as any).isStreaming || t.status === "running";
+    const isStreaming = activityThreadIsRunning(t);
     const select = activityOnly && activityScheduleUnread !== null && activityScheduleIds?.has(t.id)
       ? onSelectScheduledActivityThread ?? onSelectThread : onSelectThread;
     const isPinned = pinnedThreadIds.includes(t.id);
@@ -1418,6 +1454,7 @@ export const CodexSidebar: React.FC<CodexSidebarProps> = ({
           <button
             type="button"
             className="thread-icon-btn"
+            aria-label={isPinned ? "取消置顶" : "置顶聊天"}
             title={isPinned ? "取消置顶" : "置顶聊天"}
             onClick={(e) => onTogglePinThread(t.id, e)}
           >
@@ -1426,6 +1463,7 @@ export const CodexSidebar: React.FC<CodexSidebarProps> = ({
           <button
             type="button"
             className="thread-icon-btn"
+            aria-label="归档聊天"
             title="归档聊天"
             onClick={(e) => onArchiveThread(t, e)}
           >
@@ -1434,6 +1472,7 @@ export const CodexSidebar: React.FC<CodexSidebarProps> = ({
           <button
             type="button"
             className="thread-icon-btn"
+            aria-label="更多操作"
             title="更多操作"
             aria-haspopup="menu"
             aria-expanded={threadMenu?.threadId === t.id}
@@ -1482,7 +1521,7 @@ export const CodexSidebar: React.FC<CodexSidebarProps> = ({
     const projectActions: ThreadActionItem[] = [
       { id: "manage", label: "项目设置与来源", icon: <FilterIcon size={13} /> },
     ];
-    if (onRevealPath) {
+    if (onRevealPath && project.path) {
       projectActions.unshift({ id: "reveal", label: "在文件资源管理器中打开", icon: <FolderIcon size={13} /> });
     }
     if (!project.entity && workspaces.length > 1) {
@@ -1540,6 +1579,7 @@ export const CodexSidebar: React.FC<CodexSidebarProps> = ({
             <button
               type="button"
               className="thread-icon-btn"
+              aria-label={`在 ${projectName} 中开启新聊天`}
               title={`在 ${projectName} 中开启新聊天`}
               disabled={!canStartChat}
               onClick={(e) => {
@@ -1584,7 +1624,6 @@ export const CodexSidebar: React.FC<CodexSidebarProps> = ({
       <div className="sidebar-top-bar">
         <div className="codex-brand-static-label" aria-label="Codex">
           <span className="codex-brand-text">Codex</span>
-          <ChevronDownIcon size={12} className="codex-brand-chevron" />
         </div>
 
         <div className="sidebar-top-icons">
@@ -1610,6 +1649,7 @@ export const CodexSidebar: React.FC<CodexSidebarProps> = ({
                 setShowSearchInput((v) => !v);
               }
             }}
+            aria-label="搜索聊天"
             title="搜索聊天"
           >
             <SearchIcon size={15} />
@@ -1623,6 +1663,7 @@ export const CodexSidebar: React.FC<CodexSidebarProps> = ({
         <div style={{ padding: "2px 12px 6px" }}>
           <input
             type="text"
+            aria-label="搜索聊天"
             className="popover-search-input"
             style={{ marginBottom: 0 }}
             placeholder="搜索聊天或任务..."
@@ -1674,6 +1715,7 @@ export const CodexSidebar: React.FC<CodexSidebarProps> = ({
                 <button
                   type="button"
                   className="sidebar-mini-tool-btn"
+                  aria-label="新建分区"
                   title="新建分区"
                   disabled={sectionBusy}
                   onClick={() => {
@@ -1702,11 +1744,15 @@ export const CodexSidebar: React.FC<CodexSidebarProps> = ({
                   disabled={sectionBusy}
                   onChange={(e) => setNewSectionName(e.target.value)}
                   onKeyDown={(e) => {
+                    e.stopPropagation();
+                    if (e.nativeEvent.isComposing || e.keyCode === 229) {
+                      if (e.key === "Enter" || e.key === "Escape") e.preventDefault();
+                      return;
+                    }
                     if (e.key === "Enter") {
                       e.preventDefault();
                       void handleCreateSection();
-                    }
-                    if (e.key === "Escape") {
+                    } else if (e.key === "Escape") {
                       e.preventDefault();
                       cancelSectionCreator();
                     }
@@ -1715,6 +1761,7 @@ export const CodexSidebar: React.FC<CodexSidebarProps> = ({
                 <button
                   type="button"
                   className="sidebar-mini-tool-btn"
+                  aria-label="创建分区"
                   title="创建分区"
                   disabled={sectionBusy || !newSectionName.trim()}
                   onClick={() => void handleCreateSection()}
@@ -1724,6 +1771,7 @@ export const CodexSidebar: React.FC<CodexSidebarProps> = ({
                 <button
                   type="button"
                   className="sidebar-mini-tool-btn"
+                  aria-label="取消"
                   title="取消"
                   disabled={sectionBusy}
                   onClick={cancelSectionCreator}
@@ -1770,13 +1818,18 @@ export const CodexSidebar: React.FC<CodexSidebarProps> = ({
                             onClick={(e) => e.stopPropagation()}
                             onChange={(e) => setRenamingSectionName(e.target.value)}
                             onKeyDown={(e) => {
+                              e.stopPropagation();
+                              if (e.nativeEvent.isComposing || e.keyCode === 229) {
+                                if (e.key === "Enter" || e.key === "Escape") e.preventDefault();
+                                return;
+                              }
                               if (e.key === "Enter") {
                                 e.preventDefault();
                                 sectionRenameBlurGuardRef.current = true;
                                 void commitRenameSection(section);
-                              }
-                              if (e.key === "Escape") {
+                              } else if (e.key === "Escape") {
                                 e.preventDefault();
+                                sectionRenameBlurGuardRef.current = true;
                                 cancelRenameSection();
                               }
                             }}
@@ -1813,6 +1866,7 @@ export const CodexSidebar: React.FC<CodexSidebarProps> = ({
                         <button
                           type="button"
                           className="thread-icon-btn"
+                          aria-label="新建分区"
                           title="新建分区"
                           disabled={sectionBusy}
                           onClick={() => {
@@ -1826,6 +1880,7 @@ export const CodexSidebar: React.FC<CodexSidebarProps> = ({
                         <button
                           type="button"
                           className="thread-icon-btn"
+                          aria-label="重命名分区"
                           title="重命名分区"
                           onClick={(e) => startRenameSection(section, e)}
                         >
@@ -1834,6 +1889,7 @@ export const CodexSidebar: React.FC<CodexSidebarProps> = ({
                         <button
                           type="button"
                           className="thread-icon-btn danger"
+                          aria-label="删除分区"
                           title="删除分区（聊天会移出分区）"
                           disabled={sectionBusy}
                           onClick={() => void handleDeleteSection(section)}
@@ -1882,6 +1938,7 @@ export const CodexSidebar: React.FC<CodexSidebarProps> = ({
               type="button"
               className="sidebar-mini-tool-btn"
               onClick={onPickNewFolder}
+              aria-label="添加本地项目文件夹"
               title="添加本地项目文件夹"
             >
               <PlusIcon size={13} />
@@ -1901,7 +1958,7 @@ export const CodexSidebar: React.FC<CodexSidebarProps> = ({
         <div className="sidebar-section-header-row" style={{ marginTop: 12 }}>
           {activityOnly && !activityPriorityVisible && showActivityPins ? activityPinnedHeading : <span className="sidebar-section-label">
             {activityOnly
-              ? activityPriorityVisible ? "优先事项" : visibleActivityRecent[0]?.label ?? "今天"
+              ? activityPriorityVisible ? "优先事项" : visibleActivityRecent[0]?.label ?? "活动"
               : organizeMode === "list"
               ? "聊天"
               : "最近"}
@@ -2034,6 +2091,13 @@ export const CodexSidebar: React.FC<CodexSidebarProps> = ({
                 onClick={onLoadMoreChatgptList}>加载更多聊天</button>}
           </>}
         </div>}
+        {activityOnly && !activityPriorityVisible && !showActivityPins && visibleActivityRecent.length === 0 && (
+          <div className="sidebar-section-list">
+            <div className="sidebar-project-empty" style={{ paddingLeft: 12 }}>
+              暂无活动聊天
+            </div>
+          </div>
+        )}
         {showActivityPins && <>
           {activityPriorityVisible && <div className="sidebar-section-header-row" style={{ marginTop: 16 }}>
             {activityPinnedHeading}
@@ -2064,7 +2128,7 @@ export const CodexSidebar: React.FC<CodexSidebarProps> = ({
       {/* ── 5. 会话「移动到分区」浮动菜单 ── */}
       {renderThreadMenu()}
       {hoverCard && !threadMenu && !renamingThread && !dragVisual && (() => {
-        const thread = filteredThreads.find((thread) => thread.id === hoverCard.threadId);
+        const thread = threads.find((thread) => thread.id === hoverCard.threadId);
         if (!thread) return null;
         const projectLabel = getThreadProjects(thread)[0]?.label ||
           thread.cwd?.replace(/\\/g, "/").replace(/\/+$/, "").split("/").pop() || "聊天";
@@ -2093,6 +2157,9 @@ export const CodexSidebar: React.FC<CodexSidebarProps> = ({
         <RenameThreadDialog
           key={`durable:${renameCloudTarget.session.threadId}`}
           initialValue={renameCloudTarget.title}
+          trimOnSave
+          requireNonEmpty
+          skipUnchanged
           onClose={() => setRenamingCloudChat(null)}
           onSave={name => onCloudRecentAction?.(renameCloudTarget, { kind: "rename", name })}
         />,
@@ -2107,6 +2174,15 @@ export const CodexSidebar: React.FC<CodexSidebarProps> = ({
           onCancel={(event) => {
             event.preventDefault();
             if (!sectionBusy) {
+              setSectionCreatorThreadId(null);
+              setNewSectionName("");
+            }
+          }}
+          onMouseDown={(event) => {
+            if (sectionBusy || event.target !== event.currentTarget) return;
+            const rect = event.currentTarget.getBoundingClientRect();
+            if (event.clientX < rect.left || event.clientX > rect.right ||
+              event.clientY < rect.top || event.clientY > rect.bottom) {
               setSectionCreatorThreadId(null);
               setNewSectionName("");
             }
@@ -2148,7 +2224,7 @@ export const CodexSidebar: React.FC<CodexSidebarProps> = ({
               >
                 取消
               </button>
-              <button type="submit" className="rename-thread-save" disabled={sectionBusy}>
+              <button type="submit" className="rename-thread-save" disabled={sectionBusy || !newSectionName.trim()}>
                 创建分区
               </button>
             </footer>

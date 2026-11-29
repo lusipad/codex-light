@@ -200,7 +200,7 @@ for (const [route, threadId, draft] of [["home", null, true], ["thread", null, t
 for (const [route, threadId, draft] of [["home", null, true], ["thread", null, true], ["thread", "existing", false]]) for (const outcome of ["cancel", "failure", "success"]) {
   const scope = {
     activeRouteRef: { current: route }, activeThreadIdRef: { current: threadId }, pendingProjectlessRef: { current: true },
-    pendingNewThreadProjectRef: { current: null }, setWorkspaces() {}, console: { warn() {} },
+    pendingNewThreadProjectRef: { current: null }, setWorkspaces() {}, setProjectsRefreshToken() {}, showAppToast() {}, console: { warn() {} },
     tauriInvoke: async command => {
       if (command === "pick_folder_dialog") return outcome === "cancel" ? null : "D:/new-project";
       if (outcome === "failure") throw Error("folder registration denied");

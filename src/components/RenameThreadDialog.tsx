@@ -6,11 +6,23 @@ export const RenameThreadDialog: React.FC<{
   initialValue: string;
   onClose: () => void;
   onSave: (value: string) => void;
-}> = ({ initialValue, onClose, onSave }) => {
+  trimOnSave?: boolean;
+  requireNonEmpty?: boolean;
+  skipUnchanged?: boolean;
+}> = ({
+  initialValue,
+  onClose,
+  onSave,
+  trimOnSave = false,
+  requireNonEmpty = false,
+  skipUnchanged = false,
+}) => {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const submittedRef = useRef(false);
   const [value, setValue] = useState(initialValue);
+  const trimmedValue = value.trim();
+  const canSubmit = !requireNonEmpty || trimmedValue.length > 0;
 
   useEffect(() => {
     const previous = document.activeElement as HTMLElement | null;
@@ -48,10 +60,12 @@ export const RenameThreadDialog: React.FC<{
       </button>
       <form onSubmit={(event) => {
         event.preventDefault();
-        if (submittedRef.current) return;
+        if (submittedRef.current || !canSubmit) return;
         submittedRef.current = true;
+        const nextValue = trimOnSave ? trimmedValue : value;
+        const unchanged = skipUnchanged && nextValue === (trimOnSave ? initialValue.trim() : initialValue);
         onClose();
-        onSave(value);
+        if (!unchanged) onSave(nextValue);
       }}>
         <header>
           <h2>重命名聊天</h2>
@@ -67,7 +81,7 @@ export const RenameThreadDialog: React.FC<{
         />
         <footer>
           <button type="button" onClick={onClose}>取消</button>
-          <button type="submit" className="rename-thread-save">保存</button>
+          <button type="submit" className="rename-thread-save" disabled={!canSubmit}>保存</button>
         </footer>
       </form>
     </dialog>

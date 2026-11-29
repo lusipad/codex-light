@@ -138,6 +138,7 @@ for (const confirmation of [null, { threadId: "source" }]) {
         [name, payload => calls.push([name, payload])])) },
       keyboardShortcutsOpenRef: { current: false },
       handlePickNewFolder: async () => calls.push(["open-workspace"]),
+      setSettingsInitialSection: () => {},
       setActiveRoute: route => calls.push([route]),
       window: { location: { reload: () => calls.push(["reload"]) } },
       cycleTheme: async () => calls.push(["toggle-theme"]),

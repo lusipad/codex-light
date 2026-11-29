@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   BookOpen,
   ChevronDown,
@@ -67,6 +67,9 @@ interface SearchResultItem {
 /* ------------------------------------------------------------------ */
 /* 协议搜索结果（app-server）                                          */
 /* ------------------------------------------------------------------ */
+
+const useSafeLayoutEffect: typeof useEffect =
+  typeof useLayoutEffect === "function" ? useLayoutEffect : useEffect;
 
 /** 查询词最短长度：过短的查询走本地过滤，避免协议搜索噪音。 */
 const REMOTE_QUERY_MIN_LENGTH = 3;
@@ -176,7 +179,7 @@ export { fileDedupeKey, fileSearchRoot };
 
 async function resolveFileSearchPath(query: string, roots: readonly string[]): Promise<string | null> {
   if (/[\r\n\0]/.test(query) || /^[\\/]{2}[?.][\\/]/.test(query)) return null;
-  const fromHome = query === "~" || query.startsWith("~/");
+  const fromHome = query === "~" || query.startsWith("~/") || query.startsWith("~\\");
   const path = await normalizeFsPath(fromHome ? joinFsPath(await homeDir(), query.slice(2)) : query);
   if (/^[a-zA-Z]:|^[\\/]{2}/.test(path) && path.split(/[\\/]+/).some(part => /[. ]$/.test(part))) return null;
   return fileSearchRoot(path, await Promise.all(roots.map(root => normalizeFsPath(root)))) !== undefined ? path : null;
@@ -302,7 +305,7 @@ async function searchThreadsProtocol(query: string, limit: number, cursor?: stri
 
 export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
   open,
-  mode = "root",
+  mode: modeProp = "root",
   initialQuery,
   threads,
   chatHistoryReady,
@@ -314,11 +317,11 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
   workspaceLabel,
   getChatProjectLabel,
   recentFiles,
-  onClose,
+  onClose: onCloseProp,
   onSelectThread,
   onSelectFile,
-  onSearchFiles,
-  onSearchChats,
+  onSearchFiles: onSearchFilesProp,
+  onSearchChats: onSearchChatsProp,
   onSelectSkill,
   onNavigateSettings,
   onNavigateRoute,
@@ -326,6 +329,19 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
   onTriggerCommand,
   onSelectSlashCommand,
 }) => {
+  const [modeOverride, setModeOverride] = useState<{
+    open: boolean;
+    modeProp: "root" | "chats" | "files";
+    initialQuery: { value: string };
+    mode: "root" | "chats" | "files";
+  } | null>(null);
+  const mode =
+    modeOverride &&
+    modeOverride.open === open &&
+    modeOverride.modeProp === modeProp &&
+    modeOverride.initialQuery === initialQuery
+      ? modeOverride.mode
+      : modeProp;
   const [draft, setDraft] = useState({ initialQuery, value: initialQuery.value });
   // A new opening takes effect before the search effects read the query.
   const query = draft.initialQuery === initialQuery ? draft.value : initialQuery.value;
@@ -361,7 +377,7 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
   const [historyResult, setHistoryResult] = useState<{ request: NonNullable<typeof recentRequest>; files: RecentFile[] } | null>(null);
   const recentLookup = recentResult?.request === recentRequest ? recentResult : null;
   const recentHistory = historyResult?.request === recentRequest ? historyResult.files : undefined;
-  const pathQuery = mode === "files" && /^(?:~(?:\/|$)|[a-zA-Z]:[\\/]|\/|\\\\)/.test(trimmedQuery)
+  const pathQuery = mode === "files" && /^(?:~(?:[\\/]|$)|[a-zA-Z]:[\\/]|\/|\\\\)/.test(trimmedQuery)
     ? trimmedQuery : null;
   const pathRequest = useMemo(() => open && fileRoots.length > 0 && pathQuery ? { pathQuery, roots: fileRoots } : null,
     [open, fileRoots, pathQuery, pathRetry, initialQuery]);
@@ -384,6 +400,25 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
   const remoteCacheRef = useRef<
     Map<string, ChatSearchPage & { updatedAt: number }>
   >(new Map());
+
+  const dismiss = useCallback(() => {
+    onCloseProp();
+  }, [onCloseProp]);
+  const onClose = useCallback(() => {
+    lastActiveElementRef.current = null;
+    onCloseProp();
+  }, [onCloseProp]);
+  const switchToRoot = useCallback(() => {
+    setModeOverride({ open, modeProp, initialQuery, mode: "root" });
+  }, [open, modeProp, initialQuery]);
+  const onSearchFiles = useCallback(() => {
+    setModeOverride({ open, modeProp, initialQuery, mode: "files" });
+    onSearchFilesProp();
+  }, [open, modeProp, initialQuery, onSearchFilesProp]);
+  const onSearchChats = useCallback(() => {
+    setModeOverride({ open, modeProp, initialQuery, mode: "chats" });
+    onSearchChatsProp();
+  }, [open, modeProp, initialQuery, onSearchChatsProp]);
 
   const runCmd = projectScripts?.runCommand || "npm run dev";
   const testCmd = projectScripts?.testCommand || "npm test";
@@ -411,15 +446,30 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
     if (scopeMenuOpen) scopeMenuRef.current?.querySelector("button")?.focus();
   }, [scopeMenuOpen]);
 
+  useSafeLayoutEffect(() => {
+    if (!open) return;
+    if (typeof document !== "undefined" && document.activeElement && document.activeElement !== inputRef.current) {
+      lastActiveElementRef.current = document.activeElement as HTMLElement;
+    }
+    setSelectedIndex(0);
+    inputRef.current?.focus();
+  }, [open]);
+
   useEffect(() => {
     if (open) {
-      lastActiveElementRef.current = document.activeElement as HTMLElement | null;
+      if (!lastActiveElementRef.current && document.activeElement !== inputRef.current) {
+        lastActiveElementRef.current = document.activeElement as HTMLElement | null;
+      }
       setSelectedIndex(0);
-      const timer = setTimeout(() => inputRef.current?.focus(), 40);
+      const timer = setTimeout(() => {
+        if (document.activeElement !== inputRef.current) inputRef.current?.focus();
+      }, 0);
       return () => clearTimeout(timer);
     } else {
-      if (lastActiveElementRef.current && typeof lastActiveElementRef.current.focus === "function") {
-        lastActiveElementRef.current.focus();
+      const target = lastActiveElementRef.current;
+      lastActiveElementRef.current = null;
+      if (target && target.isConnected !== false && typeof target.focus === "function") {
+        target.focus();
       }
     }
   }, [open]);
@@ -502,7 +552,7 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
     const canSearch =
       open && (mode === "chats" ? trimmed.length > 0 : mode === "root" && trimmed.length >= REMOTE_QUERY_MIN_LENGTH) && isTauriRuntime();
     if (!canSearch) {
-      if (mode !== "files" || !open || !workspacePath) {
+      if (mode !== "files" || !open || fileRoots.length === 0) {
         setRemoteResults(null);
         setRemoteLoading(false);
       }
@@ -542,7 +592,7 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [open, query, workspacePath, mode]);
+  }, [open, query, workspacePath, mode, fileRoots.length]);
 
   const loadMoreChats = useCallback(async (cursor?: string | null) => {
     if (chatSearchScopeRef.current !== chatSearchScope || chatPageRequest.current === chatSearchScope) return;
@@ -715,7 +765,6 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
         section: "快捷操作",
         title: "打开项目中心",
         subtitle: "管理已注册的本地工作区目录",
-        shortcut: "Ctrl+Shift+P",
         icon: <Folder size={14} />,
         onSelect: () => {
           onNavigateRoute("projects");
@@ -917,6 +966,12 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
         keywords: "账号 额度 用量 计费 account usage plan quota credits",
       },
       {
+        slug: "usage",
+        title: "使用情况和计费 (Usage & Billing)",
+        subtitle: "查看套餐额度、速率限制、Token 用量与账单状态",
+        keywords: "usage plan billing rate limit quota credits 用量 使用情况 计划 额度 计费",
+      },
+      {
         slug: "code-review",
         title: "代码审查规范 (Code Review Preferences)",
         subtitle: "配置自动审查触发条件、阻断级别与路径排除规则",
@@ -959,6 +1014,18 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
         keywords: "云端 偏好 cloud preferences diff branch container",
       },
       {
+        slug: "codex-cloud",
+        title: "Codex 云端环境 (Codex Cloud)",
+        subtitle: "管理云端运行环境、代码仓库与个人保险库",
+        keywords: "codex cloud environments personal vault 云端 环境 仓库 保险库",
+      },
+      {
+        slug: "connections",
+        title: "连接与 MCP 服务 (Connections & MCP)",
+        subtitle: "管理 MCP 服务器连接、运行状态与作用域配置",
+        keywords: "connections mcp servers 连接 服务器 工具",
+      },
+      {
         slug: "plugins-settings",
         title: "插件与技能市场设置 (Plugins Settings)",
         subtitle: "插件市场源、沙盒模式与自动更新策略",
@@ -974,13 +1041,7 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
         slug: "agent",
         title: "智能体与模型参数设置 (Agent & Hyperparameters)",
         subtitle: "调节 Temperature, Top-P, Tokens 上限, WebSearch 与沙盒",
-        keywords: "参数 超参数 agent model temperature top_p tokens reasoning approval sandbox",
-      },
-      {
-        slug: "providers-models",
-        title: "提供商与模型目录 (Providers & Models)",
-        subtitle: "配置自定义 API Base URL, Key 与 Wire API",
-        keywords: "模型 提供商 provider model catalog toml base_url",
+        keywords: "参数 超参数 模型 提供商 agent model provider catalog toml base_url temperature top_p tokens reasoning approval sandbox",
       },
       {
         slug: "appearance",
@@ -1101,8 +1162,8 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
   ]);
 
   const selectedIndex = mode === "chats"
-    ? chatSelection?.scope === chatSearchScope ? items.findIndex(item => item.id === chatSelection.id) : 0
-    : otherSelectedIndex;
+    ? chatSelection?.scope === chatSearchScope ? items.findIndex(item => item.id === chatSelection.id) : (items.length > 0 ? 0 : -1)
+    : (items.length > 0 ? Math.min(otherSelectedIndex, items.length - 1) : -1);
   const selectResult = useCallback((index: number) => {
     if (mode === "chats") {
       const id = items[index]?.id;
@@ -1139,6 +1200,29 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
     (remoteResults?.mode !== mode || remoteResults.query !== trimmedQuery || remoteResults.workspacePath !== workspacePath);
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+    if ((e.ctrlKey || e.metaKey) && !e.altKey) {
+      const lower = e.key.toLowerCase();
+      if ((lower === "k" && !e.shiftKey) || (lower === "p" && e.shiftKey)) {
+        e.preventDefault();
+        if (mode === "root") {
+          dismiss();
+        } else {
+          setScopeMenuOpen(false);
+          switchToRoot();
+          inputRef.current?.focus();
+        }
+        return;
+      }
+      if (lower === "p" && !e.shiftKey) {
+        e.preventDefault();
+        setScopeMenuOpen(false);
+        if (mode !== "files") {
+          onSearchFiles();
+        }
+        inputRef.current?.focus();
+        return;
+      }
+    }
     if (emptyChat && e.key === "Tab") {
       e.preventDefault();
       (e.target === createChatRef.current ? inputRef : createChatRef).current?.focus();
@@ -1147,16 +1231,25 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
     if (e.key === "Enter" && e.target === createChatRef.current) return;
     if (e.key === "ArrowDown") {
       e.preventDefault();
-      selectAndScroll((selectedIndex + 1) % Math.max(1, items.length));
+      if (items.length === 0) return;
+      selectAndScroll(selectedIndex < 0 ? 0 : (selectedIndex + 1) % items.length);
     } else if (e.key === "ArrowUp") {
       e.preventDefault();
-      selectAndScroll(selectedIndex < 0 ? Math.max(0, items.length - 1)
-        : (selectedIndex - 1 + items.length) % Math.max(1, items.length));
+      if (items.length === 0) return;
+      selectAndScroll(selectedIndex < 0 ? items.length - 1
+        : (selectedIndex - 1 + items.length) % items.length);
     } else if (e.key === "Tab") {
       e.preventDefault();
-      if (items.length === 0) { scopeTriggerRef.current?.focus(); return; }
-      const currentSec = items[selectedIndex]?.section;
-      if (!currentSec) return;
+      if (items.length === 0) {
+        if (scopeTriggerRef.current) scopeTriggerRef.current.focus();
+        else inputRef.current?.focus();
+        return;
+      }
+      if (selectedIndex < 0 || !items[selectedIndex]) {
+        selectAndScroll(e.shiftKey ? items.length - 1 : 0);
+        return;
+      }
+      const currentSec = items[selectedIndex].section;
       if (e.shiftKey) {
         for (let i = selectedIndex - 1; i >= 0; i--) {
           if (items[i].section !== currentSec) {
@@ -1167,6 +1260,14 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
             return;
           }
         }
+        if (scopeTriggerRef.current) {
+          scopeTriggerRef.current.focus();
+        } else {
+          const lastSec = items[items.length - 1].section;
+          let firstOfLast = items.length - 1;
+          while (firstOfLast > 0 && items[firstOfLast - 1].section === lastSec) firstOfLast--;
+          selectAndScroll(firstOfLast);
+        }
       } else {
         for (let i = selectedIndex + 1; i < items.length; i++) {
           if (items[i].section !== currentSec) {
@@ -1174,8 +1275,12 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
             return;
           }
         }
+        if (scopeTriggerRef.current) {
+          scopeTriggerRef.current.focus();
+        } else {
+          selectAndScroll(0);
+        }
       }
-      scopeTriggerRef.current?.focus();
     } else if (e.key === "Enter") {
       e.preventDefault();
       if (items[selectedIndex]) {
@@ -1183,19 +1288,23 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
       }
     } else if (e.key === "Escape") {
       e.preventDefault();
-      onClose();
+      dismiss();
     }
   };
 
   if (!open) return null;
   const recentLoading = !!recentRequest && isTauriRuntime() && !recentLookup;
   const loading = recentRequest ? recentLoading && items.length === 0
-    : pathQuery ? !!pathRequest && isTauriRuntime() && !pathLookup : mode === "chats" ? chatLoading : remoteLoading;
+    : pathQuery ? !!pathRequest && isTauriRuntime() && !pathLookup
+    : mode === "chats" ? chatLoading
+    : mode === "files" ? fileRoots.length > 0 && remoteLoading
+    : remoteLoading;
   const defaultScopeLabel = workspaceLabel || (projectRoots.length === 1
     ? `文件夹：${baseNameFsPath(projectRoots[0]) || projectRoots[0]}` : "文件夹");
+  const activeOptionId = selectedIndex >= 0 && items[selectedIndex] ? `quick-search-option-${selectedIndex}` : undefined;
 
   return (<>
-    <div className="quick-search-backdrop" onClick={onClose}>
+    <div className="quick-search-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) dismiss(); }}>
       <div
         className="quick-search-dialog"
         role="dialog"
@@ -1210,16 +1319,58 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
           <input
             ref={inputRef}
             type="text"
+            role="combobox"
+            aria-autocomplete="list"
+            aria-expanded={items.length > 0}
+            aria-controls="quick-search-results"
+            aria-activedescendant={activeOptionId}
             className="quick-search-input"
             aria-label={mode === "files" ? "搜索文件" : mode === "chats" ? "搜索聊天" : "搜索聊天或运行命令"}
             placeholder={mode === "files" ? "搜索文件" : mode === "chats" ? "搜索聊天" : "搜索聊天或运行命令"}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
           />
-          {mode !== "chats" && isTauriRuntime() && <div className="quick-search-scope" onBlur={event => {
+          {query.length > 0 && (
+            <button
+              type="button"
+              tabIndex={-1}
+              aria-label="清除搜索"
+              title="清除搜索"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => {
+                setQuery("");
+                inputRef.current?.focus();
+              }}
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                justifyContent: "center",
+                padding: "4px",
+                border: 0,
+                borderRadius: "6px",
+                background: "transparent",
+                color: "var(--text-tertiary)",
+                cursor: "pointer",
+              }}
+            >
+              <X size={14} aria-hidden="true" />
+            </button>
+          )}
+          {mode === "files" && isTauriRuntime() && <div className="quick-search-scope" onBlur={event => {
             if (!event.currentTarget.contains(event.relatedTarget)) setScopeMenuOpen(false);
           }} onKeyDown={event => {
             if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+            if ((event.ctrlKey || event.metaKey) && !event.altKey && ["k", "p"].includes(event.key.toLowerCase())) {
+              setScopeMenuOpen(false);
+              return;
+            }
+            if (event.key === "Tab") {
+              event.preventDefault();
+              event.stopPropagation();
+              setScopeMenuOpen(false);
+              inputRef.current?.focus();
+              return;
+            }
             if (event.key === "Escape" && !scopeMenuOpen) return;
             event.stopPropagation();
             if (event.key === "Escape") { event.preventDefault(); closeScopeMenu(); }
@@ -1248,8 +1399,68 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
           </div>}
         </div>
 
+        <div
+          role="tablist"
+          aria-label="搜索模式"
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: "4px",
+            padding: "6px 12px",
+            borderBottom: "1px solid var(--border-subtle)",
+            background: "var(--bg-secondary)",
+          }}
+        >
+          {([
+            { id: "root", label: "全部", title: "命令与全局搜索 (Ctrl+K)" },
+            { id: "chats", label: "聊天", title: "搜索聊天" },
+            { id: "files", label: "文件", title: "搜索文件 (Ctrl+P)" },
+          ] as const).map((tab) => {
+            const active = mode === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                tabIndex={-1}
+                aria-selected={active}
+                title={tab.title}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => {
+                  setScopeMenuOpen(false);
+                  if (tab.id === "root") {
+                    switchToRoot();
+                  } else if (tab.id === "chats") {
+                    onSearchChats();
+                  } else {
+                    onSearchFiles();
+                  }
+                  inputRef.current?.focus();
+                }}
+                style={{
+                  border: 0,
+                  borderRadius: "6px",
+                  padding: "3px 10px",
+                  fontSize: "calc(12px * var(--font-ui-scale, 1))",
+                  fontWeight: active ? 600 : 400,
+                  background: active ? "var(--bg-hover)" : "transparent",
+                  color: active ? "var(--text-primary)" : "var(--text-secondary)",
+                  cursor: "pointer",
+                }}
+              >
+                {tab.label}
+              </button>
+            );
+          })}
+        </div>
 
-        <div className="quick-search-results" ref={resultsRef}>
+        <div
+          id="quick-search-results"
+          role="listbox"
+          aria-label={mode === "files" ? "文件搜索结果" : mode === "chats" ? "聊天搜索结果" : "命令菜单结果"}
+          className="quick-search-results"
+          ref={resultsRef}
+        >
           {loading && (
             mode === "chats" ? <span className="sr-only" role="status">聊天加载中…</span> : <div
               className="empty-hint-small"
@@ -1266,7 +1477,15 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
               </div>
             ) : loading || (mode === "chats" && !trimmedQuery) ? null : (
               <div className="empty-hint-small" style={{ padding: "20px 0" }}>
-                {mode === "chats" ? "无匹配项" : pathQuery ? "未找到匹配的文件" : mode === "files" && !query.trim() ? "输入文件名进行搜索" : "未找到匹配项"}
+                {mode === "chats"
+                  ? "无匹配项"
+                  : mode === "files" && fileRoots.length === 0
+                  ? "选择一个文件夹以搜索文件"
+                  : pathQuery
+                  ? "未找到匹配的文件"
+                  : mode === "files" && !query.trim()
+                  ? "输入文件名进行搜索"
+                  : "未找到匹配项"}
               </div>
             )
           ) : (
@@ -1277,11 +1496,14 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
               return (
                 <React.Fragment key={item.id}>
                   {showSectionHeader && (
-                    <div className="quick-search-section-header">
+                    <div className="quick-search-section-header" role="presentation">
                       {item.section}
                     </div>
                   )}
                   <div
+                    id={`quick-search-option-${index}`}
+                    role="option"
+                    aria-selected={index === selectedIndex}
                     className={`quick-search-row${chatRow ? " quick-search-chat-row" : ""} ${
                       index === selectedIndex ? "active" : ""
                     }`}

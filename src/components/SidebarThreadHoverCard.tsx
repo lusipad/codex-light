@@ -54,6 +54,8 @@ export const SidebarThreadHoverCard: React.FC<SidebarThreadHoverCardProps> = ({
     maxHeight: number;
   } | null>(null);
   const [editing, setEditing] = useState(false);
+  const editingRef = useRef(false);
+  editingRef.current = editing;
   const [value, setValue] = useState(thread.name ?? "");
   const [now, setNow] = useState(Date.now);
   const sideRef = useRef<"left" | "right">("right");
@@ -127,14 +129,17 @@ export const SidebarThreadHoverCard: React.FC<SidebarThreadHoverCardProps> = ({
     const enter = () => { clearTimer(); corridor = null; };
     const scheduleCheck = (x: number, y: number) => {
       clearTimer();
+      if (editingRef.current) return;
       timer = window.setTimeout(() => {
         timer = null;
+        if (editingRef.current) return;
         const target = document.elementFromPoint(x, y);
         if (target && (anchor.contains(target) || card.contains(target))) enter();
         else onClose();
       }, LEAVE_GRACE_MS);
     };
     const leave = (event: PointerEvent, fromCard: boolean) => {
+      if (editingRef.current) return;
       corridor = {
         start: { x: event.clientX, y: event.clientY },
         destination: fromCard ? anchor : card,
@@ -146,6 +151,7 @@ export const SidebarThreadHoverCard: React.FC<SidebarThreadHoverCardProps> = ({
     const leaveCard = (event: PointerEvent) => leave(event, true);
     const onPointerMove = (event: PointerEvent) => {
       if (!corridor) return;
+      if (editingRef.current) { enter(); return; }
       const target = event.target as Node;
       if (anchor.contains(target) || card.contains(target)) { enter(); return; }
       const rect = corridor.destination.getBoundingClientRect();
@@ -195,12 +201,13 @@ export const SidebarThreadHoverCard: React.FC<SidebarThreadHoverCardProps> = ({
     if (renameFinishedRef.current) return;
     renameFinishedRef.current = true;
     const next = rawValue.trim();
+    editingRef.current = false;
     setEditing(false);
     if (next && next !== thread.name) onRename(next);
     else setValue(thread.name ?? "");
   };
   const timestamp = thread.recencyAt ?? thread.updatedAt ?? thread.createdAt;
-  const title = thread.name || "新聊天";
+  const title = thread.name || thread.preview || "新聊天";
   return (
     <div
       ref={cardRef}
@@ -234,6 +241,7 @@ export const SidebarThreadHoverCard: React.FC<SidebarThreadHoverCardProps> = ({
                   event.preventDefault();
                   renameFinishedRef.current = true;
                   setValue(thread.name ?? "");
+                  editingRef.current = false;
                   setEditing(false);
                 }
               }}
@@ -242,7 +250,12 @@ export const SidebarThreadHoverCard: React.FC<SidebarThreadHoverCardProps> = ({
             <button
               type="button"
               className="sidebar-thread-hover-title"
-              onClick={() => { renameFinishedRef.current = false; setValue(thread.name ?? ""); setEditing(true); }}
+              onClick={() => {
+                renameFinishedRef.current = false;
+                setValue(thread.name ?? "");
+                editingRef.current = true;
+                setEditing(true);
+              }}
             >
               {title}
             </button>

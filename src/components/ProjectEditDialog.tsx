@@ -21,6 +21,7 @@ export function ProjectEditDialog({ project, onSave, onRemove, onClose }: {
   const mounted = useRef(false);
 
   function appendRoots(paths: string[]) {
+    if (paths.length) setError(null);
     setRoots(previous => {
       const seen = new Set<string>();
       return [...previous, ...paths].filter(path => {
@@ -96,6 +97,10 @@ export function ProjectEditDialog({ project, onSave, onRemove, onClose }: {
         event.preventDefault();
         const trimmed = name.trim();
         if (!trimmed) return;
+        if (!project && roots.length === 0) {
+          setError("请至少添加一个源文件夹后再创建项目");
+          return;
+        }
         const patch: ProjectPatch = {};
         if (!project || trimmed !== project.name) patch.name = trimmed;
         if (!project || roots.length !== project.roots.length || roots.some((path, index) => path !== project.roots[index]?.path)) {
@@ -125,6 +130,9 @@ export function ProjectEditDialog({ project, onSave, onRemove, onClose }: {
                   onClick={() => setRoots(previous => previous.filter(root => root !== path))}><CloseIcon size={14} /></button>
               </div>;
             })}
+            {!project && roots.length === 0 && (
+              <small style={{ color: "var(--text-tertiary)" }}>请至少添加一个本地文件夹作为项目目录</small>
+            )}
             <button type="button" className="secondary-pill-action-btn" onClick={() => void run(async () => {
               const paths = await tauriInvoke<string[]>("pick_project_source_folders");
               if (mounted.current) appendRoots(paths);
@@ -139,7 +147,7 @@ export function ProjectEditDialog({ project, onSave, onRemove, onClose }: {
           onClick={onRemove}>移除本地项目</button>}
         <div>
           <button type="button" className="secondary-pill-action-btn" disabled={busy} onClick={dismiss}>取消</button>
-          <button type="submit" className="primary-pill-action-btn" disabled={busy || !name.trim()}>{project ? "保存" : "创建项目"}</button>
+          <button type="submit" className="primary-pill-action-btn" disabled={busy || !name.trim() || (!project && roots.length === 0)}>{project ? "保存" : "创建项目"}</button>
         </div>
       </footer>
     </form>

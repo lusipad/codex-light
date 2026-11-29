@@ -54,6 +54,8 @@ export const ThreadActionsMenu: React.FC<ThreadActionsMenuProps> = ({
   const submenuRef = useRef<HTMLDivElement>(null);
   const submenuTriggerRef = useRef<HTMLButtonElement | null>(null);
   const focusSubmenuRef = useRef(false);
+  const activeSubmenuIdRef = useRef<string | null>(null);
+  activeSubmenuIdRef.current = activeSubmenuId;
   const lifecycleRef = useRef({ open, onOpenChange });
   lifecycleRef.current = { open, onOpenChange };
 
@@ -110,15 +112,19 @@ export const ThreadActionsMenu: React.FC<ThreadActionsMenuProps> = ({
     const trigger = triggerRef.current;
     if (!trigger) return;
     const rect = trigger.getBoundingClientRect();
-    const menuWidth = menuRef.current?.getBoundingClientRect().width ?? 230;
+    const menuRect = menuRef.current?.getBoundingClientRect();
+    const menuWidth = menuRect?.width ?? 230;
+    const menuHeight = menuRect?.height ?? 100;
     const spaceBelow = window.innerHeight - rect.bottom - MENU_GAP;
     const openUpwards = spaceBelow < 380 && rect.top > spaceBelow;
 
     const next: MenuPosition = {};
     if (openUpwards) {
-      next.bottom = window.innerHeight - rect.top + MENU_GAP;
+      const maxBottom = Math.max(VIEWPORT_MARGIN, window.innerHeight - menuHeight - VIEWPORT_MARGIN);
+      next.bottom = Math.max(VIEWPORT_MARGIN, Math.min(window.innerHeight - rect.top + MENU_GAP, maxBottom));
     } else {
-      next.top = rect.bottom + MENU_GAP;
+      const maxTop = Math.max(VIEWPORT_MARGIN, window.innerHeight - menuHeight - VIEWPORT_MARGIN);
+      next.top = Math.max(VIEWPORT_MARGIN, Math.min(rect.bottom + MENU_GAP, maxTop));
     }
     if (align === "right") {
       next.right = Math.max(VIEWPORT_MARGIN, Math.min(window.innerWidth - rect.right, window.innerWidth - menuWidth - VIEWPORT_MARGIN));
@@ -167,10 +173,18 @@ export const ThreadActionsMenu: React.FC<ThreadActionsMenuProps> = ({
     };
 
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.stopPropagation();
-        closeMenu(true);
+      if (event.key !== "Escape") return;
+      if (event.isComposing || event.keyCode === 229) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (activeSubmenuIdRef.current) {
+        setActiveSubmenuId(null);
+        setSubmenuPosition(null);
+        focusSubmenuRef.current = false;
+        submenuTriggerRef.current?.focus();
+        return;
       }
+      closeMenu(true);
     };
 
     document.addEventListener("mousedown", handleMouseDown);

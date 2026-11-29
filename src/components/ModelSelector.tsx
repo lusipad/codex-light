@@ -1,5 +1,5 @@
 import React, { useEffect, useId, useMemo, useRef, useState } from "react";
-import { CheckIcon, ChevronRightIcon, SparklesIcon } from "./Icons";
+import { ArrowLeftIcon, CheckIcon, ChevronRightIcon, SparklesIcon } from "./Icons";
 import { findModel, getDefaultModel, getPickerModels, getSupportedEfforts, getModelServiceTiers, getModelEligibility, resolveServiceTier, resolveModelSelection, type ModelConfiguration, type ModelEligibilityContext, type ServiceTierAccess } from "../modelCapabilities";
 import { ModelInfo } from "../types";
 import "./ModelSelector.css";
@@ -80,30 +80,85 @@ export const ModelSelector: React.FC<ModelSelectorProps> = ({
   const [view, setView] = useState<"compact" | "models">("compact");
   useEffect(() => { if (readOnlyReason && open) onOpenChange(false); }, [readOnlyReason, open, onOpenChange]);
   const [query, setQuery] = useState("");
+  const [stagedEffort, setStagedEffort] = useState<{ modelKey: string; effort: string } | null>(null);
+  const [sliderState, setSliderState] = useState<{ focused: boolean; dragging: boolean }>({ focused: false, dragging: false });
   const menuId = useId();
   const containerRef = useRef<HTMLDivElement>(null);
   const initialFocusRef = useRef<"first" | "last">("first");
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+  const draggingRef = useRef(false);
+  const stagedEffortRef = useRef<string | null>(null);
+  const pendingCommitRef = useRef<string | null>(null);
+  const flushStagedEffortRef = useRef<() => void>(() => {});
   const defaultModel = getDefaultModel(models, modelEligibilityContext);
   const visibleModels = useMemo(() => getPickerModels(models, modelEligibilityContext), [models, modelEligibilityContext]);
   const activeModel = findModel(models, selectedModelId)
     || (!selectedModelId ? defaultModel : undefined)
     || (selectedModelId ? { id: selectedModelId, displayName: selectedModelId } : undefined);
+  const activeModelKey = activeModel?.model || activeModel?.id || selectedModelId;
   const supportedEfforts = useMemo(() => getSupportedEfforts(activeModel, modelEligibilityContext), [activeModel, modelEligibilityContext]);
-  const activeEffort = supportedEfforts.find((effort) => effort.reasoningEffort === reasoningEffort)
+  const confirmedEffort = supportedEfforts.find((effort) => effort.reasoningEffort === reasoningEffort)
     || supportedEfforts.find((effort) => effort.reasoningEffort === activeModel?.defaultReasoningEffort)
     || supportedEfforts[0];
+  const validStagedEffort = stagedEffort && typeof stagedEffort === "object" && stagedEffort.modelKey === activeModelKey
+    ? stagedEffort.effort
+    : null;
+  stagedEffortRef.current = validStagedEffort;
+  const activeEffort = (validStagedEffort
+    ? supportedEfforts.find((effort) => effort.reasoningEffort === validStagedEffort)
+    : undefined)
+    || confirmedEffort;
   const activeEffortIndex = Math.max(0, supportedEfforts.indexOf(activeEffort));
   const unavailable = selectionPending || modelsLoading || !!readOnlyReason;
   const activeDisabledReason = selectionDisabledReason || getModelEligibility(activeModel, modelEligibilityContext).reason;
+  const sliderInteractive = typeof sliderState === "object" && sliderState !== null && (sliderState.focused || sliderState.dragging);
+  const sliderHardDisabled = modelsLoading || !!readOnlyReason || !!activeDisabledReason || supportedEfforts.length < 2;
+  const sliderDisabled = sliderHardDisabled || (selectionPending && !sliderInteractive);
   const tierOptions = activeModel ? [{ id: null, name: "标准" }, ...getModelServiceTiers(activeModel)
     .filter(tier => tier.id !== "default").map(tier => ({ id: tier.id, name: tier.name || tier.id }))] : [];
   const currentConfiguration: ModelConfiguration = {
-    model: activeModel?.model || activeModel?.id || selectedModelId,
-    reasoningEffort: activeEffort?.reasoningEffort || null,
+    model: activeModelKey,
+    reasoningEffort: confirmedEffort?.reasoningEffort || null,
     serviceTier,
   };
+  const commitOrQueueEffort = (effortValue: string) => {
+    if (modelsLoading || !!readOnlyReason || !!activeDisabledReason) return;
+    if (effortValue === confirmedEffort?.reasoningEffort) {
+      pendingCommitRef.current = null;
+      setStagedEffort(null);
+      return;
+    }
+    if (selectionPending) {
+      pendingCommitRef.current = effortValue;
+      return;
+    }
+    pendingCommitRef.current = null;
+    if (onSelectConfiguration) onSelectConfiguration({ ...currentConfiguration, reasoningEffort: effortValue });
+    else onSelectReasoningEffort(effortValue);
+  };
+  const flushStagedEffort = () => {
+    const staged = stagedEffortRef.current;
+    draggingRef.current = false;
+    if (!staged) return;
+    stagedEffortRef.current = null;
+    setStagedEffort(null);
+    commitOrQueueEffort(staged);
+  };
+  flushStagedEffortRef.current = flushStagedEffort;
+
+  useEffect(() => {
+    if (selectionPending || draggingRef.current) return;
+    if (pendingCommitRef.current) {
+      const queued = pendingCommitRef.current;
+      pendingCommitRef.current = null;
+      commitOrQueueEffort(queued);
+      return;
+    }
+    if (validStagedEffort) {
+      setStagedEffort(null);
+    }
+  }, [selectionPending, reasoningEffort, activeModelKey, selectionError]);
   const resolveChoice = (model: ModelInfo) => {
     const requested = { model: model.model || model.id, reasoningEffort, serviceTier };
     const resolved = resolveModelSelection(models, requested, modelEligibilityContext, serviceTierAccess);
@@ -154,6 +209,8 @@ export const ModelSelector: React.FC<ModelSelectorProps> = ({
     if (!open) {
       setView("compact");
       setQuery("");
+      draggingRef.current = false;
+      setSliderState({ focused: false, dragging: false });
       return;
     }
     const frame = requestAnimationFrame(() => {
@@ -163,7 +220,10 @@ export const ModelSelector: React.FC<ModelSelectorProps> = ({
       initialFocusRef.current = "first";
     });
     const dismiss = (event: PointerEvent) => {
-      if (!containerRef.current?.contains(event.target as Node)) onOpenChange(false);
+      if (!containerRef.current?.contains(event.target as Node)) {
+        flushStagedEffortRef.current();
+        onOpenChange(false);
+      }
     };
     document.addEventListener("pointerdown", dismiss);
     return () => {
@@ -172,7 +232,29 @@ export const ModelSelector: React.FC<ModelSelectorProps> = ({
     };
   }, [open, recentOpen]);
 
+  useEffect(() => {
+    if (!open) return;
+    const updateBounds = () => {
+      const menu = menuRef.current;
+      const trigger = triggerRef.current;
+      if (!menu?.style || !menu.getBoundingClientRect || !trigger?.getBoundingClientRect) return;
+      const vw = typeof window !== "undefined" ? window.innerWidth || 0 : 0;
+      const vh = typeof window !== "undefined" ? window.innerHeight || 0 : 0;
+      if (!vw || !vh) return;
+      const triggerRect = trigger.getBoundingClientRect();
+      menu.style.maxHeight = `${Math.max(0, triggerRect.top - 16)}px`;
+      menu.style.right = "";
+      const rect = menu.getBoundingClientRect();
+      const shift = Math.max(8 - rect.left, Math.min(0, vw - 8 - rect.right));
+      if (shift) menu.style.right = `${-shift}px`;
+    };
+    updateBounds();
+    window.addEventListener?.("resize", updateBounds);
+    return () => window.removeEventListener?.("resize", updateBounds);
+  }, [open, recentOpen, view]);
+
   const closeMenu = () => {
+    flushStagedEffort();
     onOpenChange(false);
     requestAnimationFrame(() => {
       if (document.hasFocus()) triggerRef.current?.focus({ preventScroll: true });
@@ -193,6 +275,14 @@ export const ModelSelector: React.FC<ModelSelectorProps> = ({
     if (event.key === "Escape") {
       event.preventDefault();
       event.stopPropagation();
+      if (typeof view !== "undefined" && view === "models" && (typeof recentOpen === "undefined" || !recentOpen)) {
+        setView("compact");
+        requestAnimationFrame(() => {
+          const compactBtn = menuRef.current?.querySelector<HTMLButtonElement>(".model-compact-current");
+          (compactBtn ?? menuRef.current)?.focus({ preventScroll: true });
+        });
+        return;
+      }
       closeMenu();
       return;
     }
@@ -200,10 +290,10 @@ export const ModelSelector: React.FC<ModelSelectorProps> = ({
       event.preventDefault();
       event.stopPropagation();
       const target = event.target as HTMLElement;
-      if (!target.closest('[role^="menuitem"]')) return;
-      const items = Array.from(menuRef.current.querySelectorAll<HTMLElement>('button[role^="menuitem"]:not(:disabled)'));
+      const items = Array.from(menuRef.current.querySelectorAll<HTMLElement>("button:not(:disabled), input:not(:disabled)"));
       if (!items.length) return;
       const current = items.indexOf(document.activeElement as HTMLElement);
+      if (current < 0 && !target.closest('[role^="menuitem"]')) return;
       const next = current < 0 ? event.shiftKey ? items.length - 1 : 0
         : (current + (event.shiftKey ? -1 : 1) + items.length) % items.length;
       items[next].focus({ preventScroll: true });
@@ -211,7 +301,8 @@ export const ModelSelector: React.FC<ModelSelectorProps> = ({
     }
     if ((event.target as HTMLElement).matches('input[type="range"], input[type="search"]') &&
         ["Home", "End"].includes(event.key)) return;
-    if ((event.target as HTMLElement).matches('input[type="range"]')) return;
+    if ((event.target as HTMLElement).matches('input[type="range"]') &&
+        !["ArrowDown", "ArrowUp"].includes(event.key)) return;
     if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
     const buttons = Array.from(menuRef.current?.querySelectorAll<HTMLElement>("button:not(:disabled), input:not(:disabled)") || []);
     if (!buttons.length) return;
@@ -254,7 +345,7 @@ export const ModelSelector: React.FC<ModelSelectorProps> = ({
           </>
         )}
       </button>
-      {!open && selectionError && <span role="alert">{selectionError}</span>}
+      {!open && selectionError && <span role="alert" className="model-selector-error-popover">{selectionError}</span>}
       {!open && selectionPending && <span className="sr-only" role="status">正在更新模型配置…</span>}
 
       {open && (
@@ -268,15 +359,15 @@ export const ModelSelector: React.FC<ModelSelectorProps> = ({
           aria-busy={selectionPending}
           data-model-picker-view={recentOpen ? "recent" : view}
         >
-          {selectionPending && <div role="status">正在更新模型配置…</div>}
-          {selectionError && <div role="alert">{selectionError}</div>}
-          {activeDisabledReason && <div role="status">{activeDisabledReason}</div>}
-          {modelsLoading && <div role="status">正在加载模型…</div>}
-          {modelsError && <div role="alert">
-            {modelsError}
-            <button type="button" disabled={modelsLoading} onClick={onRefreshModels}>重新读取</button>
+          {selectionPending && <div className="model-selector-status" role="status">正在更新模型配置…</div>}
+          {selectionError && <div className="model-selector-alert" role="alert">{selectionError}</div>}
+          {activeDisabledReason && <div className="model-selector-status" role="status">{activeDisabledReason}</div>}
+          {modelsLoading && <div className="model-selector-status" role="status">正在加载模型…</div>}
+          {modelsError && <div className="model-selector-alert" role="alert">
+            <span>{modelsError}</span>
+            <button type="button" className="model-selector-retry-btn" disabled={modelsLoading} onClick={onRefreshModels}>重新读取</button>
           </div>}
-          {!modelsLoading && !modelsError && visibleModels.length === 0 && <div role="status">暂无可用模型</div>}
+          {!modelsLoading && !modelsError && visibleModels.length === 0 && <div className="model-selector-status" role="status">暂无可用模型</div>}
           {recentOpen ? (
             <>
               <input type="search" className="model-search" aria-label="搜索模型" placeholder="搜索模型" value={query}
@@ -325,16 +416,37 @@ export const ModelSelector: React.FC<ModelSelectorProps> = ({
                     max={Math.max(0, supportedEfforts.length - 1)}
                     step={1}
                     value={activeEffortIndex}
-                    disabled={unavailable || !!activeDisabledReason || supportedEfforts.length < 2}
+                    disabled={sliderDisabled}
                     aria-valuetext={activeEffort
                       ? `${EFFORT_LABELS[activeEffort.reasoningEffort] || activeEffort.reasoningEffort}，第 ${activeEffortIndex + 1} 项，共 ${supportedEfforts.length} 项。${activeEffort.description || ""}`
                       : "当前模型没有可用推理档位"}
                     style={{ "--slider-progress": progress } as React.CSSProperties}
+                    onFocus={() => setSliderState((prev) => ({ focused: true, dragging: typeof prev === "object" && prev ? prev.dragging : false }))}
+                    onBlur={() => {
+                      setSliderState({ focused: false, dragging: false });
+                      flushStagedEffort();
+                    }}
+                    onPointerDown={() => {
+                      draggingRef.current = true;
+                      setSliderState((prev) => ({ focused: typeof prev === "object" && prev ? prev.focused : false, dragging: true }));
+                    }}
+                    onPointerCancel={() => {
+                      draggingRef.current = false;
+                      pendingCommitRef.current = null;
+                      setStagedEffort(null);
+                      setSliderState((prev) => ({ focused: typeof prev === "object" && prev ? prev.focused : false, dragging: false }));
+                    }}
+                    onPointerUp={() => {
+                      if (!draggingRef.current) return;
+                      setSliderState((prev) => ({ focused: typeof prev === "object" && prev ? prev.focused : false, dragging: false }));
+                      flushStagedEffort();
+                    }}
                     onChange={(event) => {
                       const effort = supportedEfforts[Number(event.target.value)];
-                      if (effort) {
-                        if (onSelectConfiguration) onSelectConfiguration({ ...currentConfiguration, reasoningEffort: effort.reasoningEffort });
-                        else onSelectReasoningEffort(effort.reasoningEffort);
+                      if (!effort) return;
+                      setStagedEffort({ modelKey: activeModelKey, effort: effort.reasoningEffort });
+                      if (!draggingRef.current) {
+                        commitOrQueueEffort(effort.reasoningEffort);
                       }
                     }}
                   />
@@ -359,7 +471,25 @@ export const ModelSelector: React.FC<ModelSelectorProps> = ({
             </>
           ) : (
             <>
-              <div className="model-list-heading">选择模型</div>
+              <div className="model-list-header">
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="model-list-back"
+                  aria-label="返回"
+                  onClick={() => {
+                    setView("compact");
+                    requestAnimationFrame(() => {
+                      const compactBtn = menuRef.current?.querySelector<HTMLButtonElement>(".model-compact-current");
+                      (compactBtn ?? menuRef.current)?.focus({ preventScroll: true });
+                    });
+                  }}
+                >
+                  <ArrowLeftIcon size={13} />
+                  <span>返回</span>
+                </button>
+                <div className="model-list-heading">选择模型</div>
+              </div>
               {defaultModel && (
                 <button
                   type="button"

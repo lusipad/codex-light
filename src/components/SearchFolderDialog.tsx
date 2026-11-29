@@ -19,6 +19,7 @@ function folderLocation(value: string, editing: boolean) {
 export function SearchFolderDialog({ initialPath, onClose }: { initialPath?: string; onClose: (path?: string) => void }) {
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const entriesRef = useRef<HTMLDivElement | null>(null);
   const composingRef = useRef(false);
   const [value, setValue] = useState(initialPath ?? "");
   const [editing, setEditing] = useState(false);
@@ -31,7 +32,8 @@ export function SearchFolderDialog({ initialPath, onClose }: { initialPath?: str
   const current = listing?.directory === directory ? listing : undefined;
   const rows = current?.entries?.filter(entry => entry.name.toLocaleLowerCase().startsWith((location?.prefix ?? "").toLocaleLowerCase())) ?? [];
   const exact = location?.prefix && rows.find(row => row.name.toLocaleLowerCase() === location.prefix.toLocaleLowerCase());
-  const confirmed = exact ? exact.path : !editing && selection && current?.entries ? current.path : undefined;
+  const typedDirectory = editing && !location?.prefix && Boolean(current?.entries) ? current?.path : undefined;
+  const confirmed = exact ? exact.path : typedDirectory ?? (!editing && selection && current?.entries ? current.path : undefined);
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -39,6 +41,11 @@ export function SearchFolderDialog({ initialPath, onClose }: { initialPath?: str
     inputRef.current?.focus();
     return () => { if (dialog?.open) dialog.close(); };
   }, []);
+
+  useEffect(() => {
+    if (activeIndex < 0) return;
+    entriesRef.current?.querySelector<HTMLElement>(`[id="search-folder-option-${activeIndex}"]`)?.scrollIntoView({ block: "nearest" });
+  }, [activeIndex]);
 
   useEffect(() => {
     if (initialPath) return;
@@ -72,7 +79,13 @@ export function SearchFolderDialog({ initialPath, onClose }: { initialPath?: str
 
   return <dialog ref={dialogRef} className="search-folder-dialog" aria-label="选择要搜索的文件夹"
     onCancel={event => { event.preventDefault(); if (!composingRef.current) onClose(); }}
-    onClick={event => { if (event.target === event.currentTarget) onClose(); }}
+    onMouseDown={event => {
+      if (event.target !== event.currentTarget) return;
+      const rect = event.currentTarget.getBoundingClientRect();
+      if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) {
+        if (!composingRef.current) onClose();
+      }
+    }}
     onKeyDown={event => {
       event.stopPropagation();
       if (event.nativeEvent.isComposing || event.keyCode === 229) return;
@@ -100,7 +113,7 @@ export function SearchFolderDialog({ initialPath, onClose }: { initialPath?: str
       </div>
       {!editing && !selection && current?.entries && current.path && <button type="button" className="search-folder-current"
         onClick={() => setSelection(current.path)}>选择当前文件夹</button>}
-      <div className="search-folder-entries" id="search-folder-entries" role="listbox" aria-label="文件夹">
+      <div ref={entriesRef} className="search-folder-entries" id="search-folder-entries" role="listbox" aria-label="文件夹">
         {rows.map((row, index) => <button key={row.path} id={`search-folder-option-${index}`} type="button" role="option"
           aria-selected={index === activeIndex} onClick={() => browse(row.path)}><Folder size={16} />{row.name}</button>)}
         {!rows.length && <span role="status">{!location ? (homeError ? "无法加载此文件夹" : "输入完整文件夹路径以进行浏览")

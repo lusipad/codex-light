@@ -121,8 +121,8 @@ export const ComposerAutocomplete: React.FC<ComposerAutocompleteProps> = ({
   selectedIndex,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
-
-
+  const activeRowRef = useRef<HTMLDivElement>(null);
+  const safeIndex = items.length > 0 ? Math.min(Math.max(0, selectedIndex), items.length - 1) : 0;
 
   useEffect(() => {
     function handleClickOutside(event: MouseEvent) {
@@ -137,17 +137,28 @@ export const ComposerAutocomplete: React.FC<ComposerAutocompleteProps> = ({
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, [onClose]);
 
+  useEffect(() => {
+    if (items.length === 0) return;
+    activeRowRef.current?.scrollIntoView?.({ block: "nearest" });
+  }, [safeIndex, items.length]);
+
   if (items.length === 0) return null;
 
-  const safeIndex = Math.min(Math.max(0, selectedIndex), items.length - 1);
-
   return (
-    <div className="composer-autocomplete-overlay" ref={containerRef}>
+    <div
+      className="composer-autocomplete-overlay"
+      ref={containerRef}
+      role="listbox"
+      aria-label="自动补全建议"
+    >
       {items.map((item, idx) => {
         const isSelected = idx === safeIndex;
         return (
           <div
             key={item.id}
+            ref={isSelected ? activeRowRef : undefined}
+            role="option"
+            aria-selected={isSelected}
             className={`autocomplete-row ${isSelected ? "active" : ""}`}
             onMouseDown={(e) => {
               e.preventDefault();
