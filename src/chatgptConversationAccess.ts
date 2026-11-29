@@ -46,16 +46,31 @@ async function confirmIdentity(identity: ServiceIdentity, signal: AbortSignal): 
 }
 
 function selectedPlan(body: unknown, identity: ServiceIdentity): string | null {
-  if (!object(body) || !object(body.accounts) || !Array.isArray(body.account_ordering)
+  if (!object(body) || !Array.isArray(body.account_ordering)
     || body.account_ordering.some(key => typeof key !== "string")) throw Error("Chat 账号清单不完整，请重试。");
-  // Gy follows ordering keys; they need not equal account_id. Member role,
-  // is_zdr and account_user_id are not inputs to this capability policy.
+  if (object(body.accounts)) {
+    // Gy follows ordering keys; they need not equal account_id. Member role,
+    // is_zdr and account_user_id are not inputs to this capability policy.
+    for (const key of body.account_ordering) {
+      const entry: unknown = body.accounts[key];
+      if (!object(entry) || !object(entry.account) || entry.account.account_id !== identity.accountId
+        || entry.can_access_with_session === false || entry.account.is_deactivated) continue;
+      if (typeof entry.account.plan_type !== "string" || !entry.account.plan_type) throw Error("Chat 账号计划尚未确认，请重试。");
+      return entry.account.plan_type;
+    }
+    return null;
+  }
+  if (!Array.isArray(body.accounts)) throw Error("Chat 账号清单不完整，请重试。");
+  const byId = new Map<string, Record<string, unknown>>();
+  for (const row of body.accounts) {
+    if (!object(row) || typeof row.id !== "string" || !row.id) throw Error("Chat 账号清单不完整，请重试。");
+    byId.set(row.id, row);
+  }
   for (const key of body.account_ordering) {
-    const entry: unknown = body.accounts[key];
-    if (!object(entry) || !object(entry.account) || entry.account.account_id !== identity.accountId
-      || entry.can_access_with_session === false || entry.account.is_deactivated) continue;
-    if (typeof entry.account.plan_type !== "string" || !entry.account.plan_type) throw Error("Chat 账号计划尚未确认，请重试。");
-    return entry.account.plan_type;
+    const row = byId.get(key);
+    if (!row || row.id !== identity.accountId || row.can_access_with_session === false || row.is_deactivated) continue;
+    if (typeof row.plan_type !== "string" || !row.plan_type) throw Error("Chat 账号计划尚未确认，请重试。");
+    return row.plan_type;
   }
   return null;
 }

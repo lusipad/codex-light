@@ -36,9 +36,21 @@ export async function readGptsAccess(signal: AbortSignal): Promise<GptsAccess> {
   signal.throwIfAborted();
   if (!object(auth) || auth.account?.type !== "chatgpt" || auth.workspaceRouting?.chatgptAccountId !== identity.accountId)
     throw Error("无法确认当前 GPT 账号。");
-  if (!object(accounts) || !Array.isArray(accounts.account_ordering) || !accounts.account_ordering.includes(identity.accountId)
-    || !object(accounts.accounts) || !object(accounts.accounts[identity.accountId])) throw Error("无法确认 GPT 账号信息。");
-  const entry = accounts.accounts[identity.accountId], account = entry.account;
+  if (!object(accounts) || !Array.isArray(accounts.account_ordering) || !accounts.account_ordering.includes(identity.accountId))
+    throw Error("无法确认 GPT 账号信息。");
+  let entry: Record<string, any> | null = null;
+  let account: Record<string, any> | null = null;
+  if (object(accounts.accounts) && object(accounts.accounts[identity.accountId])) {
+    entry = accounts.accounts[identity.accountId];
+    account = entry?.account ?? null;
+  } else if (Array.isArray(accounts.accounts)) {
+    const row = accounts.accounts.find((item: unknown) => object(item) && item.id === identity.accountId);
+    if (object(row)) {
+      entry = row;
+      account = { ...row, account_id: row.id };
+    }
+  }
+  if (!entry) throw Error("无法确认 GPT 账号信息。");
   if (!object(account) || account.account_id !== identity.accountId || !["personal", "workspace"].includes(account.structure)
     || typeof account.plan_type !== "string" || typeof account.account_user_id !== "string" || !account.account_user_id
     || typeof account.account_user_role !== "string" || typeof account.is_zdr !== "boolean"

@@ -3813,12 +3813,25 @@ fn wham_usage_identity(body: &Value, identity: &ServiceIdentity) -> ServiceResul
 }
 
 fn wham_usage_personal_account(body: &Value, identity: &ServiceIdentity) -> bool {
-    let Some(entry) = body.get("accounts").and_then(Value::as_object).and_then(|accounts| accounts.get(&identity.account_id)) else { return false; };
-    let Some(account) = entry.get("account").and_then(Value::as_object) else { return false; };
-    account.get("account_id").and_then(Value::as_str) == Some(identity.account_id.as_str()) &&
+    if let Some(entry) = body.get("accounts").and_then(Value::as_object).and_then(|accounts| accounts.get(&identity.account_id)) {
+        let Some(account) = entry.get("account").and_then(Value::as_object) else { return false; };
+        return account.get("account_id").and_then(Value::as_str) == Some(identity.account_id.as_str()) &&
+            account.get("structure").and_then(Value::as_str) == Some("personal") &&
+            account.get("is_deactivated") != Some(&Value::Bool(true)) &&
+            entry.get("can_access_with_session") != Some(&Value::Bool(false));
+    }
+    let Some(accounts) = body.get("accounts").and_then(Value::as_array) else { return false; };
+    let Some(ordering) = body.get("account_ordering").and_then(Value::as_array) else { return false; };
+    if !ordering.iter().any(|id| id.as_str() == Some(identity.account_id.as_str())) { return false; }
+    let Some(account) = accounts.iter().filter_map(Value::as_object).find(|row| row.get("id").and_then(Value::as_str) == Some(identity.account_id.as_str())) else {
+        return false;
+    };
+    let non_empty = |field: &str| account.get(field).and_then(Value::as_str).is_some_and(|v| !v.is_empty());
+    non_empty("account_user_id") && non_empty("account_user_role") && non_empty("plan_type") &&
+        account.get("is_zdr").is_some_and(Value::is_boolean) &&
         account.get("structure").and_then(Value::as_str) == Some("personal") &&
         account.get("is_deactivated") != Some(&Value::Bool(true)) &&
-        entry.get("can_access_with_session") != Some(&Value::Bool(false))
+        account.get("can_access_with_session") != Some(&Value::Bool(false))
 }
 
 // early-bootstrap-339 hT: a workspace IP refusal is not an expired-token response.

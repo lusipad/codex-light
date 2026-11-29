@@ -1080,8 +1080,10 @@ fn share_system_version() -> Option<String> {
         #[cfg(windows)]
         let output = {
             use std::os::windows::process::CommandExt;
-            let command = std::path::PathBuf::from(std::env::var_os("SystemRoot")?)
-                .join("System32/cmd.exe");
+            let command = std::env::var_os("SystemRoot")
+                .map(|root| std::path::PathBuf::from(root).join("System32").join("cmd.exe"))
+                .or_else(|| std::env::var_os("ComSpec").map(std::path::PathBuf::from))
+                .unwrap_or_else(|| std::path::PathBuf::from(r"C:\Windows\System32\cmd.exe"));
             std::process::Command::new(command).args(["/d", "/c", "ver"])
                 .creation_flags(0x08000000).output().ok()?
         };
@@ -1883,7 +1885,14 @@ fn open_help_link(target: String) -> Result<(), String> {
 
 #[cfg(test)]
 mod help_link_tests {
-    use super::help_link_command;
+    use super::{help_link_command, share_system_version};
+
+    #[test]
+    fn share_system_version_resolves_non_empty_on_host() {
+        let version = share_system_version().expect("host system version must resolve");
+        assert!(!version.trim().is_empty());
+        assert!(!version.chars().any(char::is_control));
+    }
 
     #[test]
     fn rejects_arbitrary_urls_paths_and_shell_arguments() {

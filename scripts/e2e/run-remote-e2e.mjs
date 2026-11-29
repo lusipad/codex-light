@@ -1266,7 +1266,24 @@ try {
     }
 
     if (chatgptIdentity && profile) {
-      for (const op of ["cloud_workspace_settings", "cloud_github_default", "cloud_github_links"]) {
+      const isPersonalPlanBranch = access.raw?.gateEvidence === "personal-plan-branch";
+      if (isPersonalPlanBranch) {
+        probes.push({
+          probe: "cloud_workspace_settings",
+          command: "chatgpt_service_read",
+          ok: true,
+          skipped: true,
+          reason: "personal-plan-branch (workspace settings API applies only to non-personal workspace plans)",
+        });
+        console.log("PASS  [S1:cloud-environments] cloud_workspace_settings (skipped: personal-plan-branch)");
+      } else {
+        probes.push((await runProbe(
+          cdp, "cloud-environments", "cloud_workspace_settings", "chatgpt_service_read",
+          { request: { ...baseReq(), operation: "cloud_workspace_settings", params: {} } },
+          { allowPolicyGate: true },
+        )).entry);
+      }
+      for (const op of ["cloud_github_default", "cloud_github_links"]) {
         probes.push((await runProbe(
           cdp, "cloud-environments", op, "chatgpt_service_read",
           { request: { ...baseReq(), operation: op, params: {} } },

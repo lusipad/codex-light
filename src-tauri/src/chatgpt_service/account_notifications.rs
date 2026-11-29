@@ -236,30 +236,61 @@ fn notification_plan(plan: &str) -> bool {
 
 fn notification_personal_account(body: &Value, identity: &ServiceIdentity) -> ServiceResult<bool> {
     let invalid = || failure("notifications_account_unavailable", "Account membership unavailable");
-    // /wham/accounts/check raw inventory, before official h_t normalization.
-    let accounts = body.get("accounts").and_then(Value::as_object).ok_or_else(invalid)?;
     let ordering = body.get("account_ordering").and_then(Value::as_array).ok_or_else(invalid)?;
     let mut ids = std::collections::HashSet::new();
-    let mut selected = None;
     for key in ordering {
         let key = key.as_str().filter(|key| !key.is_empty()).ok_or_else(invalid)?;
         if !ids.insert(key) { return Err(invalid()); }
-        let entry = accounts.get(key).ok_or_else(invalid)?;
-        let account = entry.get("account").and_then(Value::as_object).ok_or_else(invalid)?;
+    }
+    // Support both raw map (/accounts/check/v4) and live flat array (/wham/accounts/check).
+    if let Some(accounts) = body.get("accounts").and_then(Value::as_object) {
+        let mut selected = None;
+        for key in ordering {
+            let key = key.as_str().ok_or_else(invalid)?;
+            let entry = accounts.get(key).ok_or_else(invalid)?;
+            let account = entry.get("account").and_then(Value::as_object).ok_or_else(invalid)?;
+            let string = |field| account.get(field).and_then(Value::as_str).filter(|value| !value.is_empty()).ok_or_else(invalid);
+            let account_id = string("account_id")?;
+            string("account_user_id")?; string("account_user_role")?;
+            let structure = string("structure")?;
+            let plan = string("plan_type")?;
+            if !account.get("is_zdr").is_some_and(Value::is_boolean) { return Err(invalid()); }
+            if entry.get("can_access_with_session").is_some_and(|value| !value.is_null() && !value.is_boolean()) ||
+                account.get("is_deactivated").is_some_and(|value| !value.is_null() && !value.is_boolean()) {
+                return Err(invalid());
+            }
+            if key == identity.account_id || account_id == identity.account_id {
+                if key != identity.account_id || account_id != identity.account_id || selected.is_some() { return Err(invalid()); }
+                selected = Some(structure == "personal" && notification_plan(plan) &&
+                    account.get("is_deactivated") != Some(&Value::Bool(true)) && entry.get("can_access_with_session") != Some(&Value::Bool(false)));
+            }
+        }
+        return Ok(selected.unwrap_or(false));
+    }
+    let accounts = body.get("accounts").and_then(Value::as_array).ok_or_else(invalid)?;
+    let mut by_id = std::collections::HashMap::new();
+    for row in accounts {
+        let account = row.as_object().ok_or_else(invalid)?;
         let string = |field| account.get(field).and_then(Value::as_str).filter(|value| !value.is_empty()).ok_or_else(invalid);
-        let account_id = string("account_id")?;
+        let id = string("id")?;
         string("account_user_id")?; string("account_user_role")?;
         let structure = string("structure")?;
         let plan = string("plan_type")?;
         if !account.get("is_zdr").is_some_and(Value::is_boolean) { return Err(invalid()); }
-        if entry.get("can_access_with_session").is_some_and(|value| !value.is_null() && !value.is_boolean()) ||
+        if account.get("can_access_with_session").is_some_and(|value| !value.is_null() && !value.is_boolean()) ||
             account.get("is_deactivated").is_some_and(|value| !value.is_null() && !value.is_boolean()) {
             return Err(invalid());
         }
-        if key == identity.account_id || account_id == identity.account_id {
-            if key != identity.account_id || account_id != identity.account_id || selected.is_some() { return Err(invalid()); }
+        if by_id.insert(id, (structure, plan, account)).is_some() { return Err(invalid()); }
+    }
+    let mut selected = None;
+    for key in ordering {
+        let key = key.as_str().ok_or_else(invalid)?;
+        let &(structure, plan, account) = by_id.get(key).ok_or_else(invalid)?;
+        if key == identity.account_id {
+            if selected.is_some() { return Err(invalid()); }
             selected = Some(structure == "personal" && notification_plan(plan) &&
-                account.get("is_deactivated") != Some(&Value::Bool(true)) && entry.get("can_access_with_session") != Some(&Value::Bool(false)));
+                account.get("is_deactivated") != Some(&Value::Bool(true)) && account.get("can_access_with_session") != Some(&Value::Bool(false)));
         }
     }
     Ok(selected.unwrap_or(false))
@@ -396,7 +427,23 @@ mod tests {
         }
         let mut denied=inventory(); denied["accounts"]["notification-account"]["can_access_with_session"]=json!(false);
         assert!(!notification_personal_account(&denied,&identity()).unwrap());
-        for raw in [json!({"accounts":[]}),json!({"account_ordering":["notification-account","notification-account"],"accounts":inventory()["accounts"]}),
+        let normalized_array = json!({
+            "account_ordering": ["notification-account"],
+            "accounts": [{
+                "id": "notification-account",
+                "account_user_id": "membership-not-user-id",
+                "account_user_role": "account-owner",
+                "structure": "personal",
+                "plan_type": "prolite",
+                "is_zdr": false,
+                "is_openai_internal": false,
+                "can_access_with_session": true,
+                "is_deactivated": false
+            }]
+        });
+        assert!(notification_personal_account(&normalized_array, &identity()).unwrap());
+        for raw in [json!({"accounts":[]}),json!({"account_ordering":["notification-account"],"accounts":[]}),
+            json!({"account_ordering":["notification-account","notification-account"],"accounts":inventory()["accounts"]}),
             json!({"account_ordering":["notification-account"],"accounts":{"notification-account":{"account":{"structure":"personal"}}}})] {
             assert_eq!(notification_personal_account(&raw,&identity()).err().unwrap().code,"notifications_account_unavailable");
         }
