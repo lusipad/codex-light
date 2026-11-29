@@ -1,11 +1,16 @@
 import { useEffect, useRef, useState } from "react";
 import { tauriInvoke } from "./bridge";
 
+export type GitPullRequestMergeMethod = "merge" | "squash";
+export type ReviewDelivery = "inline" | "detached";
+
 export const GIT_DEFAULTS = {
   "git-branch-prefix": "codex/",
   "git-review-mode": "full" as "full" | "last-turn-only",
+  "git-pull-request-merge-method": "merge" as GitPullRequestMergeMethod,
   "git-always-force-push": false,
   "git-create-pull-request-as-draft": true,
+  "reviewDelivery": "inline" as ReviewDelivery,
   "git-commit-instructions": "",
   "git-pr-instructions": "",
 };
@@ -17,8 +22,39 @@ const isTextGitKey = (key: GitKey): key is "git-branch-prefix" | "git-commit-ins
 
 export function normalizeGitPreference<K extends GitKey>(key: K, value: unknown): GitPreferences[K] {
   if (key === "git-review-mode") return (value === "last-turn-only" ? value : "full") as GitPreferences[K];
+  if (key === "git-pull-request-merge-method") return (value === "squash" ? value : "merge") as GitPreferences[K];
+  if (key === "reviewDelivery") return (value === "detached" ? value : "inline") as GitPreferences[K];
   if (isTextGitKey(key)) return (typeof value === "string" ? value : GIT_DEFAULTS[key]) as GitPreferences[K];
   return (typeof value === "boolean" ? value : GIT_DEFAULTS[key]) as GitPreferences[K];
+}
+
+export async function readGitPreference<K extends GitKey>(key: K): Promise<GitPreferences[K]> {
+  return normalizeGitPreference(key, await tauriInvoke("desktop_state_get", { key }));
+}
+
+export function readPullRequestMergeMethod(): Promise<GitPullRequestMergeMethod> {
+  return readGitPreference("git-pull-request-merge-method");
+}
+
+export function readReviewDelivery(): Promise<ReviewDelivery> {
+  return readGitPreference("reviewDelivery");
+}
+
+export function resolvePullRequestMergeMethod(
+  preferences: Pick<GitPreferences, "git-pull-request-merge-method">,
+  allowedMethods?: readonly string[] | null,
+): GitPullRequestMergeMethod {
+  const preferred = normalizeGitPreference("git-pull-request-merge-method", preferences["git-pull-request-merge-method"]);
+  if (!allowedMethods || allowedMethods.length === 0 || allowedMethods.includes(preferred)) return preferred;
+  if (allowedMethods.includes("merge")) return "merge";
+  if (allowedMethods.includes("squash")) return "squash";
+  return preferred;
+}
+
+export function resolveReviewDelivery(
+  preferences: Pick<GitPreferences, "reviewDelivery">,
+): ReviewDelivery {
+  return normalizeGitPreference("reviewDelivery", preferences["reviewDelivery"]);
 }
 
 export function useGitPreferences() {

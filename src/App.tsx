@@ -115,6 +115,7 @@ import {
   ArchiveDeleteResult,
   AttachedFileItem,
   CodexConfigOverview,
+  ConfirmBeforeCloseMode,
   DirectoryEntryItem,
   GitStatusInfo,
   InboxNotificationItem,
@@ -213,6 +214,42 @@ type ProjectArchiveUndo = { thread: ThreadSummary; pinPlacement: { beforeThreadI
 const ACTIVITY_PRIORITY_KEY = "sidebar-priority-show-priority-v1";
 const ACTIVITY_PINNED_KEY = "sidebar-priority-show-pinned-v1";
 const ACTIVITY_SCHEDULED_KEY = "sidebar-priority-show-scheduled-v1";
+const LOCALE_OVERRIDE_KEY = "localeOverride";
+const CONFIRM_BEFORE_CLOSE_KEY = "confirm-before-close";
+const DEFAULT_WORKSPACE_FULL_VIEW_KEY = "default-workspace-full-view";
+
+function normalizeLocaleOverride(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  if (!trimmed || trimmed.toLowerCase() === "auto") return null;
+  const hyphenated = trimmed.replace(/_/g, "-");
+  if (hyphenated.toLowerCase() === "en") return "en-US";
+  try {
+    return Intl.getCanonicalLocales(hyphenated)[0] ?? hyphenated;
+  } catch {
+    return hyphenated;
+  }
+}
+
+function resolveDocumentLocale(override: string | null): { lang: string; dir: "ltr" | "rtl" } {
+  const raw = override ?? (typeof navigator !== "undefined" && navigator.language ? navigator.language : "zh-CN");
+  let lang = raw.trim() || "zh-CN";
+  try {
+    lang = Intl.getCanonicalLocales(lang.replace(/_/g, "-"))[0] ?? lang;
+  } catch {
+    // keep raw BCP-47 fallback
+  }
+  const baseLang = lang.split("-")[0]?.toLowerCase() ?? "";
+  const dir: "ltr" | "rtl" = ["ar", "fa", "he", "ur"].includes(baseLang) ? "rtl" : "ltr";
+  return { lang, dir };
+}
+
+function normalizeConfirmBeforeClose(value: unknown): ConfirmBeforeCloseMode {
+  if (value === "never" || value === "keyboardOnly" || value === "always") return value;
+  if (value === true) return "always";
+  if (value === false) return "never";
+  return "keyboardOnly";
+}
 
 /** Reasoning items carry `summary[]` + `content[]` (and streamed text). */
 function selectedFileSearchText(): string | undefined {
@@ -929,6 +966,27 @@ export const App: React.FC = () => {
   const [contextUsageSaving, setContextUsageSaving] = useState(true);
   const [contextUsageError, setContextUsageError] = useState("");
   const contextUsagePendingRef = useRef(true);
+  const [appLocaleOverride, setAppLocaleOverride] = useState<string | null>(null);
+  const [appLocaleSaving, setAppLocaleSaving] = useState(true);
+  const [appLocaleError, setAppLocaleError] = useState("");
+  const appLocalePendingRef = useRef(true);
+  const [confirmBeforeClose, setConfirmBeforeClose] = useState<ConfirmBeforeCloseMode>("keyboardOnly");
+  const [confirmBeforeCloseSaving, setConfirmBeforeCloseSaving] = useState(true);
+  const [confirmBeforeCloseError, setConfirmBeforeCloseError] = useState("");
+  const confirmBeforeClosePendingRef = useRef(true);
+  const confirmBeforeCloseRef = useRef<ConfirmBeforeCloseMode>("keyboardOnly");
+  confirmBeforeCloseRef.current = confirmBeforeClose;
+  const [windowCloseConfirmOpen, setWindowCloseConfirmOpen] = useState(false);
+  const [windowCloseDontAskAgain, setWindowCloseDontAskAgain] = useState(false);
+  const [windowCloseSubmitting, setWindowCloseSubmitting] = useState(false);
+  const allowWindowCloseRef = useRef(false);
+  const [defaultWorkspaceFullView, setDefaultWorkspaceFullView] = useState(false);
+  const [defaultWorkspaceFullViewReady, setDefaultWorkspaceFullViewReady] = useState(false);
+  const [defaultWorkspaceFullViewSaving, setDefaultWorkspaceFullViewSaving] = useState(true);
+  const [defaultWorkspaceFullViewError, setDefaultWorkspaceFullViewError] = useState("");
+  const defaultWorkspaceFullViewPendingRef = useRef(true);
+  const [workbenchChatSession, setWorkbenchChatSession] = useState(0);
+  const appliedFullViewSessionRef = useRef(-1);
   const [reviewLastResult, setReviewLastResult] = useState<string | null>(null);
   const [reviewRuns, setReviewRuns] = useState<ReviewRun[]>([]);
   const [selectedReviewFinding, setSelectedReviewFinding] = useState<ModelReviewComment | null>(null);
@@ -2546,6 +2604,231 @@ export const App: React.FC = () => {
 
   useEffect(() => {
     let cancelled = false;
+    tauriInvoke("desktop_state_get", { key: LOCALE_OVERRIDE_KEY }).then(value => {
+      if (!cancelled) setAppLocaleOverride(normalizeLocaleOverride(value));
+    }).catch(() => {
+      if (!cancelled) setAppLocaleError("无法读取应用语言设置");
+    }).finally(() => {
+      if (cancelled) return;
+      appLocalePendingRef.current = false;
+      setAppLocaleSaving(false);
+    });
+    return () => { cancelled = true; };
+  }, []);
+
+  useEffect(() => {
+    const resolved = resolveDocumentLocale(appLocaleOverride);
+    document.documentElement.lang = resolved.lang;
+    document.documentElement.dir = resolved.dir;
+    if (appLocaleOverride) {
+      document.documentElement.dataset.localeOverride = appLocaleOverride;
+    } else {
+      delete document.documentElement.dataset.localeOverride;
+    }
+  }, [appLocaleOverride]);
+
+  const handleSetAppLocaleOverride = useCallback(async (value: string | null) => {
+    const normalized = normalizeLocaleOverride(value);
+    if (appLocalePendingRef.current || (normalized === appLocaleOverride && !appLocaleError)) return;
+    appLocalePendingRef.current = true;
+    setAppLocaleSaving(true);
+    setAppLocaleError("");
+    try {
+      await tauriInvoke("desktop_state_set", { key: LOCALE_OVERRIDE_KEY, value: normalized });
+      const saved = await tauriInvoke("desktop_state_get", { key: LOCALE_OVERRIDE_KEY });
+      if (normalizeLocaleOverride(saved) !== normalized) throw new Error("保存后读回不一致");
+      setAppLocaleOverride(normalized);
+    } catch (error) {
+      setAppLocaleError(`无法保存应用语言设置：${String(error)}`);
+    } finally {
+      appLocalePendingRef.current = false;
+      setAppLocaleSaving(false);
+    }
+  }, [appLocaleOverride, appLocaleError]);
+
+  useEffect(() => {
+    let cancelled = false;
+    tauriInvoke("desktop_state_get", { key: CONFIRM_BEFORE_CLOSE_KEY }).then(value => {
+      if (!cancelled) {
+        const normalized = normalizeConfirmBeforeClose(value);
+        confirmBeforeCloseRef.current = normalized;
+        setConfirmBeforeClose(normalized);
+      }
+    }).catch(() => {
+      if (!cancelled) setConfirmBeforeCloseError("无法读取窗口关闭偏好设置");
+    }).finally(() => {
+      if (cancelled) return;
+      confirmBeforeClosePendingRef.current = false;
+      setConfirmBeforeCloseSaving(false);
+    });
+    return () => { cancelled = true; };
+  }, []);
+
+  const handleSetConfirmBeforeClose = useCallback(async (value: ConfirmBeforeCloseMode) => {
+    const normalized = normalizeConfirmBeforeClose(value);
+    if (confirmBeforeClosePendingRef.current || (normalized === confirmBeforeClose && !confirmBeforeCloseError)) return;
+    confirmBeforeClosePendingRef.current = true;
+    setConfirmBeforeCloseSaving(true);
+    setConfirmBeforeCloseError("");
+    try {
+      await tauriInvoke("desktop_state_set", { key: CONFIRM_BEFORE_CLOSE_KEY, value: normalized });
+      const saved = await tauriInvoke("desktop_state_get", { key: CONFIRM_BEFORE_CLOSE_KEY });
+      if (normalizeConfirmBeforeClose(saved) !== normalized) throw new Error("保存后读回不一致");
+      confirmBeforeCloseRef.current = normalized;
+      setConfirmBeforeClose(normalized);
+    } catch {
+      setConfirmBeforeCloseError("无法保存窗口关闭偏好设置");
+    } finally {
+      confirmBeforeClosePendingRef.current = false;
+      setConfirmBeforeCloseSaving(false);
+    }
+  }, [confirmBeforeClose, confirmBeforeCloseError]);
+
+  const handleConfirmWindowClose = useCallback(async () => {
+    if (windowCloseSubmitting) return;
+    setWindowCloseSubmitting(true);
+    try {
+      if (windowCloseDontAskAgain) {
+        try {
+          await tauriInvoke("desktop_state_set", { key: CONFIRM_BEFORE_CLOSE_KEY, value: "never" });
+          confirmBeforeCloseRef.current = "never";
+          setConfirmBeforeClose("never");
+          setConfirmBeforeCloseError("");
+        } catch {
+          // Do not block closing the window if persisting "do not ask again" fails.
+        }
+      }
+      setWindowCloseConfirmOpen(false);
+      if (isTauriRuntime()) {
+        allowWindowCloseRef.current = true;
+        try {
+          const { getCurrentWindow } = await import("@tauri-apps/api/window");
+          await getCurrentWindow().close();
+        } catch (error) {
+          allowWindowCloseRef.current = false;
+          showAppToast(`无法关闭窗口：${String(error)}`, "error");
+        }
+      }
+    } finally {
+      setWindowCloseSubmitting(false);
+    }
+  }, [windowCloseDontAskAgain, windowCloseSubmitting, showAppToast]);
+
+  useEffect(() => {
+    if (!isTauriRuntime() || isQuickChatWindow) return;
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+    void import("@tauri-apps/api/window").then(async ({ getCurrentWindow }) => {
+      if (disposed) return;
+      const stop = await getCurrentWindow().onCloseRequested((event) => {
+        if (allowWindowCloseRef.current) return;
+        if (confirmBeforeCloseRef.current === "always") {
+          event.preventDefault();
+          setWindowCloseDontAskAgain(false);
+          setWindowCloseConfirmOpen(true);
+        }
+      });
+      if (disposed) {
+        stop();
+        return;
+      }
+      unlisten = stop;
+    }).catch(console.error);
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, [isQuickChatWindow]);
+
+  useEffect(() => {
+    if (isQuickChatWindow) return;
+    const onWindowCloseShortcut = (event: KeyboardEvent) => {
+      if (event.isComposing || event.keyCode === 229 || keyboardState.capturing.current) return;
+      if (!((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "w")) return;
+      const target = event.target as HTMLElement | null;
+      if (target?.closest?.(".xterm")) return;
+      event.preventDefault();
+      if (confirmBeforeCloseRef.current === "never") {
+        if (isTauriRuntime()) {
+          allowWindowCloseRef.current = true;
+          void import("@tauri-apps/api/window")
+            .then(({ getCurrentWindow }) => getCurrentWindow().close())
+            .catch(() => { allowWindowCloseRef.current = false; });
+        }
+        return;
+      }
+      setWindowCloseDontAskAgain(false);
+      setWindowCloseConfirmOpen(true);
+    };
+    window.addEventListener("keydown", onWindowCloseShortcut);
+    return () => window.removeEventListener("keydown", onWindowCloseShortcut);
+  }, [isQuickChatWindow, keyboardState.capturing]);
+
+  useEffect(() => {
+    if (!windowCloseConfirmOpen) return;
+    const onEscape = (event: KeyboardEvent) => {
+      if (event.isComposing || event.keyCode === 229 || windowCloseSubmitting) return;
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        setWindowCloseConfirmOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onEscape, true);
+    return () => window.removeEventListener("keydown", onEscape, true);
+  }, [windowCloseConfirmOpen, windowCloseSubmitting]);
+
+  useEffect(() => {
+    let cancelled = false;
+    tauriInvoke("desktop_state_get", { key: DEFAULT_WORKSPACE_FULL_VIEW_KEY }).then(value => {
+      if (!cancelled) setDefaultWorkspaceFullView(value === true);
+    }).catch(() => {
+      if (!cancelled) setDefaultWorkspaceFullViewError("无法读取完整视图偏好设置");
+    }).finally(() => {
+      if (cancelled) return;
+      defaultWorkspaceFullViewPendingRef.current = false;
+      setDefaultWorkspaceFullViewReady(true);
+      setDefaultWorkspaceFullViewSaving(false);
+    });
+    return () => { cancelled = true; };
+  }, []);
+
+  const handleSetDefaultWorkspaceFullView = useCallback(async (value: boolean) => {
+    if (defaultWorkspaceFullViewPendingRef.current || (value === defaultWorkspaceFullView && !defaultWorkspaceFullViewError)) return;
+    defaultWorkspaceFullViewPendingRef.current = true;
+    setDefaultWorkspaceFullViewSaving(true);
+    setDefaultWorkspaceFullViewError("");
+    try {
+      await tauriInvoke("desktop_state_set", { key: DEFAULT_WORKSPACE_FULL_VIEW_KEY, value });
+      const saved = await tauriInvoke("desktop_state_get", { key: DEFAULT_WORKSPACE_FULL_VIEW_KEY });
+      if (saved !== value) throw new Error("保存后读回不一致");
+      setDefaultWorkspaceFullView(value);
+      if (!showRightDrawer) appliedFullViewSessionRef.current = -1;
+    } catch {
+      setDefaultWorkspaceFullViewError("无法更新完整视图偏好设置");
+    } finally {
+      defaultWorkspaceFullViewPendingRef.current = false;
+      setDefaultWorkspaceFullViewSaving(false);
+    }
+  }, [defaultWorkspaceFullView, defaultWorkspaceFullViewError, showRightDrawer]);
+
+  const workbenchDrawerOpen = showRightDrawer && !isCloudChatRoute && !showThreadSchedule;
+  useLayoutEffect(() => {
+    if (!workbenchDrawerOpen || !defaultWorkspaceFullViewReady) return;
+    if (appliedFullViewSessionRef.current === workbenchChatSession) return;
+    const drawer = document.querySelector<HTMLElement>("aside.diff-drawer");
+    if (!drawer) return;
+    appliedFullViewSessionRef.current = workbenchChatSession;
+    const isCurrentlyFull = drawer.classList.contains("full-width");
+    if (defaultWorkspaceFullView && !isCurrentlyFull) {
+      drawer.querySelector<HTMLButtonElement>('.diff-drawer-actions button[title^="全屏工作台"]')?.click();
+    } else if (!defaultWorkspaceFullView && isCurrentlyFull) {
+      drawer.querySelector<HTMLButtonElement>('.diff-drawer-actions button[title^="退出全屏工作台"]')?.click();
+    }
+  }, [workbenchDrawerOpen, workbenchChatSession, defaultWorkspaceFullView, defaultWorkspaceFullViewReady]);
+
+  useEffect(() => {
+    let cancelled = false;
     tauriInvoke<unknown>("desktop_state_get", { key: BOTTOM_PANEL_LAUNCHER_KEY })
       .then(value => { if (!cancelled) setBottomPanelLauncherVisible(value !== false); })
       .catch(() => { if (!cancelled) setBottomPanelLauncherVisible(true); });
@@ -3783,6 +4066,7 @@ export const App: React.FC = () => {
         setPlanExplanation(null);
         setTurnDiffFiles([]);
         setThreadUsage(null);
+        setWorkbenchChatSession(session => session + 1);
         activeRouteRef.current = "home";
         commitActiveRoute("home");
         if (!workCapture) setComposerFocusRequest(request => request + 1);
@@ -3949,6 +4233,7 @@ export const App: React.FC = () => {
     setThreadUsage(null);
     setServerGoal(null);
     setActiveThreadId(threadId);
+    setWorkbenchChatSession(session => session + 1);
     setActiveRoute("thread");
     setActiveTurnId(null);
     setActiveThreadStatus(null);
@@ -7175,7 +7460,12 @@ export const App: React.FC = () => {
           </section>
         </div>
       )}
-      <div className="codex-app-layout" data-active-thread-id={activeThreadId ?? undefined}>
+      <div
+        className="codex-app-layout"
+        data-active-thread-id={activeThreadId ?? undefined}
+        data-confirm-before-close={confirmBeforeClose}
+        data-default-full-view={defaultWorkspaceFullView ? "true" : "false"}
+      >
       {/* ── 1. Far-Left Vertical Icon Navigation Rail ── */}
       <NavigationRail
         activeRoute={activeRoute}
@@ -7963,6 +8253,24 @@ export const App: React.FC = () => {
               onSetComposerEnterBehavior={handleSetComposerEnterBehavior}
               followUp={{ mode: followUpMode, saving: followUpSaving, error: followUpError, onChange: handleSetFollowUpMode }}
               contextUsage={{ visible: contextUsageVisible, saving: contextUsageSaving, error: contextUsageError, onChange: handleSetContextUsageVisible }}
+              appLanguage={{
+                localeOverride: appLocaleOverride,
+                saving: appLocaleSaving,
+                error: appLocaleError,
+                onChange: value => void handleSetAppLocaleOverride(value),
+              }}
+              confirmBeforeClose={{
+                mode: confirmBeforeClose,
+                saving: confirmBeforeCloseSaving,
+                error: confirmBeforeCloseError,
+                onChange: value => void handleSetConfirmBeforeClose(value),
+              }}
+              defaultFullView={{
+                enabled: defaultWorkspaceFullView,
+                saving: defaultWorkspaceFullViewSaving,
+                error: defaultWorkspaceFullViewError,
+                onChange: value => void handleSetDefaultWorkspaceFullView(value),
+              }}
               appServerStatus={appServerStatus}
               models={getPickerModels(models)}
               initialSection={settingsInitialSection}
@@ -8962,6 +9270,66 @@ export const App: React.FC = () => {
         title={threads.find(thread => thread.id === shareThreadId)?.name ?? undefined}
         onClose={() => setShareThreadId(null)}
       />}
+      {windowCloseConfirmOpen && !isQuickChatWindow && (
+        <div
+          className="settings-confirm-backdrop"
+          role="presentation"
+          onClick={(event) => {
+            if (event.target === event.currentTarget && !windowCloseSubmitting) {
+              setWindowCloseConfirmOpen(false);
+            }
+          }}
+          onKeyDown={(event) => {
+            if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+            if (event.key === "Escape" && !windowCloseSubmitting) {
+              event.preventDefault();
+              event.stopPropagation();
+              setWindowCloseConfirmOpen(false);
+            }
+          }}
+        >
+          <div
+            id="window-close-confirm-dialog"
+            className="settings-confirm-dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="window-close-confirm-title"
+          >
+            <h4 id="window-close-confirm-title">确定要关闭窗口吗？</h4>
+            <label className="window-close-confirm-checkbox" htmlFor="window-close-confirm-dont-ask">
+              <input
+                id="window-close-confirm-dont-ask"
+                type="checkbox"
+                checked={windowCloseDontAskAgain}
+                disabled={windowCloseSubmitting}
+                onChange={(event) => setWindowCloseDontAskAgain(event.target.checked)}
+              />
+              <span>不再询问</span>
+            </label>
+            <div className="settings-confirm-actions">
+              <button
+                id="window-close-confirm-cancel"
+                type="button"
+                className="settings-confirm-cancel"
+                autoFocus
+                disabled={windowCloseSubmitting}
+                onClick={() => setWindowCloseConfirmOpen(false)}
+              >
+                取消
+              </button>
+              <button
+                id="window-close-confirm-submit"
+                type="button"
+                className="settings-confirm-submit"
+                disabled={windowCloseSubmitting}
+                onClick={() => void handleConfirmWindowClose()}
+              >
+                关闭窗口
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
       {appToast && (
         <div className={`app-global-toast ${appToast.type || "info"}`}>
           <span>{appToast.message}</span>

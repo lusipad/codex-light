@@ -2,11 +2,42 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
 const ATOMS_KEY: &str = "electron-persisted-atom-state";
+const CREATION_PREFERENCE: &str = "worktree-creation-preference";
 const AUTO_CLEANUP: &str = "worktree-auto-cleanup-enabled";
 const KEEP_COUNT: &str = "worktree-keep-count";
 const UPSTREAM_REFRESH: &str = "worktree-upstream-refresh-mode";
 const CONFIRM_DELETE: &str = "worktree-confirm-before-delete";
-const KEYS: [&str; 4] = [AUTO_CLEANUP, KEEP_COUNT, UPSTREAM_REFRESH, CONFIRM_DELETE];
+const KEYS: [&str; 5] = [
+    CREATION_PREFERENCE,
+    AUTO_CLEANUP,
+    KEEP_COUNT,
+    UPSTREAM_REFRESH,
+    CONFIRM_DELETE,
+];
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum WorktreeCreationPreference {
+    #[default]
+    Ask,
+    Always,
+    Dirty,
+    Never,
+}
+
+impl WorktreeCreationPreference {
+    /// Evaluates whether Codex should create a worktree for file edits.
+    /// Returns `None` when the user should be prompted (`Ask`).
+    #[allow(dead_code)]
+    pub fn should_create_worktree(self, checkout_is_dirty: bool) -> Option<bool> {
+        match self {
+            Self::Ask => None,
+            Self::Always => Some(true),
+            Self::Dirty => Some(checkout_is_dirty),
+            Self::Never => Some(false),
+        }
+    }
+}
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
@@ -18,6 +49,7 @@ pub enum UpstreamRefreshMode {
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct WorktreePreferences {
+    pub creation_preference: WorktreeCreationPreference,
     pub auto_cleanup_enabled: bool,
     pub keep_count: u64,
     pub upstream_refresh_mode: UpstreamRefreshMode,
@@ -26,6 +58,7 @@ pub struct WorktreePreferences {
 impl Default for WorktreePreferences {
     fn default() -> Self {
         Self {
+            creation_preference: WorktreeCreationPreference::Ask,
             auto_cleanup_enabled: true,
             keep_count: 15,
             upstream_refresh_mode: UpstreamRefreshMode::Never,
@@ -72,6 +105,8 @@ fn snapshot(host_id: &str, value: &Value) -> Result<WorktreePreferencesSnapshot,
     let defaults = WorktreePreferences::default();
     // Official schema normalization falls back per field; retain raw values in the CAS revision.
     let preferences = WorktreePreferences {
+        creation_preference: serde_json::from_value(expected[CREATION_PREFERENCE].clone())
+            .unwrap_or(defaults.creation_preference),
         auto_cleanup_enabled: expected[AUTO_CLEANUP]
             .as_bool()
             .unwrap_or(defaults.auto_cleanup_enabled),
@@ -129,6 +164,12 @@ pub fn update(
         }
         let before = snapshot(host_id, &previous)?.preferences;
         let mut next = atoms(&previous)?.cloned().unwrap_or_default();
+        if before.creation_preference != preferences.creation_preference {
+            next.insert(
+                CREATION_PREFERENCE.into(),
+                json!(preferences.creation_preference),
+            );
+        }
         if before.auto_cleanup_enabled != preferences.auto_cleanup_enabled {
             next.insert(AUTO_CLEANUP.into(), json!(preferences.auto_cleanup_enabled));
         }
@@ -171,10 +212,45 @@ mod tests {
             snapshot("local", &Value::Null).unwrap().preferences,
             WorktreePreferences::default()
         );
-        let invalid = json!({AUTO_CLEANUP: "false", KEEP_COUNT: 0, UPSTREAM_REFRESH: "always", CONFIRM_DELETE: 1});
+        let invalid = json!({
+            CREATION_PREFERENCE: "sometimes",
+            AUTO_CLEANUP: "false",
+            KEEP_COUNT: 0,
+            UPSTREAM_REFRESH: "always",
+            CONFIRM_DELETE: 1
+        });
         let result = snapshot("local", &invalid).unwrap();
         assert_eq!(result.preferences, WorktreePreferences::default());
         assert_eq!(result.expected, invalid);
+        for (raw, expected_pref, clean, dirty) in [
+            ("ask", WorktreeCreationPreference::Ask, None, None),
+            (
+                "always",
+                WorktreeCreationPreference::Always,
+                Some(true),
+                Some(true),
+            ),
+            (
+                "dirty",
+                WorktreeCreationPreference::Dirty,
+                Some(false),
+                Some(true),
+            ),
+            (
+                "never",
+                WorktreeCreationPreference::Never,
+                Some(false),
+                Some(false),
+            ),
+        ] {
+            let parsed = snapshot("local", &json!({CREATION_PREFERENCE: raw}))
+                .unwrap()
+                .preferences
+                .creation_preference;
+            assert_eq!(parsed, expected_pref);
+            assert_eq!(parsed.should_create_worktree(false), clean);
+            assert_eq!(parsed.should_create_worktree(true), dirty);
+        }
         for count in [json!(-1), json!(0), json!(1.5), json!("15"), Value::Null] {
             assert_eq!(
                 snapshot("local", &json!({KEEP_COUNT: count}))
@@ -200,9 +276,11 @@ mod tests {
         );
         assert!(snapshot("local", &json!([1])).is_err());
         for invalid in [
-            json!({"autoCleanupEnabled": "false", "keepCount": 15, "upstreamRefreshMode": "never", "confirmBeforeDelete": true}),
-            json!({"autoCleanupEnabled": true, "keepCount": 1.5, "upstreamRefreshMode": "never", "confirmBeforeDelete": true}),
-            json!({"autoCleanupEnabled": true, "keepCount": 15, "upstreamRefreshMode": "always", "confirmBeforeDelete": true}),
+            json!({"creationPreference": "ask", "autoCleanupEnabled": "false", "keepCount": 15, "upstreamRefreshMode": "never", "confirmBeforeDelete": true}),
+            json!({"creationPreference": "ask", "autoCleanupEnabled": true, "keepCount": 1.5, "upstreamRefreshMode": "never", "confirmBeforeDelete": true}),
+            json!({"creationPreference": "ask", "autoCleanupEnabled": true, "keepCount": 15, "upstreamRefreshMode": "always", "confirmBeforeDelete": true}),
+            json!({"creationPreference": "sometimes", "autoCleanupEnabled": true, "keepCount": 15, "upstreamRefreshMode": "never", "confirmBeforeDelete": true}),
+            json!({"autoCleanupEnabled": true, "keepCount": 15, "upstreamRefreshMode": "never", "confirmBeforeDelete": true}),
         ] {
             assert!(serde_json::from_value::<WorktreePreferences>(invalid).is_err());
         }
@@ -243,6 +321,7 @@ mod tests {
                     atoms[KEEP_COUNT], "invalid",
                     "editing another preference must not normalize stored invalid values"
                 );
+                assert!(atoms.get(CREATION_PREFERENCE).is_none());
                 assert!(atoms.get(UPSTREAM_REFRESH).is_none());
                 assert!(atoms.get(CONFIRM_DELETE).is_none());
                 state
@@ -252,6 +331,7 @@ mod tests {
                     })
                     .unwrap();
                 let preferences = WorktreePreferences {
+                    creation_preference: WorktreeCreationPreference::Dirty,
                     auto_cleanup_enabled: false,
                     keep_count: 1,
                     upstream_refresh_mode: UpstreamRefreshMode::BestEffort,
@@ -275,6 +355,10 @@ mod tests {
                 assert_eq!(state.get_value(ATOMS_KEY), before);
             } else {
                 let before = read(&state, "local").unwrap();
+                assert_eq!(
+                    before.preferences.creation_preference,
+                    WorktreeCreationPreference::Dirty
+                );
                 assert_eq!(before.preferences.keep_count, 1);
                 assert!(!before.preferences.auto_cleanup_enabled);
                 assert_eq!(

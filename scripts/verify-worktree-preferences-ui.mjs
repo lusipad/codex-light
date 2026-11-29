@@ -9,7 +9,7 @@ const source = ts.transpileModule(fs.readFileSync("src/components/WorktreeSettin
 }).outputText;
 const deferred = () => { let resolve, reject; const promise = new Promise((yes, no) => { resolve = yes; reject = no; }); return { promise, resolve, reject }; };
 const flush = async () => { for (let i = 0; i < 16; i++) await Promise.resolve(); };
-const defaults = () => ({ hostId: "local", preferences: { autoCleanupEnabled: true, keepCount: 15, upstreamRefreshMode: "never", confirmBeforeDelete: true }, expected: {} });
+const defaults = () => ({ hostId: "local", preferences: { creationPreference: "ask", autoCleanupEnabled: true, keepCount: 15, upstreamRefreshMode: "never", confirmBeforeDelete: true }, expected: {} });
 function mount(options = {}) {
   const hooks = [], effects = [], calls = [], frames = [], dispatched = [];
   const listeners = new Map(), winListeners = new Map(), timers = new Map();
@@ -36,6 +36,9 @@ function mount(options = {}) {
     setTimeout: (callback, delay) => { const id = Symbol(); timers.set(id, { callback, delay }); return id; }, clearTimeout: id => timers.delete(id),
     require(name) {
       if (name === "react") return react;
+      if (name === "./GeneralPreferenceSelect") return {
+        GeneralPreferenceSelect: props => react.createElement("general-preference-select", props, props.options.find(o => o.value === props.value)?.label ?? ""),
+      };
       if (name.endsWith(".css")) return {};
       if (name === "../bridge") return { tauriInvoke: async (command, args) => {
         calls.push({ command, args: structuredClone(args) });
@@ -56,7 +59,8 @@ function mount(options = {}) {
     frames.splice(0).forEach(callback => callback()); return tree;
   }
   render(); const cleanup = effects[0]();
-  return { calls, modal, render, listeners, winListeners, dispatched, timers, text: () => text(render()), get changes() { return changes; }, get focused() { return focused; },
+  return { calls, modal, render, listeners, winListeners, dispatched, timers, exports: module.exports, text: () => text(render()), get changes() { return changes; }, get focused() { return focused; },
+    walk: () => walk(render()),
     find: id => walk(render()).find(node => node.props.id === id),
     button: label => walk(render()).find(node => node.type === "button" && text(node) === label),
     writes: () => calls.filter(call => call.command === "worktree_preferences_write"),
@@ -66,6 +70,38 @@ function mount(options = {}) {
 }
 const enter = (isComposing = false) => ({ key: "Enter", keyCode: isComposing ? 229 : 13, nativeEvent: { isComposing }, preventDefault() {}, stopPropagation() {} });
 const page = mount(); await flush(); page.render();
+const creationSelect = page.find("worktree-creation-preference");
+assert.ok(creationSelect, "worktree-creation-preference select rendered");
+assert.equal(creationSelect.props.label, "创建工作树以进行编辑");
+assert.equal(creationSelect.props.value, "ask");
+assert.deepEqual(structuredClone(creationSelect.props.options), [
+  { value: "ask", label: "需要时询问" },
+  { value: "always", label: "始终允许" },
+  { value: "dirty", label: "检出目录存在未提交的更改或未跟踪文件时允许" },
+  { value: "never", label: "从不创建" },
+]);
+const controlOrder = page.walk().map(n => n.props?.id).filter(id => [
+  "worktree-creation-preference",
+  "worktree-root",
+  "worktree-upstream-refresh",
+  "worktree-auto-cleanup",
+  "worktree-keep-count",
+  "worktree-confirm-delete",
+].includes(id));
+assert.deepEqual(controlOrder, [
+  "worktree-creation-preference",
+  "worktree-root",
+  "worktree-upstream-refresh",
+  "worktree-auto-cleanup",
+  "worktree-keep-count",
+  "worktree-confirm-delete",
+], "exact official 26.1120 worktrees row order");
+assert.match(page.text(), /创建工作树以进行编辑.*Codex 可根据需要创建工作树，将修改与你的修改分开。/);
+assert.equal(page.exports.shouldCreateWorktreeForEdits("ask", false), "ask");
+assert.equal(page.exports.shouldCreateWorktreeForEdits("always", false), true);
+assert.equal(page.exports.shouldCreateWorktreeForEdits("dirty", false), false);
+assert.equal(page.exports.shouldCreateWorktreeForEdits("dirty", true), true);
+assert.equal(page.exports.shouldCreateWorktreeForEdits("never", true), false);
 assert.equal(page.find("worktree-auto-cleanup").props["aria-checked"], true);
 assert.equal(page.find("worktree-keep-count").props.value, "15");
 assert.equal(page.find("worktree-upstream-refresh").props["aria-label"], "创建工作树前获取远程更新");
@@ -120,15 +156,20 @@ edit("23"); page.find("worktree-keep-count").props.onKeyDown(enter(true)); await
 assert.equal(page.writes().length, count, "IME confirmation must not submit count");
 page.find("worktree-keep-count").props.onKeyDown(enter()); await flush();
 assert.equal(page.writes().at(-1).args.preferences.keepCount, 23);
+page.find("worktree-creation-preference").props.onChange("dirty"); await flush();
+assert.equal(page.writes().at(-1).args.preferences.creationPreference, "dirty");
+assert.equal(page.find("worktree-creation-preference").props.value, "dirty");
+assert.equal(await page.exports.readWorktreeCreationPreference("local"), "dirty");
 page.find("worktree-upstream-refresh").props.onClick(); await flush();
 assert.equal(page.writes().at(-1).args.preferences.upstreamRefreshMode, "best-effort");
 page.find("worktree-confirm-delete").props.onClick(); await flush();
 assert.equal(page.writes().at(-1).args.preferences.confirmBeforeDelete, false);
 assert.equal(page.find("worktree-upstream-refresh").props["aria-checked"], true);
 assert.ok(page.dispatched.some(e => e.type === "worktree-preferences-updated" && e.detail.preferences.confirmBeforeDelete === false), "writes broadcast updated preference snapshot");
-page.winListeners.get("worktree-preferences-updated")({ detail: { hostId: "local", preferences: { autoCleanupEnabled: true, keepCount: 15, upstreamRefreshMode: "best-effort", confirmBeforeDelete: true }, expected: { external: 9 } } });
+page.winListeners.get("worktree-preferences-updated")({ detail: { hostId: "local", preferences: { creationPreference: "never", autoCleanupEnabled: true, keepCount: 15, upstreamRefreshMode: "best-effort", confirmBeforeDelete: true }, expected: { external: 9 } } });
+assert.equal(page.find("worktree-creation-preference").props.value, "never", "external preference update syncs creationPreference");
 assert.equal(page.find("worktree-confirm-delete").props["aria-checked"], true, "external preference update syncs confirmBeforeDelete");
-assert.equal(page.calls.filter(call => call.command === "worktree_preferences_read").length, page.writes().length + 1, "every accepted write must reread native persisted preferences");
+assert.equal(page.calls.filter(call => call.command === "worktree_preferences_read").length, page.writes().length + 2, "every accepted write must reread native persisted preferences (+1 direct read helper)");
 page.setWrite(async () => { throw Error("CAS conflict"); });
 edit("41"); page.find("worktree-keep-count").props.onBlur(); await flush();
 assert.equal(page.find("worktree-keep-count").props.value, "41"); assert.match(page.text(), /无法保存自动删除限制.*CAS conflict/);
@@ -157,6 +198,9 @@ assert.equal(busy.changes, before, "late write must not update unmounted state")
 assert.equal(busy.calls.filter(call => call.command === "worktree_preferences_read").length, 1, "unmounted write must not dispatch reread");
 const failed = mount(); await flush();
 failed.setRead(async () => { throw Error("read denied"); }); failed.setWrite(async () => { throw Error("save denied"); });
+failed.find("worktree-creation-preference").props.onChange("always"); await flush();
+assert.equal(failed.find("worktree-creation-preference").props.value, "ask");
+assert.match(failed.text(), /无法保存工作树偏好设置.*save denied/);
 failed.find("worktree-upstream-refresh").props.onClick(); await flush();
 assert.equal(failed.find("worktree-upstream-refresh").props["aria-checked"], false);
 assert.match(failed.text(), /save denied/); failed.button("重新读取").props.onClick(); await flush(); assert.match(failed.text(), /read denied/);

@@ -48,10 +48,44 @@ import { AccountSettings } from "./AccountSettings";
 import { UsageSettings } from "./UsageSettings";
 import {
   AppServerStatus,
+  ConfirmBeforeCloseMode,
+  GeneralAppLanguagePreference,
+  GeneralConfirmBeforeClosePreference,
+  GeneralDefaultFullViewPreference,
   ModelInfo,
   MainViewRoute,
   SettingsSectionSlug,
 } from "../types";
+
+const APP_LANGUAGE_PRESET_OPTIONS: ReadonlyArray<{ value: string; label: string }> = [
+  { value: "auto", label: "自动检测" },
+  { value: "zh-CN", label: "简体中文" },
+  { value: "en-US", label: "English" },
+  { value: "zh-TW", label: "繁體中文（台灣）" },
+  { value: "zh-HK", label: "繁體中文（香港）" },
+  { value: "ja-JP", label: "日本語" },
+  { value: "ko-KR", label: "한국어" },
+  { value: "de-DE", label: "Deutsch" },
+  { value: "fr-FR", label: "français (France)" },
+  { value: "es-ES", label: "español (España)" },
+  { value: "pt-BR", label: "português (Brasil)" },
+  { value: "ru-RU", label: "русский" },
+];
+
+function formatCustomLocaleLabel(code: string): string {
+  try {
+    const names = new Intl.DisplayNames([code], { type: "language", languageDisplay: "standard" });
+    return names.of(code) ?? code;
+  } catch {
+    return code;
+  }
+}
+
+const CONFIRM_BEFORE_CLOSE_OPTIONS: ReadonlyArray<{ value: ConfirmBeforeCloseMode; label: string }> = [
+  { value: "never", label: "从不" },
+  { value: "keyboardOnly", label: "仅在使用“关闭”快捷键时" },
+  { value: "always", label: "始终" },
+];
 
 const SETTINGS_NAV_GROUPS: Array<{
   groupTitle: string;
@@ -73,7 +107,7 @@ const SETTINGS_NAV_GROUPS: Array<{
   {
     groupTitle: "应用",
     items: [
-      { slug: "general-settings", label: "常规", keywords: "general editor permissions full access default permissions sandbox shell open target 常规 权限 完整访问权限 默认权限 编辑器" },
+      { slug: "general-settings", label: "常规", keywords: "general editor permissions full access default permissions sandbox shell open target language locale confirm close full view 常规 权限 完整访问权限 默认权限 编辑器 应用语言 语言 关闭窗口 完整视图" },
       { slug: "appearance", label: "外观", keywords: "appearance theme font color 外观 主题 字体 颜色" },
       { slug: "notifications", label: "通知", keywords: "notifications account ChatGPT 账户通知 desktop toast sound 本地通知 桌面通知 轮次完成 权限 问题 Dot 提示音" },
       { slug: "voice", label: "语音", keywords: "voice dictation microphone 语音 听写" },
@@ -132,6 +166,9 @@ interface SettingsViewProps {
   onSetComposerEnterBehavior: (value: ComposerEnterBehavior) => void;
   followUp: { mode: FollowUpMode; saving: boolean; error: string; onChange: (value: FollowUpMode) => void };
   contextUsage: { visible: boolean; saving: boolean; error: string; onChange: (value: boolean) => void };
+  appLanguage?: GeneralAppLanguagePreference;
+  confirmBeforeClose?: GeneralConfirmBeforeClosePreference;
+  defaultFullView?: GeneralDefaultFullViewPreference;
   bottomPanelLauncher?: BottomPanelLauncherPreference;
   appServerStatus: AppServerStatus;
   models: ModelInfo[];
@@ -171,6 +208,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   keyboardState,
   appearanceState,
   composerEnterBehavior, composerEnterSaving, composerEnterError, onSetComposerEnterBehavior, followUp, contextUsage,
+  appLanguage,
+  confirmBeforeClose,
+  defaultFullView,
   bottomPanelLauncher,
   appServerStatus,
   activeWorkspaceRoot = "",
@@ -259,6 +299,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       setActiveSection(initialSection === "providers-models" ? "agent" : initialSection === "experimental" ? "general-settings" : initialSection);
     }
   }, [initialSection]);
+
+  const appLanguageValue = appLanguage?.localeOverride ?? "auto";
+  const appLanguageOptions = useMemo(() => {
+    const base = APP_LANGUAGE_PRESET_OPTIONS.slice();
+    if (appLanguageValue !== "auto" && !base.some((option) => option.value === appLanguageValue)) {
+      base.push({ value: appLanguageValue, label: formatCustomLocaleLabel(appLanguageValue) });
+    }
+    return base;
+  }, [appLanguageValue]);
+  const confirmBeforeCloseMode: ConfirmBeforeCloseMode = confirmBeforeClose?.mode ?? "keyboardOnly";
 
   const filteredNavGroups = useMemo(() => {
     const q = navSearch.trim().toLowerCase();
@@ -391,6 +441,71 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <h3 id="general-preferences-heading">常规</h3>
               <div className="settings-general-card">
                 <GeneralOpenPreferences bottomPanelLauncher={bottomPanelLauncher} />
+                <div className="settings-general-row">
+                  <div className="settings-general-copy">
+                    <label htmlFor="general-app-language">应用语言</label>
+                    <p id="general-app-language-description">选择菜单和控件的显示语言</p>
+                    {appLanguage?.error && <p role="alert">{appLanguage.error}</p>}
+                  </div>
+                  <div className="settings-general-control">
+                    <GeneralPreferenceSelect
+                      id="general-app-language"
+                      label="应用语言"
+                      value={appLanguageValue}
+                      disabled={appLanguage?.saving ?? false}
+                      options={appLanguageOptions}
+                      onChange={value => appLanguage?.onChange(value === "auto" ? null : value)}
+                    />
+                  </div>
+                </div>
+                <div className="settings-general-row">
+                  <div className="settings-general-copy">
+                    <label htmlFor="general-confirm-before-close">关闭窗口前确认</label>
+                    {confirmBeforeClose?.error ? (
+                      <p role="alert">{confirmBeforeClose.error}</p>
+                    ) : confirmBeforeCloseMode === "keyboardOnly" ? (
+                      <p id="general-confirm-before-close-description">在按下关闭标签页快捷键将关闭窗口时显示警告</p>
+                    ) : (
+                      <p id="general-confirm-before-close-description">
+                        选择何时在关闭窗口前显示警告。只有设置为“始终”时，按 Alt+F4 或点击关闭按钮才会显示警告。
+                      </p>
+                    )}
+                  </div>
+                  <div className="settings-general-control">
+                    <GeneralPreferenceSelect
+                      id="general-confirm-before-close"
+                      label="关闭窗口前确认"
+                      value={confirmBeforeCloseMode}
+                      disabled={confirmBeforeClose?.saving ?? false}
+                      options={CONFIRM_BEFORE_CLOSE_OPTIONS.slice()}
+                      onChange={value => confirmBeforeClose?.onChange(value as ConfirmBeforeCloseMode)}
+                    />
+                  </div>
+                </div>
+                <div className="settings-general-row">
+                  <div className="settings-general-copy">
+                    <label htmlFor="general-default-full-view">默认使用完整视图</label>
+                    <p id="general-default-full-view-description">在新聊天中以完整视图打开内容标签页</p>
+                    {defaultFullView?.error && <p role="alert">{defaultFullView.error}</p>}
+                  </div>
+                  <div className="settings-general-control">
+                    <div className="bottom-panel-launcher-setting">
+                      <label className="switch-control">
+                        <input
+                          id="general-default-full-view"
+                          type="checkbox"
+                          role="switch"
+                          checked={defaultFullView?.enabled ?? false}
+                          aria-label="默认使用完整视图"
+                          aria-describedby="general-default-full-view-description"
+                          disabled={defaultFullView?.saving ?? false}
+                          onChange={event => defaultFullView?.onChange(event.target.checked)}
+                        />
+                        <span className="switch-slider" aria-hidden="true" />
+                      </label>
+                    </div>
+                  </div>
+                </div>
               </div>
             </section>
             <section className="settings-general-group" aria-labelledby="composer-preferences-heading">

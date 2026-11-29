@@ -44,7 +44,8 @@
   box-sizing: border-box;
 }
 
-.git-settings-card .settings-general-copy label {
+.git-settings-card .settings-general-copy label,
+.git-settings-card .settings-general-copy .git-setting-label {
   font-size: calc(14px * var(--font-ui-scale, 1));
   line-height: 20px;
   font-weight: 500;
@@ -149,6 +150,59 @@
 .git-switch[role="switch"]:focus-visible {
   outline: 2px solid var(--border-focus);
   outline-offset: 3px;
+}
+
+.git-segmented {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px;
+  max-width: 100%;
+}
+
+.git-segmented > button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: var(--settings-control-height, 28px);
+  min-height: var(--settings-control-height, 28px);
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: var(--settings-control-radius, 10px);
+  background: transparent;
+  color: var(--settings-muted-text, var(--text-secondary));
+  font: inherit;
+  font-size: calc(13px * var(--font-ui-scale, 1));
+  font-weight: 430;
+  line-height: 18px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.git-segmented > button:hover:not(:disabled):not([aria-pressed="true"]) {
+  background: var(--settings-control-hover-bg, var(--bg-hover));
+  color: var(--settings-text-primary, var(--text-primary));
+}
+
+.git-segmented > button[aria-pressed="true"] {
+  background: var(--settings-pill-btn-bg, var(--bg-pill));
+  color: var(--settings-text-primary, var(--text-primary));
+  font-weight: 500;
+}
+
+.git-segmented > button[aria-pressed="true"]:hover:not(:disabled) {
+  background: var(--settings-pill-btn-hover-bg, var(--bg-pill-hover));
+}
+
+.git-segmented > button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.git-segmented > button:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: 2px;
 }
 
 .git-saved-anchor {

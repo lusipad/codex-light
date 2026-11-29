@@ -99,12 +99,30 @@ otherError.change("Pull Request 指令", "failed PR"); otherError.save("Pull Req
 otherError.change("提交指令", "successful commit"); otherError.save("提交指令"); await otherError.tick(); assert.match(otherError.state.error, /PR write failed/, "successful save of another key must retain the unrelated error"); otherError.unmount(); await otherError.settle();
 console.log("PASS GIB09: superseded same-key failure has no stale error ownership while a different key's real failure survives unrelated successful saves");
 
-// Official 26.1120.6357.0 parity UI & interaction checks (S24)
+// Official 26.1120.6357.0 parity UI & interaction checks
 const ui = harness(); ui.render(); await ui.tick();
 const bodyText = ui.text(ui.tree);
 assert.match(bodyText, /选择应用与你的 Git 代码仓库的交互方式/);
-assert.doesNotMatch(bodyText, /Pull Request 合并方法|审查结果呈现方式/, "omits unconsumed controls without real host/service consumer");
+assert.match(bodyText, /Pull Request 合并方法.*选择 ChatGPT 合并 Pull Request 的方式/);
+assert.match(bodyText, /审查结果呈现方式.*尽可能在当前聊天中启动 \/review，或启动单独的审查聊天/);
 assert.ok(!ui.nodes(ui.tree).some(n => n.type === "button" && ui.text(n) === "重新读取"), "normal state hides reload recovery button");
+const findById = (root, id) => ui.nodes(root).find(n => n.props?.id === id);
+const cardIds = ui.nodes(ui.tree).map(n => n.props?.id).filter(id => [
+  "git-review-mode",
+  "git-branch-prefix",
+  "git-pull-request-merge-method",
+  "git-always-force-push",
+  "git-create-pull-request-as-draft",
+  "git-review-delivery",
+].includes(id));
+assert.deepEqual(cardIds, [
+  "git-review-mode",
+  "git-branch-prefix",
+  "git-pull-request-merge-method",
+  "git-always-force-push",
+  "git-create-pull-request-as-draft",
+  "git-review-delivery",
+], "exact official 26.1120 row order");
 const reviewSwitch = ui.input("基于 Git 的审查");
 assert.equal(reviewSwitch.props.role, "switch");
 assert.equal(reviewSwitch.props.checked, true, "official polarity: 基于 Git 的审查 is ON when git-review-mode is full");
@@ -122,6 +140,20 @@ assert.equal(ui.stored.get("git-branch-prefix"), "team/");
 assert.match(ui.text(ui.tree), /已保存分支前缀/);
 await ui.advance(3000);
 assert.ok(!ui.text(ui.tree).includes("已保存分支前缀"));
+// Pull request merge method segmented control
+assert.equal(findById(ui.tree, "git-pull-request-merge-method").props["data-value"], "merge");
+assert.equal(findById(ui.tree, "git-pull-request-merge-method-merge").props["aria-pressed"], true);
+assert.equal(findById(ui.tree, "git-pull-request-merge-method-squash").props["aria-pressed"], false);
+findById(ui.tree, "git-pull-request-merge-method-squash").props.onClick(); await ui.tick();
+assert.equal(ui.stored.get("git-pull-request-merge-method"), "squash");
+assert.equal(findById(ui.tree, "git-pull-request-merge-method").props["data-value"], "squash");
+assert.equal(findById(ui.tree, "git-pull-request-merge-method-squash").props["aria-pressed"], true);
+assert.match(ui.text(ui.tree), /已保存/);
+const mergeWrites = ui.calls.filter(c => c[0] === "desktop_state_set" && c[1].key === "git-pull-request-merge-method").length;
+findById(ui.tree, "git-pull-request-merge-method-squash").props.onClick(); await ui.tick();
+assert.equal(ui.calls.filter(c => c[0] === "desktop_state_set" && c[1].key === "git-pull-request-merge-method").length, mergeWrites, "clicking active merge method is a no-op");
+await ui.advance(3000);
+assert.ok(!ui.text(ui.tree).includes("已保存"));
 const forceSwitch = ui.input("始终强制推送");
 assert.equal(forceSwitch.props.role, "switch");
 assert.equal(forceSwitch.props.checked, false);
@@ -134,12 +166,34 @@ draftSwitch.props.onChange({ target: { checked: false } }); await ui.tick();
 assert.equal(ui.stored.get("git-create-pull-request-as-draft"), false);
 assert.match(ui.text(ui.tree), /已保存/);
 await ui.advance(3000);
-// Failure keeps branch prefix draft & shows reload recovery button
+// Review delivery segmented control
+assert.equal(findById(ui.tree, "git-review-delivery").props["data-value"], "inline");
+assert.equal(findById(ui.tree, "git-review-delivery-inline").props["aria-pressed"], true);
+assert.equal(findById(ui.tree, "git-review-delivery-detached").props["aria-pressed"], false);
+findById(ui.tree, "git-review-delivery-detached").props.onClick(); await ui.tick();
+assert.equal(ui.stored.get("reviewDelivery"), "detached");
+assert.equal(findById(ui.tree, "git-review-delivery").props["data-value"], "detached");
+assert.equal(findById(ui.tree, "git-review-delivery-detached").props["aria-pressed"], true);
+const deliveryWrites = ui.calls.filter(c => c[0] === "desktop_state_set" && c[1].key === "reviewDelivery").length;
+findById(ui.tree, "git-review-delivery-detached").props.onClick(); await ui.tick();
+assert.equal(ui.calls.filter(c => c[0] === "desktop_state_set" && c[1].key === "reviewDelivery").length, deliveryWrites, "clicking active review delivery is a no-op");
+// Cold restart readback of new controls
+const restartedUi = harness(Object.fromEntries(ui.stored)); restartedUi.render(); await restartedUi.tick();
+assert.equal(restartedUi.nodes(restartedUi.tree).find(n => n.props?.id === "git-pull-request-merge-method").props["data-value"], "squash");
+assert.equal(restartedUi.nodes(restartedUi.tree).find(n => n.props?.id === "git-review-delivery").props["data-value"], "detached");
+restartedUi.unmount(); await restartedUi.settle();
+// Failure keeps branch prefix draft, retains confirmed merge/delivery values & shows reload recovery button
 ui.setTransport(async () => { throw Error("branch write denied"); });
+findById(ui.tree, "git-pull-request-merge-method-merge").props.onClick(); await ui.tick();
+assert.equal(findById(ui.tree, "git-pull-request-merge-method").props["data-value"], "squash");
+assert.match(ui.text(ui.tree), /未成功保存 Pull Request 合并方法。请重试。/);
+findById(ui.tree, "git-review-delivery-inline").props.onClick(); await ui.tick();
+assert.equal(findById(ui.tree, "git-review-delivery").props["data-value"], "detached");
+assert.match(ui.text(ui.tree), /代码审查呈现方式的偏好设置保存失败/);
 ui.input("分支前缀").props.onChange({ target: { value: "retry/" } }); ui.render();
 ui.input("分支前缀").props.onKeyDown({ ctrlKey: true, key: "s", nativeEvent: { isComposing: false }, preventDefault() {} }); await ui.tick();
 assert.equal(ui.input("分支前缀").props.value, "retry/");
 assert.match(ui.text(ui.tree), /保存分支前缀失败，草稿已保留，请重试。/);
 assert.ok(ui.nodes(ui.tree).some(n => n.type === "button" && ui.text(n) === "重新读取"), "error state exposes reload recovery");
 ui.unmount(); await ui.settle();
-console.log("PASS GIB10: official 26.1120 zh-CN labels, positive git-review-mode polarity, branch prefix blur/Ctrl+S/IME/retry, draft PR tooltip, error recovery and no unconsumed fake controls");
+console.log("PASS GIB10: official 26.1120 zh-CN labels, exact row order, merge method & review delivery segmented controls, cold-restart readback, branch prefix blur/Ctrl+S/IME/retry, draft PR tooltip, and error recovery");

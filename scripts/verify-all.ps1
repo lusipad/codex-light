@@ -3,12 +3,15 @@
 #
 #   pwsh -NoProfile -File ./scripts/verify-all.ps1           # full verification
 #   pwsh -NoProfile -File ./scripts/verify-all.ps1 -Fast     # skip protocol probes
+#   pwsh -NoProfile -File ./scripts/verify-all.ps1 -E2E      # also run real native WebView2 E2E journeys
 #
 # Requires: node/npm, rust toolchain (cargo), and a working `codex` CLI on PATH
 # (protocol probes spawn a real `codex app-server` with an isolated CODEX_HOME
 #  so they never touch ~/.codex).
 param(
-  [switch]$Fast
+  [switch]$Fast,
+  [switch]$E2E,
+  [switch]$WithRef
 )
 
 $ErrorActionPreference = "Stop"
@@ -584,6 +587,16 @@ Invoke-Step "TypeScript typecheck (tsc --noEmit)" { npx tsc --noEmit }
   } else {
     Write-Host ""
     Write-Host "(--Fast: skipped protocol probes)" -ForegroundColor Yellow
+  }
+
+  if ($E2E) {
+    Invoke-Step "Native WebView2 end-to-end journeys (J1-J5)" {
+      if ($WithRef) {
+        pwsh -NoProfile -File scripts/verify-e2e.ps1 -WithRef
+      } else {
+        pwsh -NoProfile -File scripts/verify-e2e.ps1
+      }
+    }
   }
 
   Write-Host ""

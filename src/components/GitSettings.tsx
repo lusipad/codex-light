@@ -1,7 +1,17 @@
 import React, { useEffect, useRef, useState } from "react";
-import type { GitPreferencesState } from "../gitPreferences";
+import type { GitPreferencesState, GitPullRequestMergeMethod, ReviewDelivery } from "../gitPreferences";
 import "./SettingsGeneralRows.css";
 import "./GitSettings.css";
+
+const mergeMethodOptions: readonly { value: GitPullRequestMergeMethod; label: string }[] = [
+  { value: "merge", label: "合并" },
+  { value: "squash", label: "压缩合并" },
+];
+
+const reviewDeliveryOptions: readonly { value: ReviewDelivery; label: string }[] = [
+  { value: "inline", label: "内联" },
+  { value: "detached", label: "单独" },
+];
 
 const instructions = [
   { key: "git-commit-instructions", title: "提交指令", subtitle: "将添加到提交信息生成提示中", placeholder: "添加提交信息指引…" },
@@ -26,8 +36,13 @@ export function GitSettings({ state }: { state: GitPreferencesState }) {
   const [status, setStatus] = useState<Partial<Record<InstructionKey, "saving" | "saved" | "error" | "dirty">>>({});
   const [branchDraft, setBranchDraft] = useState<string | null>(null);
   const [branchStatus, setBranchStatus] = useState<"idle" | "saving" | "saved" | "error">("idle");
+  const [mergeMethodSaving, setMergeMethodSaving] = useState(false);
+  const [mergeMethodSaved, setMergeMethodSaved] = useState(false);
+  const [mergeMethodError, setMergeMethodError] = useState(false);
   const [draftPrSaving, setDraftPrSaving] = useState(false);
   const [draftPrSaved, setDraftPrSaved] = useState(false);
+  const [reviewDeliverySaving, setReviewDeliverySaving] = useState(false);
+  const [reviewDeliveryError, setReviewDeliveryError] = useState(false);
 
   const latest = useRef(state); latest.current = state;
   const draft = useRef(drafts); draft.current = drafts;
@@ -35,10 +50,13 @@ export function GitSettings({ state }: { state: GitPreferencesState }) {
   const mounted = useRef(true);
   const sequence = useRef<Record<InstructionKey, number>>({ "git-commit-instructions": 0, "git-pr-instructions": 0 });
   const branchSequence = useRef(0);
+  const mergeMethodSequence = useRef(0);
   const draftPrSequence = useRef(0);
+  const reviewDeliverySequence = useRef(0);
   const timers = useRef<Partial<Record<InstructionKey, number>>>({});
   const feedback = useRef<Partial<Record<InstructionKey, number>>>({});
   const branchFeedback = useRef<number | undefined>(undefined);
+  const mergeMethodFeedback = useRef<number | undefined>(undefined);
   const draftPrFeedback = useRef<number | undefined>(undefined);
   const pending = useRef(new Map<InstructionKey, { value: string; promise: Promise<boolean> }>());
   const pendingBranch = useRef<{ value: string; promise: Promise<boolean> } | null>(null);
@@ -120,6 +138,7 @@ export function GitSettings({ state }: { state: GitPreferencesState }) {
     return () => {
       mounted.current = false;
       window.clearTimeout(branchFeedback.current);
+      window.clearTimeout(mergeMethodFeedback.current);
       window.clearTimeout(draftPrFeedback.current);
       if (branchDraftRef.current !== null) void flushBranch(false);
       for (const { key } of instructions) { window.clearTimeout(timers.current[key]); window.clearTimeout(feedback.current[key]); if (draft.current[key] !== null) void flush(key, false); }
@@ -134,6 +153,43 @@ export function GitSettings({ state }: { state: GitPreferencesState }) {
   const savedBranchPrefix = state.preferences["git-branch-prefix"] ?? "codex/";
   const branchValue = branchDraft ?? savedBranchPrefix;
   const branchSaving = branchStatus === "saving";
+  const mergeMethodValue = state.preferences["git-pull-request-merge-method"] ?? "merge";
+  const reviewDeliveryValue = state.preferences["reviewDelivery"] ?? "inline";
+
+  const selectMergeMethod = async (next: GitPullRequestMergeMethod) => {
+    if (mergeMethodSaving || state.busy || !state.ready) return;
+    if (next === mergeMethodValue && !mergeMethodError) return;
+    const ticket = ++mergeMethodSequence.current;
+    window.clearTimeout(mergeMethodFeedback.current);
+    setMergeMethodSaved(false);
+    setMergeMethodError(false);
+    setMergeMethodSaving(true);
+    const ok = await state.save("git-pull-request-merge-method", next);
+    if (!mounted.current || mergeMethodSequence.current !== ticket) return;
+    setMergeMethodSaving(false);
+    if (ok) {
+      setMergeMethodSaved(true);
+      mergeMethodFeedback.current = window.setTimeout(() => {
+        if (mounted.current && mergeMethodSequence.current === ticket) setMergeMethodSaved(false);
+      }, 3000);
+    } else {
+      setMergeMethodError(true);
+    }
+  };
+
+  const selectReviewDelivery = async (next: ReviewDelivery) => {
+    if (reviewDeliverySaving || state.busy || !state.ready) return;
+    if (next === reviewDeliveryValue && !reviewDeliveryError) return;
+    const ticket = ++reviewDeliverySequence.current;
+    setReviewDeliveryError(false);
+    setReviewDeliverySaving(true);
+    const ok = await state.save("reviewDelivery", next);
+    if (!mounted.current || reviewDeliverySequence.current !== ticket) return;
+    setReviewDeliverySaving(false);
+    if (!ok) {
+      setReviewDeliveryError(true);
+    }
+  };
 
   return (
     <div className="settings-scroll-container git-settings">
@@ -154,6 +210,8 @@ export function GitSettings({ state }: { state: GitPreferencesState }) {
                   ]);
                   if (!flushed.every(Boolean)) return;
                 }
+                setMergeMethodError(false);
+                setReviewDeliveryError(false);
                 await latest.current.reload();
               }}
             >
@@ -234,6 +292,51 @@ export function GitSettings({ state }: { state: GitPreferencesState }) {
 
         <div className="settings-general-row">
           <div className="settings-general-copy">
+            <span id="git-pull-request-merge-method-label" className="git-setting-label">Pull Request 合并方法</span>
+            <p id="git-pull-request-merge-method-desc">选择 ChatGPT 合并 Pull Request 的方式</p>
+            {mergeMethodError && <p role="alert">未成功保存 Pull Request 合并方法。请重试。</p>}
+          </div>
+          <div className="settings-general-control">
+            <div className="git-saved-anchor">
+              {mergeMethodSaved && (
+                <>
+                  <span role="status" aria-label="Pull Request 合并方法" className="git-sr-only">已保存</span>
+                  <div aria-hidden="true" className="git-saved-tooltip">
+                    <CheckmarkIcon />
+                    <span>已保存</span>
+                  </div>
+                </>
+              )}
+              <div
+                id="git-pull-request-merge-method"
+                role="group"
+                className="git-segmented"
+                aria-label="Pull Request 合并方法"
+                aria-labelledby="git-pull-request-merge-method-label"
+                aria-describedby="git-pull-request-merge-method-desc"
+                data-value={mergeMethodValue}
+              >
+                {mergeMethodOptions.map(option => (
+                  <button
+                    key={option.value}
+                    id={`git-pull-request-merge-method-${option.value}`}
+                    type="button"
+                    data-value={option.value}
+                    aria-label={option.label}
+                    aria-pressed={mergeMethodValue === option.value}
+                    disabled={state.busy || !state.ready || mergeMethodSaving}
+                    onClick={() => void selectMergeMethod(option.value)}
+                  >
+                    {option.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div className="settings-general-row">
+          <div className="settings-general-copy">
             <label htmlFor="git-always-force-push">始终强制推送</label>
             <p id="git-always-force-push-desc">从 ChatGPT 推送时使用 --force-with-lease</p>
           </div>
@@ -294,6 +397,40 @@ export function GitSettings({ state }: { state: GitPreferencesState }) {
                   }
                 }}
               />
+            </div>
+          </div>
+        </div>
+
+        <div className="settings-general-row">
+          <div className="settings-general-copy">
+            <span id="git-review-delivery-label" className="git-setting-label">审查结果呈现方式</span>
+            <p id="git-review-delivery-desc">尽可能在当前聊天中启动 /review，或启动单独的审查聊天</p>
+            {reviewDeliveryError && <p role="alert">代码审查呈现方式的偏好设置保存失败</p>}
+          </div>
+          <div className="settings-general-control">
+            <div
+              id="git-review-delivery"
+              role="group"
+              className="git-segmented"
+              aria-label="审查结果呈现方式"
+              aria-labelledby="git-review-delivery-label"
+              aria-describedby="git-review-delivery-desc"
+              data-value={reviewDeliveryValue}
+            >
+              {reviewDeliveryOptions.map(option => (
+                <button
+                  key={option.value}
+                  id={`git-review-delivery-${option.value}`}
+                  type="button"
+                  data-value={option.value}
+                  aria-label={option.label}
+                  aria-pressed={reviewDeliveryValue === option.value}
+                  disabled={state.busy || !state.ready || reviewDeliverySaving}
+                  onClick={() => void selectReviewDelivery(option.value)}
+                >
+                  {option.label}
+                </button>
+              ))}
             </div>
           </div>
         </div>

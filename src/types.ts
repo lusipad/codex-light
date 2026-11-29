@@ -367,6 +367,29 @@ export type MainViewRoute =
 
 export type TurnCompletionPolicy = "always" | "unfocused" | "off";
 
+export type ConfirmBeforeCloseMode = "never" | "keyboardOnly" | "always";
+
+export interface GeneralAppLanguagePreference {
+  localeOverride: string | null;
+  saving: boolean;
+  error: string;
+  onChange: (value: string | null) => void;
+}
+
+export interface GeneralConfirmBeforeClosePreference {
+  mode: ConfirmBeforeCloseMode;
+  saving: boolean;
+  error: string;
+  onChange: (value: ConfirmBeforeCloseMode) => void;
+}
+
+export interface GeneralDefaultFullViewPreference {
+  enabled: boolean;
+  saving: boolean;
+  error: string;
+  onChange: (value: boolean) => void;
+}
+
 export type NotificationSoundTheme =
   | "default"
   | "basso"

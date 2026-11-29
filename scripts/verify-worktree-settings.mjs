@@ -16,7 +16,11 @@ vm.runInNewContext(ts.transpileModule(fs.readFileSync("src/components/WorktreeSe
   compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.React, esModuleInterop: true },
 }).outputText, {
   exports: module.exports,
-  require: name => name === "react" ? react : { tauriInvoke: (...args) => { requests.push(args); return invoke(...args); } },
+  require: name => name === "react"
+    ? react
+    : name === "./GeneralPreferenceSelect"
+      ? { GeneralPreferenceSelect: props => react.createElement("general-preference-select", props, props.options.find(o => o.value === props.value)?.label ?? "") }
+      : { tauriInvoke: (...args) => { requests.push(args); return invoke(...args); } },
 });
 const render = () => { cursor = 0; tree = module.exports.WorktreeSettings(); };
 const nodes = node => node && typeof node === "object" ? [node, ...node.children.flatMap(nodes)] : [];
@@ -27,7 +31,7 @@ const key = (extra = {}) => ({ key: "s", ctrlKey: true, nativeEvent: {}, prevent
 const flush = async () => { for (let i = 0; i < 12; i++) await Promise.resolve(); };
 let stored = null;
 invoke = async (command, args) => {
-  if (command === "worktree_preferences_read") return { hostId: "local", preferences: { autoCleanupEnabled: true, keepCount: 15, upstreamRefreshMode: "never", confirmBeforeDelete: true }, expected: {} };
+  if (command === "worktree_preferences_read") return { hostId: "local", preferences: { creationPreference: "ask", autoCleanupEnabled: true, keepCount: 15, upstreamRefreshMode: "never", confirmBeforeDelete: true }, expected: {} };
   assert.equal(args.key, "git-worktree-root");
   if (command === "desktop_state_set") stored = args.value;
   else return stored;
@@ -35,12 +39,14 @@ invoke = async (command, args) => {
 render(); const cleanup = effect(); await flush(); render();
 assert.equal(input().props.value, "");
 assert.equal(input().props["aria-label"], "工作树根目录");
-assert.ok(nodes(section()).includes(input()), "root is the first row of creation and cleanup");
+assert.ok(nodes(section()).includes(input()), "root is inside creation and cleanup");
 assert.equal(nodes(tree).some(node => node.type === "button" && text(node) === "保存"), false);
 const rendered = text(tree);
 for (const expectedCopy of [
   "管理项目的独立工作副本",
   "创建与清理",
+  "创建工作树以进行编辑",
+  "Codex 可根据需要创建工作树，将修改与你的修改分开。",
   "留空以使用默认位置",
   "创建工作树前获取远程更新",
   "创建工作树前，检查远程仓库是否有更新的提交",

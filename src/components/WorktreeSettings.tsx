@@ -1,8 +1,46 @@
 import React, { useEffect, useRef, useState } from "react";
 import { tauriInvoke } from "../bridge";
+import { GeneralPreferenceSelect } from "./GeneralPreferenceSelect";
 import "./WorktreeSettings.css";
 
+export type WorktreeCreationPreference = "ask" | "always" | "dirty" | "never";
+
+export const WORKTREE_CREATION_PREFERENCE_OPTIONS: { value: WorktreeCreationPreference; label: string }[] = [
+  { value: "ask", label: "需要时询问" },
+  { value: "always", label: "始终允许" },
+  { value: "dirty", label: "检出目录存在未提交的更改或未跟踪文件时允许" },
+  { value: "never", label: "从不创建" },
+];
+
+export function normalizeWorktreeCreationPreference(value: unknown): WorktreeCreationPreference {
+  if (value === "always" || value === "dirty" || value === "never") return value;
+  return "ask";
+}
+
+export function shouldCreateWorktreeForEdits(
+  preference: WorktreeCreationPreference,
+  checkoutIsDirty: boolean,
+): boolean | "ask" {
+  switch (preference) {
+    case "always":
+      return true;
+    case "dirty":
+      return checkoutIsDirty;
+    case "never":
+      return false;
+    case "ask":
+    default:
+      return "ask";
+  }
+}
+
+export async function readWorktreeCreationPreference(hostId = "local"): Promise<WorktreeCreationPreference> {
+  const snapshot = await tauriInvoke<WorktreePreferenceSnapshot>("worktree_preferences_read", { hostId });
+  return normalizeWorktreeCreationPreference(snapshot?.preferences?.creationPreference);
+}
+
 export type WorktreePreferences = {
+  creationPreference: WorktreeCreationPreference;
   autoCleanupEnabled: boolean;
   keepCount: number;
   upstreamRefreshMode: "never" | "best-effort";
@@ -251,7 +289,44 @@ export function WorktreeSettings() {
         </div>
         {error && <p role="alert" className="error-banner">{error}</p>}
         {notice && <p role="status" className="worktree-status-notice">{notice}</p>}
+        {preferenceBusy && !preferences && <p role="status" className="worktree-loading-inline">正在加载设置…</p>}
+        {preferenceError && (
+          <div role="alert" className="error-banner">
+            <span>{preferenceError}</span>
+            <button type="button" className="secondary-btn" disabled={preferenceBusy} onClick={() => void reloadPreferences()}>
+              重新读取
+            </button>
+          </div>
+        )}
+        {preferenceNotice && <p role="status" className="worktree-status-notice">{preferenceNotice}</p>}
         <div className="worktree-preference-list">
+          <div className="worktree-preference-row">
+            <div className="worktree-preference-copy">
+              <label htmlFor="worktree-creation-preference">创建工作树以进行编辑</label>
+              <p id="worktree-creation-preference-hint">Codex 可根据需要创建工作树，将修改与你的修改分开。</p>
+            </div>
+            <div
+              className="worktree-creation-control"
+              data-worktree-creation-preference={values?.creationPreference ?? "ask"}
+              style={{ flex: "0 1 auto", minWidth: 0, maxWidth: "min(320px, 55%)" }}
+            >
+              <GeneralPreferenceSelect
+                id="worktree-creation-preference"
+                label="创建工作树以进行编辑"
+                value={values?.creationPreference ?? "ask"}
+                disabled={preferenceDisabled}
+                options={WORKTREE_CREATION_PREFERENCE_OPTIONS}
+                onChange={value =>
+                  void savePreferences(
+                    { creationPreference: normalizeWorktreeCreationPreference(value) },
+                    "",
+                    "无法保存工作树偏好设置"
+                  )
+                }
+              />
+            </div>
+          </div>
+
           <div className="worktree-preference-row worktree-root-row">
             <div className="worktree-preference-copy">
               <label htmlFor="worktree-root">工作树根目录</label>
@@ -273,17 +348,6 @@ export function WorktreeSettings() {
               />
             </div>
           </div>
-
-          {preferenceBusy && !preferences && <p role="status" className="worktree-loading-inline">正在加载设置…</p>}
-          {preferenceError && (
-            <div role="alert" className="error-banner">
-              <span>{preferenceError}</span>
-              <button type="button" className="secondary-btn" disabled={preferenceBusy} onClick={() => void reloadPreferences()}>
-                重新读取
-              </button>
-            </div>
-          )}
-          {preferenceNotice && <p role="status" className="worktree-status-notice">{preferenceNotice}</p>}
 
           <div className="worktree-preference-row">
             <div className="worktree-preference-copy">
