@@ -2,7 +2,6 @@ import React, { useId, useRef, useState } from "react";
 import {
   FolderIcon,
   BellIcon,
-  WorktreeIcon,
   SettingsIcon,
   SparklesIcon,
   ArchiveIcon,
@@ -19,6 +18,47 @@ import {
 import { MainViewRoute } from "../types";
 import type { AccountReadResult } from "../config";
 import "./NavigationRail.css";
+
+const KNOWN_RAIL_PLAN_LABELS: Record<string, string> = {
+  free: "Free",
+  plus: "Plus",
+  prolite: "Pro 100",
+  pro: "Pro",
+  promax: "Pro 500",
+  go: "Go",
+  team: "Team",
+  business: "Business",
+  enterprise: "Enterprise",
+  edu: "Edu",
+  education: "Edu",
+  edu_plus: "Edu Plus",
+  edu_pro: "Edu Pro",
+};
+
+function formatRailPlanLabel(planType: string | null | undefined): string | null {
+  const normalized = planType?.trim();
+  if (!normalized) return null;
+  return KNOWN_RAIL_PLAN_LABELS[normalized.toLowerCase()] ?? normalized;
+}
+
+function RailPersonalizationIcon() {
+  return (
+    <svg width={16} height={16} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <circle cx="8" cy="8" r="5.5" />
+      <path d="M8 4.8v1.6M8 9.6v1.6M4.8 8h1.6M9.6 8h1.6" />
+    </svg>
+  );
+}
+
+function RailLogoutIcon() {
+  return (
+    <svg width={16} height={16} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M6.2 2.8H4.2A1.4 1.4 0 0 0 2.8 4.2v7.6a1.4 1.4 0 0 0 1.4 1.4h2" />
+      <path d="M10.2 5.2 13 8l-2.8 2.8" />
+      <path d="M13 8H6.5" />
+    </svg>
+  );
+}
 
 function RailHomeIcon({ filled }: { filled: boolean }) {
   return filled ? (
@@ -90,7 +130,6 @@ function RailCodeReviewIcon({ size = 20 }: { size?: number }) {
 type ExploreItemId =
   | "review"
   | "projects"
-  | "worktrees"
   | "sites"
   | "images"
   | "gpts"
@@ -103,7 +142,6 @@ const DEFAULT_PINNED_EXPLORE_IDS: ExploreItemId[] = ["review"];
 const VALID_EXPLORE_IDS = new Set<ExploreItemId>([
   "review",
   "projects",
-  "worktrees",
   "sites",
   "images",
   "gpts",
@@ -138,10 +176,13 @@ export interface NavigationRailProps {
   appServerConnected: boolean;
   accountInfo?: AccountReadResult | null;
   petVisible?: boolean;
+  petToggleShortcut?: string;
   onTogglePet?: () => void;
   onToggleSidebar: () => void;
   onNavigate: (route: MainViewRoute) => void;
   onOpenUsage: () => void;
+  onOpenPersonalization?: () => void;
+  onLogout?: () => void;
   onCommand: (command: string) => void;
 }
 
@@ -151,9 +192,12 @@ export const NavigationRail: React.FC<NavigationRailProps> = ({
   appServerConnected,
   accountInfo,
   petVisible = false,
+  petToggleShortcut = "Alt+Win+P",
   onTogglePet,
   onNavigate,
   onOpenUsage,
+  onOpenPersonalization,
+  onLogout,
   onCommand,
 }) => {
   const instanceId = useId().replace(/:/g, "");
@@ -186,6 +230,7 @@ export const NavigationRail: React.FC<NavigationRailProps> = ({
   const avatar = hasIdentity && account?.type === "chatgpt" && account.email?.trim()
     ? account.email.trim()[0].toUpperCase()
     : null;
+  const planLabel = account?.type === "chatgpt" ? formatRailPlanLabel(account.planType) : null;
 
   const togglePinExploreItem = (id: ExploreItemId) => {
     setPinnedExploreIds((previous) => {
@@ -390,6 +435,8 @@ export const NavigationRail: React.FC<NavigationRailProps> = ({
       aria-label={title}
       aria-pressed={active}
       title={title}
+      data-tooltip={title}
+      data-tooltip-placement="right"
     >
       {icon}
       {badgeDot && <span className="nav-rail-badge-dot" aria-hidden="true" />}
@@ -420,14 +467,6 @@ export const NavigationRail: React.FC<NavigationRailProps> = ({
       menuIcon: <FolderIcon size={16} />,
       railIcon: <FolderIcon size={18} />,
       matchesRoute: (route) => route === "projects",
-    },
-    {
-      id: "worktrees",
-      route: "worktrees",
-      label: "Worktrees",
-      menuIcon: <WorktreeIcon size={16} />,
-      railIcon: <WorktreeIcon size={18} />,
-      matchesRoute: (route) => route === "worktrees",
     },
     {
       id: "sites",
@@ -507,6 +546,8 @@ export const NavigationRail: React.FC<NavigationRailProps> = ({
           aria-haspopup="menu"
           aria-expanded={openMenu === "more"}
           title="探索"
+          data-tooltip="探索"
+          data-tooltip-placement="right"
           onClick={(event) => positionMenu(event, false)}
           onPointerDown={() => { keyboardOpenRef.current = false; }}
           onKeyDown={(event) => handleTriggerKeys(event, false)}
@@ -538,6 +579,8 @@ export const NavigationRail: React.FC<NavigationRailProps> = ({
           aria-haspopup="menu"
           aria-expanded={openMenu === "profile"}
           title="打开个人资料菜单"
+          data-tooltip="个人资料与设置"
+          data-tooltip-placement="right"
           onClick={(event) => positionMenu(event, true)}
           onPointerDown={() => { keyboardOpenRef.current = false; }}
           onKeyDown={(event) => handleTriggerKeys(event, true)}
@@ -612,6 +655,7 @@ export const NavigationRail: React.FC<NavigationRailProps> = ({
           <span className={`nav-rail-avatar large ${hasIdentity ? "has-identity" : "anonymous"}`} aria-hidden="true">{avatar ?? <SettingsIcon size={16} />}</span>
           <div>
             <strong>{identity}</strong>
+            {planLabel && <span>{planLabel}</span>}
           </div>
         </div>}
         {account?.type === "chatgpt" && <button type="button" role="menuitem" className="nav-rail-menu-item" onClick={(event) => { closePopover(event.currentTarget); onOpenUsage(); }}>
@@ -622,6 +666,13 @@ export const NavigationRail: React.FC<NavigationRailProps> = ({
           <button type="button" role="menuitem" className="nav-rail-menu-item" onClick={(event) => { closePopover(event.currentTarget); onTogglePet(); }}>
             <SparklesIcon size={16} />
             <span>{petVisible ? "隐藏 Mini" : "显示 Mini"}</span>
+            {petToggleShortcut && <kbd>{petToggleShortcut}</kbd>}
+          </button>
+        )}
+        {onOpenPersonalization && (
+          <button type="button" role="menuitem" className="nav-rail-menu-item" onClick={(event) => { closePopover(event.currentTarget); onOpenPersonalization(); }}>
+            <RailPersonalizationIcon />
+            <span>个性化</span>
           </button>
         )}
         <button type="button" role="menuitem" className="nav-rail-menu-item" onClick={(event) => { closePopover(event.currentTarget); onNavigate("settings"); }}>
@@ -645,6 +696,12 @@ export const NavigationRail: React.FC<NavigationRailProps> = ({
           <span>帮助</span>
           <ChevronRightIcon size={13} />
         </button>
+        {account && onLogout && (
+          <button type="button" role="menuitem" className="nav-rail-menu-item danger" onClick={(event) => { closePopover(event.currentTarget); onLogout(); }}>
+            <RailLogoutIcon />
+            <span>退出登录</span>
+          </button>
+        )}
         <div
           ref={helpRef}
           id={`${instanceId}-help`}

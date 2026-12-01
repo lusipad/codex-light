@@ -6,9 +6,12 @@ use crate::{
     appshots_entry::{
         Controller, Destination, Hotkey, PrimaryWindow, Registration, Route, Scope, State,
     },
-    appshots_host::{HostCapture, HostError},
+    appshots_host::{CaptureTarget, HostCapture, HostError},
     appshots_native_entry::{EntryEvent, NativeEntry},
-    appshots_target::{read_target_metadata, TargetError, TargetMetadata},
+    appshots_target::{
+        list_capturable_targets, read_target_metadata, CaptureTargetWindow, TargetError,
+        TargetMetadata,
+    },
 };
 use std::{
     io,
@@ -28,6 +31,7 @@ pub(crate) struct RuntimeConfiguration {
     pub capable: bool,
     pub hotkey: Option<Hotkey>,
     pub destination: Destination,
+    pub sound_enabled: bool,
     pub primary: Option<PrimaryWindow>,
     pub work_allowed: Option<bool>,
 }
@@ -36,6 +40,8 @@ pub(crate) struct RuntimeConfiguration {
 pub(crate) enum RuntimeFailure {
     Native(u32),
     Target(TargetError),
+    NoOtherWindow,
+    RouteUnavailable(&'static str),
     Capture(HostError),
     Cleanup(Arc<HostError>),
 }
@@ -45,6 +51,8 @@ impl std::fmt::Display for RuntimeFailure {
         match self {
             Self::Native(code) => write!(f, "原生热键或窗口监听错误（错误码 {code}）"),
             Self::Target(error) => f.write_str(error.message()),
+            Self::NoOtherWindow => f.write_str("未发现可捕获的其他应用窗口。"),
+            Self::RouteUnavailable(message) => f.write_str(message),
             Self::Capture(error) => write!(f, "窗口捕获失败（{error:?}）"),
             Self::Cleanup(error) => write!(f, "捕获清理失败（{error:?}）"),
         }
@@ -68,6 +76,7 @@ pub(crate) enum RuntimeEvent {
         origin: String,
         metadata: TargetMetadata,
         capture: HostCapture,
+        sound_enabled: bool,
     },
     Retired {
         id: Uuid,
@@ -293,6 +302,10 @@ struct Flight {
 struct Owner {
     #[cfg(test)]
     native_start_error: Option<u32>,
+    #[cfg(test)]
+    fallback_targets: Option<Result<Vec<CaptureTargetWindow>, TargetError>>,
+    #[cfg(test)]
+    metadata_override: Option<Result<TargetMetadata, TargetError>>,
     root: PathBuf,
     emit: Box<dyn Fn(RuntimeEvent) + Send>,
     controller: Controller,
@@ -309,6 +322,10 @@ impl Owner {
         Self {
             #[cfg(test)]
             native_start_error: None,
+            #[cfg(test)]
+            fallback_targets: None,
+            #[cfg(test)]
+            metadata_override: None,
             root,
             emit,
             controller: Controller::default(),
@@ -743,6 +760,36 @@ impl Owner {
                         return;
                     }
                 };
+                if target.hwnd == 0 || target.pid == 0 || target.process_creation_time == 0 {
+                    return;
+                }
+                let self_pid = std::process::id();
+                let target = if target.pid == self_pid {
+                    if !self.controller.can_down(self.generation, input_epoch) {
+                        return;
+                    }
+                    match resolve_entry_target(target, self_pid, || {
+                        #[cfg(test)]
+                        if let Some(fallback) = self.fallback_targets.as_ref() {
+                            return fallback.clone();
+                        }
+                        list_capturable_targets()
+                    }) {
+                        Ok(resolved) => resolved,
+                        Err(error) => {
+                            if self.flight.is_some() {
+                                self.retire();
+                                if self.health().is_err() {
+                                    return;
+                                }
+                            }
+                            (self.emit)(RuntimeEvent::Failed { id: None, error });
+                            return;
+                        }
+                    }
+                } else {
+                    target
+                };
                 let Some(start) = self.controller.down(self.generation, input_epoch, target) else {
                     return;
                 };
@@ -757,7 +804,14 @@ impl Owner {
                     }
                     (self.emit)(RuntimeEvent::Retired { id: old.id });
                 }
-                let metadata = match read_target_metadata(target) {
+                #[cfg(test)]
+                let metadata = match self.metadata_override.as_ref() {
+                    Some(overridden) => overridden.clone(),
+                    None => read_target_metadata(target),
+                };
+                #[cfg(not(test))]
+                let metadata = read_target_metadata(target);
+                let metadata = match metadata {
                     Ok(metadata) => metadata,
                     Err(error) => {
                         self.controller.retire();
@@ -803,10 +857,19 @@ impl Owner {
                 let Some(config) = self.config.as_ref() else {
                     return;
                 };
+                let destination = config.destination;
+                let primary_alive = config
+                    .primary
+                    .as_ref()
+                    .is_some_and(|p| p.is_primary && p.alive);
+                let can_accept = config
+                    .primary
+                    .as_ref()
+                    .is_some_and(|p| p.is_primary && p.alive && p.can_accept);
                 if let Some((id, route)) = self.controller.up(
                     self.generation,
                     input_epoch,
-                    config.destination,
+                    destination,
                     config.primary.as_ref(),
                     now_ms(),
                     config.work_allowed == Some(true),
@@ -815,8 +878,22 @@ impl Owner {
                         if route != Route::Skip {
                             flight.route = route;
                             self.dispatch();
+                            self.start_capture();
+                        } else if flight.route == Route::Skip {
+                            self.controller.retire();
+                            self.flight = None;
+                            if primary_alive {
+                                (self.emit)(RuntimeEvent::Failed {
+                                    id: None,
+                                    error: RuntimeFailure::RouteUnavailable(route_skip_hint(
+                                        destination,
+                                        can_accept,
+                                    )),
+                                });
+                            }
+                        } else {
+                            self.start_capture();
                         }
-                        self.start_capture();
                     }
                 }
             }
@@ -886,6 +963,7 @@ impl Owner {
             return;
         }
         let flight = self.flight.take().unwrap();
+        let sound_enabled = self.config.as_ref().map_or(true, |c| c.sound_enabled);
         match result {
             Ok(capture)
                 if self
@@ -899,6 +977,7 @@ impl Owner {
                     origin: flight.origin,
                     metadata: flight.metadata,
                     capture,
+                    sound_enabled,
                 });
             }
             Err(error) => {
@@ -915,6 +994,54 @@ impl Owner {
     }
 }
 
+fn first_non_self_target(
+    targets: &[CaptureTargetWindow],
+    self_pid: u32,
+) -> Option<CaptureTarget> {
+    targets.iter().find_map(|window| {
+        if window.pid == 0 || window.pid == self_pid {
+            return None;
+        }
+        let hwnd = window.hwnd.parse::<u64>().ok().filter(|&value| value != 0)?;
+        let process_creation_time = window
+            .creation_time
+            .parse::<u64>()
+            .ok()
+            .filter(|&value| value != 0)?;
+        Some(CaptureTarget {
+            hwnd,
+            pid: window.pid,
+            process_creation_time,
+        })
+    })
+}
+
+fn resolve_entry_target(
+    target: CaptureTarget,
+    self_pid: u32,
+    list_targets: impl FnOnce() -> Result<Vec<CaptureTargetWindow>, TargetError>,
+) -> Result<CaptureTarget, RuntimeFailure> {
+    if target.pid != self_pid {
+        return Ok(target);
+    }
+    match list_targets() {
+        Ok(windows) => {
+            first_non_self_target(&windows, self_pid).ok_or(RuntimeFailure::NoOtherWindow)
+        }
+        Err(error) => Err(RuntimeFailure::Target(error)),
+    }
+}
+
+fn route_skip_hint(destination: Destination, can_accept: bool) -> &'static str {
+    if !can_accept {
+        "请切换到聊天页面后再使用应用快照快捷键，或在「应用快照目标位置」选择「当前聊天」。"
+    } else if destination == Destination::NewChat {
+        "当前账号暂不支持自动创建 Work 新聊天，请先切换到新聊天页面，或在「应用快照目标位置」选择「当前聊天」。"
+    } else {
+        "请切换到聊天页面后再使用应用快照快捷键，或在「应用快照目标位置」选择「当前聊天」。"
+    }
+}
+
 fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -926,7 +1053,6 @@ fn now_ms() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::appshots_host::CaptureTarget;
     use std::sync::{Arc, Mutex};
 
     fn scope(composer: &str) -> Scope {
@@ -944,6 +1070,7 @@ mod tests {
             capable: true,
             hotkey: Some(Hotkey::DoubleAlt),
             destination: Destination::Automatic,
+            sound_enabled: true,
             primary: Some(PrimaryWindow {
                 is_primary: true,
                 alive: true,
@@ -1990,5 +2117,248 @@ mod tests {
         assert!(owner.flight.is_none());
         assert!(matches!(owner.health(), Err(RuntimeError::Cleanup(_))));
         assert_eq!(owner.controller.state().registration, Registration::None);
+    }
+
+    #[test]
+    fn sound_enabled_only_refresh_keeps_registration_and_active_flight() {
+        let (mut owner, id) = owner(Route::Current);
+        assert!(boolean(&mut owner, |reply| Command::Claim(
+            id,
+            "main".into(),
+            scope("original"),
+            reply
+        )));
+        let generation = owner.generation;
+        let mut next = config();
+        next.sound_enabled = false;
+        owner.configure(next).unwrap();
+        assert_eq!(owner.generation, generation);
+        assert_eq!(owner.controller.state().registration, Registration::Ready);
+        assert!(!owner.config.as_ref().unwrap().sound_enabled);
+        assert!(owner
+            .flight
+            .as_ref()
+            .is_some_and(|flight| flight.id == id && flight.claimed));
+    }
+
+    fn fixture_window(hwnd: u64, pid: u32, creation_time: u64) -> CaptureTargetWindow {
+        CaptureTargetWindow {
+            hwnd: hwnd.to_string(),
+            pid,
+            creation_time: creation_time.to_string(),
+            title: "Other App".into(),
+            app_name: "OtherApp".into(),
+            process_name: "other.exe".into(),
+            bundle_identifier: r"process:C:\Other\other.exe".into(),
+        }
+    }
+
+    #[test]
+    fn self_pid_foreground_target_falls_back_to_first_other_window_or_emits_clear_error() {
+        let self_pid = std::process::id();
+        let non_self = CaptureTarget {
+            hwnd: 55,
+            pid: self_pid.wrapping_add(1).max(1),
+            process_creation_time: 777,
+        };
+        let mut listed = false;
+        let resolved = resolve_entry_target(non_self, self_pid, || {
+            listed = true;
+            Ok(Vec::new())
+        })
+        .unwrap();
+        assert_eq!(
+            (resolved.hwnd, resolved.pid, resolved.process_creation_time),
+            (non_self.hwnd, non_self.pid, non_self.process_creation_time)
+        );
+        assert!(!listed, "non-self foreground window must not enumerate windows");
+
+        let events = Arc::new(Mutex::new(Vec::<String>::new()));
+        let recorded = events.clone();
+        let mut owner = Owner::new(
+            PathBuf::new(),
+            Box::new(move |event| match event {
+                RuntimeEvent::Route { route, .. } => {
+                    recorded.lock().unwrap().push(format!("route:{route:?}"));
+                }
+                RuntimeEvent::Failed { id, error } => {
+                    recorded
+                        .lock()
+                        .unwrap()
+                        .push(format!("failed:{}:{error}", id.is_some()));
+                }
+                _ => {}
+            }),
+        );
+        owner.config = Some(config());
+        let change = owner
+            .controller
+            .reconcile(Some(true), true, Some(Hotkey::DoubleAlt));
+        owner.generation = change.generation;
+        assert!(owner.controller.registration_ready(change.generation, 1));
+        owner.metadata_override = Some(Ok(TargetMetadata {
+            app_identifier: r"process:C:\Other\other.exe".into(),
+            display_name: "OtherApp".into(),
+            window_title: Some("Other App".into()),
+        }));
+
+        // When no other window exists, emit NoOtherWindow without latching Codex itself.
+        owner.fallback_targets = Some(Ok(vec![fixture_window(10, self_pid, 100)]));
+        owner.native_event(EntryEvent::Down {
+            input_epoch: 1,
+            target: Ok(CaptureTarget {
+                hwnd: 10,
+                pid: self_pid,
+                process_creation_time: 100,
+            }),
+        });
+        assert!(owner.flight.is_none());
+        assert_eq!(
+            *events.lock().unwrap(),
+            vec!["failed:false:未发现可捕获的其他应用窗口。"]
+        );
+
+        // When a non-self window exists, pick it and route cleanly without self-capture.
+        events.lock().unwrap().clear();
+        let other_pid = self_pid.wrapping_add(7).max(1);
+        owner.fallback_targets = Some(Ok(vec![
+            fixture_window(10, self_pid, 100),
+            fixture_window(202, other_pid, 999),
+            fixture_window(303, other_pid + 1, 1000),
+        ]));
+        owner.native_event(EntryEvent::Down {
+            input_epoch: 1,
+            target: Ok(CaptureTarget {
+                hwnd: 10,
+                pid: self_pid,
+                process_creation_time: 100,
+            }),
+        });
+        let id = owner.flight.as_ref().expect("fallback flight latched").id;
+        assert_eq!(*events.lock().unwrap(), vec!["route:Current"]);
+        assert!(owner.controller.claim(id, "main", "user:account"));
+        assert!(owner.controller.consume(id, "main", &scope("original")));
+        owner.native_event(EntryEvent::Up { input_epoch: 1 });
+        let locked = owner
+            .controller
+            .start_capture(id, "main", &scope("original"))
+            .unwrap();
+        assert_eq!(
+            (locked.hwnd, locked.pid, locked.process_creation_time),
+            (202, other_pid, 999)
+        );
+    }
+
+    #[test]
+    fn non_silent_route_behavior_degrades_automatic_and_reports_unavailable_routes() {
+        let ready_owner = |cfg: RuntimeConfiguration| {
+            let events = Arc::new(Mutex::new(Vec::<String>::new()));
+            let recorded = events.clone();
+            let mut owner = Owner::new(
+                PathBuf::new(),
+                Box::new(move |event| match event {
+                    RuntimeEvent::Route { route, .. } => {
+                        recorded.lock().unwrap().push(format!("route:{route:?}"));
+                    }
+                    RuntimeEvent::Failed { id, error } => {
+                        recorded
+                            .lock()
+                            .unwrap()
+                            .push(format!("failed:{}:{error}", id.is_some()));
+                    }
+                    _ => {}
+                }),
+            );
+            owner.config = Some(cfg);
+            let change = owner
+                .controller
+                .reconcile(Some(true), true, Some(Hotkey::DoubleAlt));
+            owner.generation = change.generation;
+            assert!(owner.controller.registration_ready(change.generation, 1));
+            owner.metadata_override = Some(Ok(TargetMetadata {
+                app_identifier: r"process:C:\Other\other.exe".into(),
+                display_name: "OtherApp".into(),
+                window_title: Some("Other App".into()),
+            }));
+            (owner, events)
+        };
+        let other_target = CaptureTarget {
+            hwnd: 90,
+            pid: std::process::id().wrapping_add(5).max(1),
+            process_creation_time: 555,
+        };
+
+        // 1. Automatic (>60s) without work_allowed while primary can accept -> degrades to Route::Current.
+        let mut auto_no_work = config();
+        auto_no_work.destination = Destination::Automatic;
+        auto_no_work.work_allowed = Some(false);
+        auto_no_work.primary.as_mut().unwrap().focused = false;
+        auto_no_work.primary.as_mut().unwrap().last_active_ms = Some(1);
+        let (mut owner, events) = ready_owner(auto_no_work);
+        owner.native_event(EntryEvent::Down {
+            input_epoch: 1,
+            target: Ok(other_target),
+        });
+        assert!(events.lock().unwrap().is_empty(), "waits for Up before fallback");
+        owner.native_event(EntryEvent::Up { input_epoch: 1 });
+        assert_eq!(*events.lock().unwrap(), vec!["route:Current"]);
+        assert!(owner.flight.is_some());
+
+        // 2. Automatic (>60s) WITH work_allowed == Some(true) -> preserves Route::NewChat.
+        let mut auto_work = config();
+        auto_work.destination = Destination::Automatic;
+        auto_work.work_allowed = Some(true);
+        auto_work.primary.as_mut().unwrap().focused = false;
+        auto_work.primary.as_mut().unwrap().last_active_ms = Some(1);
+        let (mut owner, events) = ready_owner(auto_work);
+        owner.native_event(EntryEvent::Down {
+            input_epoch: 1,
+            target: Ok(other_target),
+        });
+        owner.native_event(EntryEvent::Up { input_epoch: 1 });
+        assert_eq!(*events.lock().unwrap(), vec!["route:NewChat"]);
+
+        // 3. NewChat without work_allowed (and !is_new_chat) -> emits Failed hint instead of silent skip.
+        let mut new_chat_no_work = config();
+        new_chat_no_work.destination = Destination::NewChat;
+        new_chat_no_work.work_allowed = Some(false);
+        new_chat_no_work.primary.as_mut().unwrap().is_new_chat = false;
+        let (mut owner, events) = ready_owner(new_chat_no_work);
+        owner.native_event(EntryEvent::Down {
+            input_epoch: 1,
+            target: Ok(other_target),
+        });
+        owner.native_event(EntryEvent::Up { input_epoch: 1 });
+        assert!(owner.flight.is_none(), "unroutable flight must be retired");
+        let emitted = events.lock().unwrap();
+        assert_eq!(emitted.len(), 1);
+        assert!(emitted[0].starts_with("failed:false:"));
+        assert!(emitted[0].contains("应用快照目标位置"));
+
+        // 4. Primary on Settings page (can_accept == false) without work_allowed -> emits Failed hint.
+        let mut settings_page = config();
+        settings_page.destination = Destination::LastChat;
+        settings_page.work_allowed = None;
+        settings_page.primary.as_mut().unwrap().can_accept = false;
+        let (mut owner, events) = ready_owner(settings_page);
+        owner.native_event(EntryEvent::Down {
+            input_epoch: 1,
+            target: Ok(other_target),
+        });
+        owner.native_event(EntryEvent::Up { input_epoch: 1 });
+        assert!(owner.flight.is_none());
+        let emitted = events.lock().unwrap();
+        assert_eq!(emitted.len(), 1);
+        assert!(emitted[0].starts_with("failed:false:"));
+        assert!(emitted[0].contains("聊天页面"));
+
+        // 5. Already-dispatched Down (Route::Current) followed by Up must NOT emit Failed.
+        let (mut owner, events) = ready_owner(config());
+        owner.native_event(EntryEvent::Down {
+            input_epoch: 1,
+            target: Ok(other_target),
+        });
+        owner.native_event(EntryEvent::Up { input_epoch: 1 });
+        assert_eq!(*events.lock().unwrap(), vec!["route:Current"]);
     }
 }

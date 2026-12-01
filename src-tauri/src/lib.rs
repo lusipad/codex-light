@@ -58,6 +58,8 @@ mod plugin_operations;
 mod git_message_generation;
 mod remote_review;
 mod recent_workspace_files;
+pub mod hooks_config;
+pub mod remote_connections;
 
 use app_server::{AppServerManager, AppServerStatus, PendingServerRequest};
 use config_skills::{
@@ -188,7 +190,7 @@ async fn app_server_call(
     method: String,
     mut params: Option<Value>,
 ) -> Result<Value, String> {
-    let appshots_destination_mutation = is_appshots_destination_write(&method, params.as_ref());
+    let appshots_config_mutation = is_appshots_config_write(&method, params.as_ref());
     if matches!(method.as_str(), "thread/start" | "thread/resume") {
         if let Some(params) = params.as_mut().and_then(Value::as_object_mut) {
             let requested = params.remove("codexNativeScheduleTool") == Some(Value::Bool(true));
@@ -262,7 +264,7 @@ async fn app_server_call(
         if is_mcp_config_write(&method, params.as_ref()) {
             let _ = app.emit("mcp-settings-changed", json!({}));
         }
-        if appshots_destination_mutation {
+        if appshots_config_mutation {
             let _ = app.emit("appshots-settings-changed", json!({}));
         }
         result?
@@ -273,7 +275,7 @@ async fn app_server_call(
             // other windows to reread; never broadcast config values or secrets.
             let _ = app.emit("mcp-settings-changed", json!({}));
         }
-        if appshots_destination_mutation {
+        if appshots_config_mutation {
             let _ = app.emit("appshots-settings-changed", json!({}));
         }
         result?
@@ -308,10 +310,13 @@ async fn app_server_call(
     Ok(res)
 }
 
-fn is_appshots_destination_write(method: &str, params: Option<&Value>) -> bool {
+fn is_appshots_config_write(method: &str, params: Option<&Value>) -> bool {
     let Some(params) = params else { return false; };
     let target = |edit: &Value| edit.get("keyPath").and_then(Value::as_str)
-        .is_some_and(|key| matches!(key, "desktop" | "desktop.appshotDestination"));
+        .is_some_and(|key| matches!(
+            key,
+            "desktop" | "desktop.appshotDestination" | "desktop.appshotSoundEnabled"
+        ));
     match method {
         "config/value/write" => target(params),
         "config/batchWrite" => params.get("edits").and_then(Value::as_array)
@@ -324,16 +329,24 @@ fn is_appshots_destination_write(method: &str, params: Option<&Value>) -> bool {
 mod appshots_config_event_tests {
     use super::*;
     #[test]
-    fn appshots_destination_writes_invalidate_without_exposing_or_matching_values() {
-        assert!(is_appshots_destination_write("config/batchWrite", Some(&json!({"edits":[{"keyPath":"desktop.appshotDestination","value":"last-chat"}]}))));
-        assert!(is_appshots_destination_write("config/value/write", Some(&json!({"keyPath":"desktop","value":{}}))));
+    fn appshots_config_writes_invalidate_without_exposing_or_matching_values() {
+        assert!(is_appshots_config_write("config/batchWrite", Some(&json!({"edits":[{"keyPath":"desktop.appshotDestination","value":"last-chat"}]}))));
+        assert!(is_appshots_config_write("config/batchWrite", Some(&json!({"edits":[{"keyPath":"desktop.appshotSoundEnabled","value":false}]}))));
+        assert!(is_appshots_config_write("config/value/write", Some(&json!({"keyPath":"desktop.appshotSoundEnabled","value":true}))));
+        assert!(is_appshots_config_write("config/value/write", Some(&json!({"keyPath":"desktop","value":{}}))));
         for method in ["config/read", "configRequirements/read"] {
-            assert!(!is_appshots_destination_write(method, Some(&json!({"keyPath":"desktop.appshotDestination"}))));
+            assert!(!is_appshots_config_write(method, Some(&json!({"keyPath":"desktop.appshotDestination"}))));
+            assert!(!is_appshots_config_write(method, Some(&json!({"keyPath":"desktop.appshotSoundEnabled"}))));
         }
-        for key in ["desktop.appshotDestinationOther", "model", "mcp_servers", "desktop.appshotSoundEnabled"] {
-            assert!(!is_appshots_destination_write("config/value/write", Some(&json!({"keyPath":key,"value":"desktop.appshotDestination"}))));
+        for key in [
+            "desktop.appshotDestinationOther",
+            "desktop.appshotSoundEnabledOther",
+            "model",
+            "mcp_servers",
+        ] {
+            assert!(!is_appshots_config_write("config/value/write", Some(&json!({"keyPath":key,"value":"desktop.appshotDestination"}))));
         }
-        assert!(!is_appshots_destination_write("config/batchWrite", None));
+        assert!(!is_appshots_config_write("config/batchWrite", None));
     }
 }
 
@@ -947,6 +960,19 @@ async fn profile_mutation(
 }
 
 #[tauri::command]
+async fn profile_photo_upload(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    request: chatgpt_service::ProfilePhotoUploadRequest,
+) -> Result<chatgpt_service::ProfilePhotoUploadResponse, chatgpt_service::ServiceError> {
+    state.chatgpt_service.profile_photo_upload(request, |method, params| {
+        let app = &app;
+        let state = &state;
+        async move { state.app_server.call(app, method, Some(params)).await }
+    }).await
+}
+
+#[tauri::command]
 async fn account_instructions_read(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -1074,6 +1100,55 @@ async fn share_thread_asset_read(
     Ok(result)
 }
 
+const OFFICIAL_STATSIG_APP_VERSION: &str = "26.1120.50957";
+const OFFICIAL_STATSIG_BRAND_NAME: &str = "codex";
+const OFFICIAL_STATSIG_BUILD_FLAVOR: &str = "prod";
+const OFFICIAL_STATSIG_WINDOW_TYPE: &str = "electron";
+
+fn official_statsig_system_name(os: &str) -> &str {
+    match os {
+        "windows" => "Windows",
+        "macos" => "macOS",
+        "linux" => "Linux",
+        other => other,
+    }
+}
+
+fn is_dotted_numeric_version(token: &str) -> bool {
+    let mut has_dot = false;
+    let mut prev_dot = true;
+    for byte in token.bytes() {
+        if byte.is_ascii_digit() {
+            prev_dot = false;
+        } else if byte == b'.' && !prev_dot {
+            has_dot = true;
+            prev_dot = true;
+        } else {
+            return false;
+        }
+    }
+    has_dot && !prev_dot
+}
+
+fn normalize_system_version(raw: &str) -> Option<String> {
+    let normalized = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    if normalized.is_empty() {
+        return None;
+    }
+    if let (Some(start), Some(end)) = (normalized.find('['), normalized.rfind(']')) {
+        if start + 1 < end {
+            if let Some(version) = normalized[start + 1..end]
+                .split_whitespace()
+                .rev()
+                .find(|token| is_dotted_numeric_version(token))
+            {
+                return Some(version.to_owned());
+            }
+        }
+    }
+    Some(normalized)
+}
+
 fn share_system_version() -> Option<String> {
     static VERSION: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
     VERSION.get_or_init(|| {
@@ -1090,24 +1165,32 @@ fn share_system_version() -> Option<String> {
         #[cfg(not(windows))]
         let output = std::process::Command::new("/usr/bin/uname").arg("-r").output().ok()?;
         if !output.status.success() { return None; }
-        let value = String::from_utf8_lossy(&output.stdout).split_whitespace().collect::<Vec<_>>().join(" ");
-        (!value.is_empty()).then_some(value)
+        let raw = String::from_utf8_lossy(&output.stdout);
+        normalize_system_version(&raw)
     }).clone()
 }
 
-fn desktop_bootstrap_context(app: &AppHandle, window: &tauri::WebviewWindow) -> Result<chatgpt_service::ShareBootstrapContext, chatgpt_service::ServiceError> {
+fn build_desktop_bootstrap_context(
+    system_version: Option<String>,
+    os: &str,
+) -> Result<chatgpt_service::ShareBootstrapContext, chatgpt_service::ServiceError> {
     static SESSION: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    let version = share_system_version().ok_or(chatgpt_service::ServiceError {
+    let version = system_version.ok_or(chatgpt_service::ServiceError {
         code: "desktop_context_unavailable", message: "Host system version unavailable", status: None,
     })?;
     Ok(chatgpt_service::ShareBootstrapContext {
         app_session_id: SESSION.get_or_init(|| uuid::Uuid::new_v4().to_string()).clone(),
-        app_version: app.package_info().version.to_string(),
-        brand_name: app.config().product_name.clone().unwrap_or_else(|| app.package_info().name.clone()),
-        build_flavor: if cfg!(debug_assertions) { "debug" } else { "release" }.into(),
-        system_name: std::env::consts::OS.into(), system_version: version,
-        window_type: if window.label().starts_with("thread-") { "thread" } else { window.label() }.into(),
+        app_version: OFFICIAL_STATSIG_APP_VERSION.to_owned(),
+        brand_name: OFFICIAL_STATSIG_BRAND_NAME.to_owned(),
+        build_flavor: OFFICIAL_STATSIG_BUILD_FLAVOR.to_owned(),
+        system_name: official_statsig_system_name(os).to_owned(),
+        system_version: version,
+        window_type: OFFICIAL_STATSIG_WINDOW_TYPE.to_owned(),
     })
+}
+
+fn desktop_bootstrap_context(_app: &AppHandle, _window: &tauri::WebviewWindow) -> Result<chatgpt_service::ShareBootstrapContext, chatgpt_service::ServiceError> {
+    build_desktop_bootstrap_context(share_system_version(), std::env::consts::OS)
 }
 
 #[tauri::command]
@@ -1259,6 +1342,48 @@ async fn cloud_service_save_draft(
 ) -> Result<chatgpt_service::ServiceResponse, chatgpt_service::ServiceError> {
     let (profile, _) = durable_service_context(&app, &state).await?;
     state.chatgpt_service.cloud_save_draft(request, profile, |method, params| {
+        let app = &app;
+        let state = &state;
+        async move { state.app_server.call(app, method, Some(params)).await }
+    }).await
+}
+
+#[tauri::command]
+async fn cloud_service_delete_config(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    request: chatgpt_service::CloudConfigDeleteRequest,
+) -> Result<chatgpt_service::ServiceResponse, chatgpt_service::ServiceError> {
+    let (profile, _) = durable_service_context(&app, &state).await?;
+    state.chatgpt_service.cloud_delete_config(request, profile, |method, params| {
+        let app = &app;
+        let state = &state;
+        async move { state.app_server.call(app, method, Some(params)).await }
+    }).await
+}
+
+#[tauri::command]
+async fn cloud_service_update_config(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    request: chatgpt_service::CloudConfigUpdateRequest,
+) -> Result<chatgpt_service::ServiceResponse, chatgpt_service::ServiceError> {
+    let (profile, _) = durable_service_context(&app, &state).await?;
+    state.chatgpt_service.cloud_update_config(request, profile, |method, params| {
+        let app = &app;
+        let state = &state;
+        async move { state.app_server.call(app, method, Some(params)).await }
+    }).await
+}
+
+#[tauri::command]
+async fn cloud_service_personal_secrets(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    request: chatgpt_service::CloudPersonalSecretsRequest,
+) -> Result<chatgpt_service::ServiceResponse, chatgpt_service::ServiceError> {
+    let (profile, _) = durable_service_context(&app, &state).await?;
+    state.chatgpt_service.cloud_personal_secrets(request, profile, |method, params| {
         let app = &app;
         let state = &state;
         async move { state.app_server.call(app, method, Some(params)).await }
@@ -1614,10 +1739,30 @@ fn threads_meta_get(state: State<'_, AppState>) -> Result<Value, String> {
     Ok(json!({
         "pinnedThreadIds": pinned,
         "pinnedProjectIds": state.desktop_state.list_pinned_projects(),
+        "projectAppearances": state.desktop_state.list_project_appearances(),
         "archivedThreads": archived,
         "workspaceHints": workspace_hints,
         "projectMembership": state.desktop_state.sidebar_project_membership(),
     }))
+}
+
+#[tauri::command]
+fn project_appearances_get(
+    state: State<'_, AppState>,
+) -> Result<std::collections::BTreeMap<String, state::ProjectAppearance>, String> {
+    Ok(state.desktop_state.list_project_appearances())
+}
+
+#[tauri::command]
+fn project_set_appearance(
+    state: State<'_, AppState>,
+    project_id: String,
+    legacy_project_id: Option<String>,
+    appearance: Option<state::ProjectAppearance>,
+) -> Result<std::collections::BTreeMap<String, state::ProjectAppearance>, String> {
+    state
+        .desktop_state
+        .set_project_appearance(&project_id, legacy_project_id.as_deref(), appearance)
 }
 
 #[tauri::command]
@@ -1885,13 +2030,84 @@ fn open_help_link(target: String) -> Result<(), String> {
 
 #[cfg(test)]
 mod help_link_tests {
-    use super::{help_link_command, share_system_version};
+    use super::{
+        build_desktop_bootstrap_context, help_link_command, normalize_system_version,
+        share_system_version,
+    };
 
     #[test]
     fn share_system_version_resolves_non_empty_on_host() {
         let version = share_system_version().expect("host system version must resolve");
         assert!(!version.trim().is_empty());
         assert!(!version.chars().any(char::is_control));
+        #[cfg(windows)]
+        {
+            assert!(
+                !version.contains('['),
+                "Windows ver banner should be normalized to a clean version number, got {version:?}"
+            );
+            assert!(
+                version.bytes().all(|b| b.is_ascii_digit() || b == b'.'),
+                "expected numeric dotted Windows version, got {version:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn share_system_version_normalizes_ver_output_and_preserves_fallback() {
+        assert_eq!(
+            normalize_system_version("\r\nMicrosoft Windows [Version 10.0.26100.4061]\r\n").as_deref(),
+            Some("10.0.26100.4061")
+        );
+        assert_eq!(
+            normalize_system_version("Microsoft Windows [版本 10.0.26100.4061]").as_deref(),
+            Some("10.0.26100.4061")
+        );
+        assert_eq!(
+            normalize_system_version("10.0.26100").as_deref(),
+            Some("10.0.26100")
+        );
+        assert_eq!(
+            normalize_system_version("6.8.0-45-generic").as_deref(),
+            Some("6.8.0-45-generic")
+        );
+        assert_eq!(
+            normalize_system_version("Microsoft Windows [Unknown]").as_deref(),
+            Some("Microsoft Windows [Unknown]")
+        );
+        assert_eq!(normalize_system_version("   \r\n\t "), None);
+    }
+
+    #[test]
+    fn share_system_version_bootstrap_context_matches_official_contract() {
+        let win = build_desktop_bootstrap_context(Some("10.0.26100.4061".into()), "windows")
+            .expect("windows context");
+        assert_eq!(win.app_version, "26.1120.50957");
+        assert_eq!(win.brand_name, "codex");
+        assert_eq!(win.build_flavor, "prod");
+        assert_eq!(win.window_type, "electron");
+        assert_eq!(win.system_name, "Windows");
+        assert_eq!(win.system_version, "10.0.26100.4061");
+        assert!(uuid::Uuid::parse_str(&win.app_session_id).is_ok());
+
+        let mac = build_desktop_bootstrap_context(Some("24.1.0".into()), "macos")
+            .expect("macos context");
+        assert_eq!(mac.system_name, "macOS");
+        assert_eq!(mac.app_session_id, win.app_session_id);
+
+        let linux = build_desktop_bootstrap_context(Some("6.8.0".into()), "linux")
+            .expect("linux context");
+        assert_eq!(linux.system_name, "Linux");
+        assert_eq!(linux.app_session_id, win.app_session_id);
+
+        let other = build_desktop_bootstrap_context(Some("1.0".into()), "freebsd")
+            .expect("other os context");
+        assert_eq!(other.system_name, "freebsd");
+
+        let err = build_desktop_bootstrap_context(None, "windows")
+            .err()
+            .expect("missing version must fail");
+        assert_eq!(err.code, "desktop_context_unavailable");
     }
 
     #[test]
@@ -2243,6 +2459,52 @@ fn worktree_preferences_read(state: State<'_, AppState>, host_id: String) -> Res
 #[tauri::command]
 fn worktree_preferences_write(state: State<'_, AppState>, host_id: String, preferences: worktree_preferences::WorktreePreferences, expected: Value) -> Result<worktree_preferences::WorktreePreferencesSnapshot, String> {
     worktree_preferences::update(&state.desktop_state, &host_id, preferences, expected)
+}
+
+#[tauri::command]
+fn worktree_default_root() -> Result<String, String> {
+    Ok(worktree_preferences::default_root())
+}
+
+#[tauri::command]
+async fn worktree_repository_rules_list(
+    state: State<'_, AppState>,
+    host_id: String,
+    dirs: Option<Vec<String>>,
+) -> Result<worktree_preferences::WorktreeRepositoryRulesResponse, String> {
+    let desktop = state.desktop_state.clone();
+    let dirs = dirs.unwrap_or_default();
+    tokio::task::spawn_blocking(move || {
+        worktree_preferences::list_repository_rules(&desktop, &host_id, &dirs)
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+async fn worktree_repository_rule_set(
+    state: State<'_, AppState>,
+    host_id: String,
+    common_dir: String,
+    root: String,
+    preference: Option<String>,
+    expected_version: Option<String>,
+    dirs: Option<Vec<String>>,
+) -> Result<worktree_preferences::WorktreeRepositoryRulesResponse, String> {
+    let desktop = state.desktop_state.clone();
+    tokio::task::spawn_blocking(move || {
+        worktree_preferences::set_repository_rule(
+            &desktop,
+            &host_id,
+            &common_dir,
+            &root,
+            preference.as_deref(),
+            expected_version.as_deref(),
+            dirs.as_deref(),
+        )
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
@@ -2903,6 +3165,7 @@ pub fn run() {
         .manage(computer_use::ComputerUseState::default())
         .manage(builtin_browser::BuiltinBrowserState::default())
         .manage(voice::VoiceState::default())
+        .manage(remote_connections::RemoteConnectionsState::default())
         .on_window_event(|window, event| {
             if window.label() == "main" {
                 let bridge = window.app_handle().state::<appshots_bridge::AppshotsBridge>();
@@ -2992,6 +3255,7 @@ pub fn run() {
             remote_plugin_directory_list,
             remote_plugin_mutation,
             profile_mutation,
+            profile_photo_upload,
             account_notifications_read,
             plugin_permissions_read,
             plugin_app_details_read,
@@ -3037,6 +3301,9 @@ pub fn run() {
             cloud_service_create_config,
             cloud_service_create_draft,
             cloud_service_save_draft,
+            cloud_service_delete_config,
+            cloud_service_update_config,
+            cloud_service_personal_secrets,
             cloud_service_publish,
             cloud_service_models,
             cloud_service_thread,
@@ -3094,6 +3361,8 @@ pub fn run() {
             appearance_preferences::appearance_preference_write,
             thread_record_workspace,
             threads_meta_get,
+            project_appearances_get,
+            project_set_appearance,
             thread_toggle_pin,
             project_set_pinned,
             thread_archive_toggle,
@@ -3127,6 +3396,9 @@ pub fn run() {
             git_worktree_delete,
             worktree_preferences_read,
             worktree_preferences_write,
+            worktree_default_root,
+            worktree_repository_rules_list,
+            worktree_repository_rule_set,
             worktree_policy_inventory,
             worktree_cleanup_prepare,
             worktree_cleanup_execute,
@@ -3227,6 +3499,18 @@ pub fn run() {
             voice::voice_transcribe_wav_file,
             voice::voice_whisper_verify_model,
             voice::voice_realtime_session_check,
+            hooks_config::hooks_workspace_diagnostics,
+            hooks_config::hooks_open_config_file,
+            hooks_config::hooks_add_command_hook,
+            remote_connections::remote_connections_list,
+            remote_connections::remote_connections_refresh,
+            remote_connections::remote_connections_discover_ssh,
+            remote_connections::remote_connections_save_ssh,
+            remote_connections::remote_connections_add_ssh_aliases,
+            remote_connections::remote_connections_set_auto_connect,
+            remote_connections::remote_connections_restart,
+            remote_connections::remote_connections_set_color,
+            remote_connections::remote_connections_set_keep_awake,
             show_desktop_notification,
             exec_shell_command,
         ])
@@ -3234,6 +3518,7 @@ pub fn run() {
         .expect("error while building codex-tauri application")
         .run(|app, event| {
             if matches!(event, tauri::RunEvent::Exit) {
+                app.state::<remote_connections::RemoteConnectionsState>().reset_keep_awake();
                 app.state::<voice::VoiceState>().destroy_voice_recording();
                 builtin_browser::destroy_all_browser_tabs(app);
                 if let Err(error) = app.state::<appshots_bridge::AppshotsBridge>().stop() {

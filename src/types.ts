@@ -1,3 +1,5 @@
+import type { TurnHookRunRecord } from "./hooksRuntime";
+
 export interface AppServerStatus {
   connected: boolean;
   connecting: boolean;
@@ -197,6 +199,7 @@ export interface TurnData {
   durationMs?: number | null;
   error?: any;
   items: TurnItem[];
+  hookRuns?: TurnHookRunRecord[];
 }
 
 export interface ModelProviderConfig {
@@ -355,6 +358,7 @@ export type MainViewRoute =
   | "code-review"
   | "archive"
   | "settings"
+  | "profile"
   | "images"
   | "gpts"
   | "sites"
@@ -414,6 +418,7 @@ export type SettingsSectionSlug =
   | "keyboard-shortcuts"
   | "notifications"
   | "plugins-settings"
+  | "mcp-settings"
   | "hooks-settings"
   | "connections"
   | "git-settings"
@@ -466,6 +471,57 @@ export interface QueuedFollowupPrompt {
   text: string;
   mode: "queue" | "steer";
   createdAt: number;
+}
+
+export type ProjectAppearanceColor =
+  | "black"
+  | "blue"
+  | "green"
+  | "orange"
+  | "pink"
+  | "purple"
+  | "red"
+  | "yellow";
+
+export type ProjectAppearanceIconId =
+  | "folder"
+  | "currency-dollar"
+  | "book"
+  | "graduation-cap"
+  | "edit"
+  | "writing"
+  | "function"
+  | "terminal"
+  | "music"
+  | "popcorn"
+  | "customize"
+  | "palette"
+  | "stethoscope"
+  | "health"
+  | "lotus"
+  | "suitcase"
+  | "bar-chart"
+  | "kettlebell"
+  | "dumbbell"
+  | "logs"
+  | "scale"
+  | "desk-globe"
+  | "plane"
+  | "globe"
+  | "wrench"
+  | "paw"
+  | "flask"
+  | "brain"
+  | "heart"
+  | "plant";
+
+export type ProjectAppearanceMarker =
+  | { kind: "icon"; icon: ProjectAppearanceIconId }
+  | { kind: "emoji"; emoji: string };
+
+export interface ProjectAppearance {
+  color: ProjectAppearanceColor;
+  marker: ProjectAppearanceMarker;
 }
 
 export interface ProjectScriptCommands {

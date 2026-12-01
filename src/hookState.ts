@@ -1,6 +1,16 @@
 import { configBatchWrite, configRead } from "./config";
 import { listHooks, type HookInfo } from "./hooksClient";
 
+export const HOOK_STATE_OVERRIDDEN_MESSAGE =
+  "另一个配置层覆盖了这些 Hook 设置，必须先修改该层配置，批准才能生效";
+
+export class HookStateOverriddenError extends Error {
+  constructor(message = HOOK_STATE_OVERRIDDEN_MESSAGE) {
+    super(message);
+    this.name = "HookStateOverriddenError";
+  }
+}
+
 export async function writeHookState(cwds: string[], selected: HookInfo[], change: "trust" | boolean, options: { isCurrent?: () => boolean } = {}) {
   const checkCurrent = () => { if (options.isCurrent?.() === false) throw Error("Hook 操作上下文已改变，请重新读取。"); };
   checkCurrent();
@@ -40,7 +50,7 @@ export async function writeHookState(cwds: string[], selected: HookInfo[], chang
   checkCurrent();
   const updated = await listHooks(cwds);
   checkCurrent();
-  if (result.status === "okOverridden") throw Error("另一个配置层覆盖了这些 Hook 设置，必须先修改该层配置，批准才能生效");
+  if (result.status === "okOverridden") throw new HookStateOverriddenError();
   for (const target of targets) {
     const hook = updated.hooks.find(item => item.id === target.id && item.cwd === target.cwd);
     if (!hook || hook.currentHash !== target.currentHash ||

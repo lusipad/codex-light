@@ -1,6 +1,20 @@
 import { usePetPreferences } from "./petPreferences";
 import { useVoicePreferences } from "./voicePreferences";
 import { mergeHookRoots } from "./hooksSettingsModel";
+import { ComposerHookReview } from "./components/ComposerHookReview";
+import { HookStatsDialog, HookStatsTrigger } from "./components/HookStatsDialog";
+import {
+  computeTurnHookStats,
+  formatHookPromptItemText,
+  getRunningHookLabel,
+  hasRunningHooks,
+  normalizeHookRunNotification,
+  resolveHookSourceDeepLink,
+  upsertTurnHookRun,
+  type HookRuntimeSourceSelection,
+  type TurnHookStats,
+} from "./hooksRuntime";
+import { listInstalledPlugins } from "./plugins";
 import { createEnvironmentWorktree, type WorktreeCreationOptions } from "./worktreeCreation";
 import { installWorktreeCleanup } from "./worktreeCleanup";
 import { activityCanMarkRead, activityRecentGroups, activityThreadIsRunning, beginActivitySession, clearReadActivityThreads, excludeActivityThreads, mergeActivitySession, restoreActivityThreads, threadHasActivity, threadNeedsAttention, type ActivitySession } from "./threadActivity";
@@ -56,6 +70,8 @@ import { readShareAccess } from "./shareAccess";
 import { installDeepLinkReceiver } from "./deepLinks";
 import { normalizeComposerEnterBehavior, normalizeFollowUpMode, type ComposerEnterBehavior, type FollowUpMode } from "./composerPreferences";
 import { CommandExecutionCard } from "./components/CommandExecutionCard";
+import { ThreadActivityTimeline, formatTurnStatusLabel } from "./components/ThreadActivityTimeline";
+import { ThreadHeaderToolbar, THREAD_HEADER_MORE_BUTTON_CLASS } from "./components/ThreadHeaderToolbar";
 import { mergeTimelineItem, recordPatchAutoReviewDenial, ThreadHistoryBuffer, isCurrentThreadRequest } from "./threadTimeline";
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
@@ -70,7 +86,6 @@ import {
   ChevronDownIcon,
   ChevronRightIcon,
   WorktreeIcon,
-  BottomPanelIcon,
   RightPanelIcon,
   PlayIcon,
   SparklesIcon,
@@ -83,15 +98,12 @@ import {
   PencilIcon,
   PinIcon,
   ShareIcon,
-  SlidersIcon,
-  SquarePlusIcon,
   EllipsisIcon,
   ArchiveIcon,
   SearchIcon,
   BellIcon,
   FolderIcon,
 } from "./components/Icons";
-import { ProjectSourcesPopover } from "./components/ProjectSourcesPopover";
 import { AppTitleBar } from "./components/AppTitleBar";
 import {
   attachmentIdentityKey,
@@ -134,6 +146,7 @@ import {
   SidebarProjectMembership,
   SidebarLocalProject,
   ShellExecResult,
+  ProjectAppearance,
   ProjectScriptCommands,
   GitCommitInfo,
 } from "./types";
@@ -141,12 +154,13 @@ import { MarkdownView } from "./components/MarkdownView";
 import { UserMessageBubble } from "./components/UserMessageBubble";
 import { DiffDrawer } from "./components/DiffDrawer";
 import { BOTTOM_PANEL_LAUNCHER_KEY, TerminalDock, type TerminalPanelRequest } from "./components/TerminalDock";
-import { EnvironmentActions } from "./components/EnvironmentActions";
 import type { EnvironmentActionRunRequest } from "./environmentActions";
-import { WorktreesView } from "./components/WorktreesView";
 import { AutomationsView } from "./components/AutomationsView";
 import { SkillsMcpView, type PluginDirectoryNavigation } from "./components/SkillsMcpView";
-import { SettingsView } from "./components/SettingsView";
+import { SettingsView, type SettingsProfileSummary } from "./components/SettingsView";
+import { ProfileSettings } from "./components/ProfileSettings";
+import { loadAccountProfileSummary } from "./accountProfile";
+import { profileAvatarColor, profileInitials } from "./profileActivity";
 import { WorkspacePopover } from "./components/WorkspacePopover";
 import { AgentsMdModal } from "./components/AgentsMdModal";
 import { NavigationRail } from "./components/NavigationRail";
@@ -170,9 +184,10 @@ import { ThreadGoalModal } from "./components/ThreadGoalModal";
 import { ApprovalCenter } from "./components/ApprovalCenter";
 import { PlanPanel } from "./components/PlanPanel";
 import { TurnDiffPanel } from "./components/TurnDiffPanel";
-import { ComposerContextUsage, TokenUsageMeter } from "./components/TokenUsageMeter";
+import { ComposerContextUsage } from "./components/TokenUsageMeter";
 import { ToolCallCards } from "./components/ToolCallCards";
 import { TextSelectionToolbar } from "./components/TextSelectionToolbar";
+import { TooltipLayer } from "./components/TooltipLayer";
 import { HotkeyWindow } from "./components/HotkeyWindow";
 import { ImagesView } from "./components/ImagesView";
 import { GptsView } from "./components/GptsView";
@@ -580,7 +595,8 @@ const AppWorkspace: React.FC = () => {
   const [libraryFileId, setLibraryFileId] = useState(() => !isQuickChatWindow && !isThreadWindow
     ? parseLibraryFileLocation(window.location.href) : null);
   const [activeRoute, commitActiveRoute] = useState<MainViewRoute>(() => window.location.pathname === "/code-review" ? "code-review"
-    : !isQuickChatWindow && !isThreadWindow && /^\/settings\/plugins-settings(?:\/|$)/.test(window.location.pathname) ? "settings"
+    : !isQuickChatWindow && !isThreadWindow && window.location.pathname === "/profile" ? "profile"
+    : !isQuickChatWindow && !isThreadWindow && (window.location.pathname === "/settings/profile" || /^\/settings\/plugins-settings(?:\/|$)/.test(window.location.pathname)) ? "settings"
     : !isQuickChatWindow && !isThreadWindow && parsePluginDirectoryLocation(window.location.href) ? "plugins"
     : parseChatgptConversationLocation(window.location.href) ? "chatgpt-thread"
     : parseSitesLocation(window.location.href) ? "sites"
@@ -792,6 +808,11 @@ const AppWorkspace: React.FC = () => {
         if (!parsePluginManagementLocation(window.location.href)) window.history.replaceState(window.history.state, "", "/settings/plugins-settings");
         setSettingsInitialSection("plugins-settings");
         setActiveRoute("settings");
+      } else if (!isQuickChatWindow && !isThreadWindow && window.location.pathname === "/profile") {
+        setActiveRoute("profile");
+      } else if (!isQuickChatWindow && !isThreadWindow && window.location.pathname === "/settings/profile") {
+        setSettingsInitialSection("profile");
+        setActiveRoute("settings");
       } else if (!isQuickChatWindow && !isThreadWindow && parseChatgptConversationLocation(window.location.href)) {
         setChatHistoryLocation(window.location.href);
         setActiveRoute("chatgpt-thread");
@@ -805,7 +826,7 @@ const AppWorkspace: React.FC = () => {
         } else if (!isQuickChatWindow && !isThreadWindow && parseLibraryLocation(window.location.href)) {
           setLibraryCleanupTab(null);
           setActiveRoute("library");
-        } else if (["sites", "library", "library-file", "plugins", "chatgpt-thread"].includes(activeRouteRef.current)
+        } else if (["sites", "library", "library-file", "plugins", "chatgpt-thread", "profile"].includes(activeRouteRef.current)
           || (activeRouteRef.current === "settings" && wasPluginManagement)) setActiveRoute("home");
       }
     };
@@ -831,6 +852,18 @@ const AppWorkspace: React.FC = () => {
         window.history.replaceState(window.history.state, "", `${url.pathname}${url.search}${url.hash}`);
       }
       pluginManagementLocationRef.current = activeRoute === "settings" && Boolean(parsePluginManagementLocation(url));
+      if (activeRoute === "profile" && url.pathname !== "/profile") {
+        url.pathname = "/profile";
+        url.search = "";
+        url.hash = "";
+        window.history.replaceState(window.history.state, "", url.pathname);
+      } else if (activeRoute !== "profile" && url.pathname === "/profile") {
+        url.pathname = "/";
+        window.history.replaceState(window.history.state, "", `${url.pathname}${url.search}${url.hash}`);
+      } else if (activeRoute !== "settings" && url.pathname === "/settings/profile") {
+        url.pathname = "/";
+        window.history.replaceState(window.history.state, "", `${url.pathname}${url.search}${url.hash}`);
+      }
       if (activeRoute === "plugins" && !parsePluginDirectoryLocation(url)) {
         url.pathname = "/plugins";
         url.search = "";
@@ -1184,6 +1217,8 @@ const AppWorkspace: React.FC = () => {
   const [pinnedProjectIds, setPinnedProjectIds] = useState<string[] | null>(null);
   const projectPinRevisionRef = useRef(0);
   const projectPinPendingRef = useRef(false);
+  const [projectAppearances, setProjectAppearances] = useState<Record<string, ProjectAppearance>>({});
+  const projectAppearanceRevisionRef = useRef(0);
   const [workspaceHints, setWorkspaceHints] = useState<Record<string, string>>({});
   const [sidebarProjectMembership, setSidebarProjectMembership] = useState<SidebarProjectMembership>({
     threadProjectAssignments: {}, projectlessThreadIds: [], workspaceProjectAssignments: {},
@@ -1366,6 +1401,21 @@ const AppWorkspace: React.FC = () => {
       return next;
     });
   }, []);
+  const [productMode, setProductMode] = useState<"codex" | "chatgpt">(() => {
+    try {
+      return localStorage.getItem("codex_product_surface_mode_v1") === "chatgpt" ? "chatgpt" : "codex";
+    } catch {
+      return "codex";
+    }
+  });
+  const handleChangeProductMode = useCallback((mode: "codex" | "chatgpt") => {
+    setProductMode(mode);
+    try {
+      localStorage.setItem("codex_product_surface_mode_v1", mode);
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
   const [permissionModes, setPermissionModes] = useState<Record<string, "custom" | "ask" | "auto" | "full">>({});
   const threadExecutionPoliciesRef = useRef(new Map<string, ExecutionPolicy>());
   const threadExecutionRevisionsRef = useRef(new Map<string, number>());
@@ -1455,7 +1505,6 @@ const AppWorkspace: React.FC = () => {
   const [showSessionParamsPopover, setShowSessionParamsPopover] = useState<boolean>(false);
   const [showExportPopover, setShowExportPopover] = useState<boolean>(false);
   const [showSourcesPopover, setShowSourcesPopover] = useState<boolean>(false);
-  const [showTokenMeterPopover, setShowTokenMeterPopover] = useState<boolean>(false);
   const [initialWorkbenchTab, setInitialWorkbenchTab] = useState<"newTab" | "changes" | "files" | "summary" | "browser" | "sideChat">("changes");
   const [initialWorkbenchTabKey, setInitialWorkbenchTabKey] = useState<number>(0);
   const openWorkbenchTab = useCallback((tab: "newTab" | "changes" | "files" | "summary" | "browser" | "sideChat") => {
@@ -1474,7 +1523,49 @@ const AppWorkspace: React.FC = () => {
   const [showPopoutModal, setShowPopoutModal] = useState<boolean>(() => window.location.pathname.startsWith("/hotkey-window") || window.location.hash.includes("hotkey-window"));
   const [pinnedSummaryVisible, setPinnedSummaryVisible] = useState<boolean>(false);
   const [settingsInitialSection, setSettingsInitialSection] = useState<SettingsSectionSlug>(() =>
-    !isQuickChatWindow && !isThreadWindow && /^\/settings\/plugins-settings(?:\/|$)/.test(window.location.pathname) ? "plugins-settings" : "general-settings");
+    !isQuickChatWindow && !isThreadWindow && /^\/settings\/plugins-settings(?:\/|$)/.test(window.location.pathname) ? "plugins-settings"
+      : !isQuickChatWindow && !isThreadWindow && window.location.pathname === "/settings/profile" ? "profile" : "general-settings");
+  const [hooksInitialSelection, setHooksInitialSelection] = useState<HookRuntimeSourceSelection | null>(null);
+  const [activeHookStatsDialog, setActiveHookStatsDialog] = useState<TurnHookStats | null>(null);
+  const [installedPluginsSummary, setInstalledPluginsSummary] = useState<
+    Array<{ id: string; displayName: string; logoPath?: string | null; logoDarkPath?: string | null }>
+  >([]);
+  const openHooksSettings = useCallback((selection?: HookRuntimeSourceSelection | null) => {
+    setHooksInitialSelection(selection ?? null);
+    setSettingsInitialSection("hooks-settings");
+    setActiveRoute("settings");
+  }, []);
+  useEffect(() => {
+    setActiveHookStatsDialog(null);
+  }, [activeThreadId]);
+  useEffect(() => {
+    if (activeRoute !== "settings" || !appServerStatus.connected || isThreadWindow || isQuickChatWindow) return;
+    let cancelled = false;
+    const roots = workspaces.map((workspace) => workspace.path).filter(Boolean);
+    void listInstalledPlugins(roots.length > 0 ? roots : undefined)
+      .then((res) => {
+        if (cancelled) return;
+        const summary: Array<{ id: string; displayName: string; logoPath?: string | null; logoDarkPath?: string | null }> = [];
+        const seen = new Set<string>();
+        for (const marketplace of res.marketplaces) {
+          for (const plugin of marketplace.plugins) {
+            if (!plugin.installed || seen.has(plugin.id)) continue;
+            seen.add(plugin.id);
+            summary.push({
+              id: plugin.id,
+              displayName: plugin.interface?.displayName?.trim() || plugin.name,
+              logoPath: plugin.interface?.logoUrl || plugin.interface?.logo || null,
+              logoDarkPath: plugin.interface?.logoUrlDark || plugin.interface?.logoDark || null,
+            });
+          }
+        }
+        setInstalledPluginsSummary(summary);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [activeRoute, appServerStatus.connected, appServerStatus.binaryPath, workspaces, isThreadWindow, isQuickChatWindow]);
 
   // Project Script Commands Detection
   const [projectScripts, setProjectScripts] = useState<ProjectScriptCommands>({
@@ -1692,13 +1783,99 @@ const AppWorkspace: React.FC = () => {
     ? { ...activeWorkspace, label: homeProject.name } : activeWorkspace;
   const homeProjectGroups = useMemo(() => buildSidebarProjectGroups(workspaces, sidebarProjectMembership, sidebarProjectCatalog),
     [workspaces, sidebarProjectMembership, sidebarProjectCatalog]);
+  const homeProjectGroupsRef = useRef(homeProjectGroups);
+  homeProjectGroupsRef.current = homeProjectGroups;
   const homePickerWorkspaces = useMemo(() => homeProjectGroups.map(project => ({
     id: project.id, path: project.path, label: project.label, active: project.id === homeProject?.id,
-    hasAgentsMd: workspaces.find(workspace => workspace.path === project.path)?.hasAgentsMd ?? false,
+    hasAgentsMd: workspaces.find(workspace => fileDedupeKey(workspace.path) === fileDedupeKey(project.path))?.hasAgentsMd ?? false,
     serverProjectId: project.serverProjectId,
   })), [homeProjectGroups, homeProject?.id, workspaces]);
+  const composerWorkspaces = useMemo<WorkspaceRootItem[]>(() => {
+    const seen = new Set<string>();
+    const activeKey = activeWorkspace?.path ? fileDedupeKey(activeWorkspace.path) : "";
+    const list: WorkspaceRootItem[] = [];
+    for (const item of homePickerWorkspaces) {
+      const key = fileDedupeKey(item.path);
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      list.push({ ...item, active: Boolean(activeKey) && key === activeKey });
+    }
+    if (activeWorkspace?.path && activeKey && !seen.has(activeKey)) {
+      list.unshift({ ...activeWorkspace, active: true });
+    }
+    return list;
+  }, [homePickerWorkspaces, activeWorkspace]);
+  const composerWorkspacesRef = useRef(composerWorkspaces);
+  composerWorkspacesRef.current = composerWorkspaces;
   const threadComposerWorkspace = activeThreadId ? activeWorkspace : homeWorkspace;
   const modelAccountIdentity = JSON.stringify(accountInfo);
+  const [settingsProfileSummary, setSettingsProfileSummary] = useState<SettingsProfileSummary | null>(null);
+  const profileSummaryOwnerRef = useRef<string>("");
+  const refreshProfileSummaryRef = useRef<((force?: boolean) => void) | null>(null);
+  useEffect(() => {
+    if (isQuickChatWindow || isThreadWindow || !appServerStatus.connected || accountInfo?.account?.type !== "chatgpt") {
+      profileSummaryOwnerRef.current = "";
+      refreshProfileSummaryRef.current = null;
+      setSettingsProfileSummary(null);
+      return;
+    }
+    const ownerKey = JSON.stringify([modelAccountIdentity, appServerStatus.binaryPath]);
+    if (profileSummaryOwnerRef.current !== ownerKey) {
+      profileSummaryOwnerRef.current = ownerKey;
+      setSettingsProfileSummary(null);
+    }
+    let disposed = false;
+    let inFlight = false;
+    let controller: AbortController | null = null;
+    const refreshSummary = async (force = false) => {
+      if (!force && inFlight) return;
+      controller?.abort();
+      const nextController = new AbortController();
+      controller = nextController;
+      inFlight = true;
+      try {
+        const summary = await loadAccountProfileSummary(nextController.signal);
+        if (disposed || nextController.signal.aborted || profileSummaryOwnerRef.current !== ownerKey) return;
+        const displayName = summary?.displayName?.trim() || null;
+        const pictureUrl = summary?.pictureUrl || null;
+        setSettingsProfileSummary(
+          displayName || pictureUrl
+            ? {
+                displayName,
+                pictureUrl,
+                initials: displayName ? profileInitials(displayName) : null,
+                avatarColor: profileAvatarColor(displayName || summary?.username),
+              }
+            : null
+        );
+      } catch {
+        // Keep previous or null summary when profile service is unavailable.
+      } finally {
+        if (controller === nextController) inFlight = false;
+      }
+    };
+    refreshProfileSummaryRef.current = (force = false) => { void refreshSummary(force); };
+    void refreshSummary(true);
+    let unlisten: (() => void) | null = null;
+    void tauriListen("account-profile-changed", () => {
+      if (!disposed) void refreshSummary(true);
+    }).then((stop) => {
+      if (disposed) stop();
+      else unlisten = stop;
+    }).catch(() => {});
+    return () => {
+      disposed = true;
+      inFlight = false;
+      refreshProfileSummaryRef.current = null;
+      controller?.abort();
+      unlisten?.();
+    };
+  }, [accountInfo?.account?.type, modelAccountIdentity, appServerStatus.connected, appServerStatus.binaryPath, isQuickChatWindow, isThreadWindow]);
+  useEffect(() => {
+    if (activeRoute === "settings") {
+      refreshProfileSummaryRef.current?.(false);
+    }
+  }, [activeRoute]);
   const homeCloud = useHomeCloudComposer(activeRoute === "home" && appServerStatus.connected &&
     accountInfo?.account?.type === "chatgpt" && !isQuickChatWindow && !isThreadWindow
     ? JSON.stringify([modelAccountIdentity, shareAccessRevision, navigationRequestRef.current]) : null);
@@ -1828,6 +2005,15 @@ const AppWorkspace: React.FC = () => {
       || access.identity.generation !== identity.generation) throw Error("Work 账号已变化，请重新操作。");
     return access.combined?.status === "allowed" ? true : access.combined?.status === "denied" ? false : null;
   }, []);
+  const readAppshotEntryWorkAccess = useCallback(async (identity: ServiceIdentity | null, signal: AbortSignal): Promise<{ identity: ServiceIdentity; allowed: boolean | null }> => {
+    const access = await readLocalWorkAccess(signal, { supportedSurface: true, workCloudSupportedSurface: true });
+    if (identity && (access.identity.accountId !== identity.accountId || access.identity.userId !== identity.userId
+      || access.identity.generation !== identity.generation)) throw Error("Work 账号已变化，请重新操作。");
+    return {
+      identity: access.identity,
+      allowed: access.combined?.status === "allowed" ? true : access.combined?.status === "denied" ? false : null,
+    };
+  }, []);
   const prepareAppshotWork = useCallback(async (id: string, identity: ServiceIdentity, signal: AbortSignal): Promise<AppshotWorkPlan> => {
     if (!workNewChatFactory.current) throw Error("Work 主页尚未就绪。");
     return workNewChatFactory.current(id, identity, signal);
@@ -1865,17 +2051,18 @@ const AppWorkspace: React.FC = () => {
       return next;
     });
   }, [modelAccountIdentity]);
+  const [appshotsEntryRetryRevision, setAppshotsEntryRetryRevision] = useState(0);
   const appshotsEntry = useAppshotsEntry({
     enabled: isTauriRuntime() && navigator.platform.startsWith("Win") && !isQuickChatWindow && !isThreadWindow
       && appServerStatus.connected && accountInfo?.account?.type === "chatgpt",
     scope: attachmentScopeRef.current,
     composerInput: appshotComposerInput,
     canAccept: (activeRoute === "home" && !homeCloud.active && (!workHomeSession || workHomeSession.target?.location === "local")) || activeRoute === "thread",
-    readNewChatAccess: readAppshotWorkAccess,
+    readNewChatAccess: readAppshotEntryWorkAccess,
     prepareNewChat: prepareAppshotWork,
     workContextKey: workHomeSession?.key ?? null,
     isNewChat: activeRoute === "home" && !activeThreadId,
-    contextKey: JSON.stringify([modelAccountIdentity, shareAccessRevision, appServerStatus.connected,
+    contextKey: JSON.stringify([modelAccountIdentity, shareAccessRevision, appshotsEntryRetryRevision, appServerStatus.connected,
       appServerStatus.binaryPath, appServerStatus.appServerVersion]),
     captureGeneration: appshotCaptureGenerations.current[appshotScope] ?? 0,
     getCaptureGeneration: () => appshotCaptureGenerations.current[appshotScope] ?? 0,
@@ -1883,13 +2070,23 @@ const AppWorkspace: React.FC = () => {
       const generation = appshot.capture?.generation;
       if (generation === undefined) return;
       const captured = { ...appshot, capture: { scope: appshotScope, generation, order: appshot.capture?.order } };
+      let rejected = false;
       setScopedAppshots(appshotScope, current => {
-        if ((appshotCaptureGenerations.current[appshotScope] ?? 0) !== generation || current.some(item => item.id === captured.id)) return current;
+        if ((appshotCaptureGenerations.current[appshotScope] ?? 0) !== generation || current.some(item => item.id === captured.id)) {
+          rejected = true;
+          return current;
+        }
         const order = captured.capture.order;
         const index = order === undefined ? 0 : current.filter(item => item.capture?.scope === appshotScope
           && item.capture.generation === generation && (item.capture.order ?? -1) > order).length;
         return [...current.slice(0, index), captured, ...current.slice(index)];
       });
+      if (!rejected && (appshotCaptureGenerations.current[appshotScope] ?? 0) === generation) {
+        const label = captured.context?.windowTitle || captured.context?.appName;
+        if (label && typeof showAppToast === "function") {
+          showAppToast(`✓ 已添加应用快照：${label}`, "success");
+        }
+      }
     },
     onError: message => showAppToast(message, "error"),
   });
@@ -2316,6 +2513,8 @@ const AppWorkspace: React.FC = () => {
   const refreshWorkspacesAndMeta = useCallback(async () => {
     const threadPinRevision = threadPinRevisionRef.current;
     const projectPinRevision = projectPinRevisionRef.current;
+    const projectAppearanceRevision =
+      typeof projectAppearanceRevisionRef !== "undefined" ? projectAppearanceRevisionRef.current : 0;
     const generation = ++refreshWorkspaceGenerationRef.current;
     let wsList: WorkspaceRootItem[] | undefined;
     try {
@@ -2331,6 +2530,7 @@ const AppWorkspace: React.FC = () => {
       const meta = await tauriInvoke<{
         pinnedThreadIds: string[];
         pinnedProjectIds?: string[];
+        projectAppearances?: Record<string, ProjectAppearance>;
         archivedThreads: any[];
         workspaceHints: Record<string, string>;
         projectMembership?: SidebarProjectMembership;
@@ -2339,6 +2539,29 @@ const AppWorkspace: React.FC = () => {
       if (meta) {
         if (threadPinRevision === threadPinRevisionRef.current) setPinnedThreadIds(meta.pinnedThreadIds || []);
         if (projectPinRevision === projectPinRevisionRef.current) setPinnedProjectIds(meta.pinnedProjectIds || []);
+        if (
+          typeof setProjectAppearances === "function"
+          && (typeof projectAppearanceRevisionRef === "undefined"
+            || projectAppearanceRevision === projectAppearanceRevisionRef.current)
+        ) {
+          if (meta.projectAppearances && typeof meta.projectAppearances === "object") {
+            setProjectAppearances(meta.projectAppearances);
+          } else {
+            void tauriInvoke<Record<string, ProjectAppearance>>("project_appearances_get")
+              .then((appearances) => {
+                if (
+                  generation === refreshWorkspaceGenerationRef.current
+                  && (typeof projectAppearanceRevisionRef === "undefined"
+                    || projectAppearanceRevision === projectAppearanceRevisionRef.current)
+                  && appearances
+                  && typeof appearances === "object"
+                ) {
+                  setProjectAppearances(appearances);
+                }
+              })
+              .catch(() => {});
+          }
+        }
         setWorkspaceHints(meta.workspaceHints || {});
         setSidebarProjectMembership(meta.projectMembership ?? {
           threadProjectAssignments: {}, projectlessThreadIds: [], workspaceProjectAssignments: {},
@@ -3035,8 +3258,8 @@ const AppWorkspace: React.FC = () => {
   useEffect(() => {
     let cancelled = false;
     tauriInvoke<unknown>("desktop_state_get", { key: BOTTOM_PANEL_LAUNCHER_KEY })
-      .then(value => { if (!cancelled) setBottomPanelLauncherVisible(value !== false); })
-      .catch(() => { if (!cancelled) setBottomPanelLauncherVisible(true); });
+      .then(value => { if (!cancelled) setBottomPanelLauncherVisible(value === true); })
+      .catch(() => { if (!cancelled) setBottomPanelLauncherVisible(false); });
     return () => { cancelled = true; };
   }, []);
 
@@ -3048,7 +3271,7 @@ const AppWorkspace: React.FC = () => {
     try {
       await tauriInvoke("desktop_state_set", { key: BOTTOM_PANEL_LAUNCHER_KEY, value });
       const saved = await tauriInvoke<unknown>("desktop_state_get", { key: BOTTOM_PANEL_LAUNCHER_KEY });
-      setBottomPanelLauncherVisible(saved !== false);
+      setBottomPanelLauncherVisible(saved === true);
       if (saved !== value) throw new Error("底部面板设置读回不一致");
     } catch (error) {
       showAppToast(`未能确认底部面板设置：${String(error)}`, "error");
@@ -3208,6 +3431,7 @@ const AppWorkspace: React.FC = () => {
           });
         }
         const scopedEvent = method.startsWith("item/") || method.startsWith("turn/") ||
+          method === NOTIFICATION.HOOK_STARTED || method === NOTIFICATION.HOOK_COMPLETED ||
           method === "codex/event/agent_message_delta" ||
           method === NOTIFICATION.THREAD_COMPACTED || method === NOTIFICATION.THREAD_TOKEN_USAGE;
         if (scopedEvent && eventThreadId !== activeThreadIdRef.current && method !== "turn/completed") return;
@@ -3437,6 +3661,35 @@ const AppWorkspace: React.FC = () => {
           setTurns((prev) => mergeTimelineItem(prev, eventTurnId, params?.itemId, (item) => ({
             ...item, type: "mcpToolCall", status: item.status || "inProgress", progressMessage: message,
           })));
+        } else if (
+          method === NOTIFICATION.HOOK_STARTED ||
+          method === NOTIFICATION.HOOK_COMPLETED
+        ) {
+          const parsed = normalizeHookRunNotification(params);
+          if (parsed) {
+            setTurns((prev) => {
+              if (prev.length === 0) return prev;
+              let targetIdx = parsed.turnId
+                ? prev.findIndex((turn) => turn.id === parsed.turnId)
+                : -1;
+              if (targetIdx < 0) {
+                for (let idx = prev.length - 1; idx >= 0; idx -= 1) {
+                  if (prev[idx].status === "running") {
+                    targetIdx = idx;
+                    break;
+                  }
+                }
+              }
+              if (targetIdx < 0) targetIdx = prev.length - 1;
+              const next = [...prev];
+              const target = next[targetIdx];
+              next[targetIdx] = {
+                ...target,
+                hookRuns: upsertTurnHookRun(target.hookRuns, parsed.run),
+              };
+              return next;
+            });
+          }
         } else if (method === NOTIFICATION.THREAD_STATUS_CHANGED) {
           const tid = params?.threadId;
           const statusType = params?.status?.type ?? params?.status;
@@ -3551,6 +3804,10 @@ const AppWorkspace: React.FC = () => {
           }
         } else if (method === NOTIFICATION.SKILLS_CHANGED) {
           refreshWorkspaceContext();
+        } else if (method === "remoteControl/status/changed") {
+          if (typeof window !== "undefined" && typeof CustomEvent === "function") {
+            window.dispatchEvent(new CustomEvent("codex:remote-control-status-changed", { detail: params }));
+          }
         } else if (method === NOTIFICATION.SERVER_REQUEST_RESOLVED) {
           const resolvedId = params?.requestId ?? params?.id ?? params?.request_id;
           if (resolvedId !== undefined && resolvedId !== null) {
@@ -3993,12 +4250,21 @@ const AppWorkspace: React.FC = () => {
       pendingNewThreadProjectRef.current = null;
     }
     // Optimistic active workspace update
-    setWorkspaces((prev) =>
-      prev.map((w) => ({
-        ...w,
-        active: w.path.replace(/\\/g, "/").toLowerCase() === path.replace(/\\/g, "/").toLowerCase(),
-      }))
-    );
+    const cleanPath = path.replace(/^\\\\\?\\/, "");
+    const normTarget = cleanPath.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+    setWorkspaces((prev) => {
+      let matched = false;
+      const next = prev.map((w) => {
+        const isMatch = w.path.replace(/^\\\\\?\\/, "").replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase() === normTarget;
+        if (isMatch) matched = true;
+        return { ...w, active: isMatch };
+      });
+      if (!matched && cleanPath.trim()) {
+        const fallbackLabel = cleanPath.replace(/[/\\]+$/, "").split(/[/\\]/).pop() || cleanPath;
+        return [{ id: cleanPath, path: cleanPath, label: fallbackLabel, active: true, hasAgentsMd: false }, ...next];
+      }
+      return next;
+    });
     if (isThreadWindow) return;
     try {
       const updated = await tauriInvoke<WorkspaceRootItem[]>(
@@ -4272,11 +4538,7 @@ const AppWorkspace: React.FC = () => {
       if (!baseContext) {
         throw new Error("捕获结果缺少有效的窗口图像。");
       }
-      const context = {
-        ...baseContext,
-        transitionSnapshotDataUrl: baseContext.imageDataUrl ?? null,
-        transitionSnapshotHeight: 140,
-      };
+      const context = baseContext;
       const draft: DraftAppshot = {
         id: captured?.id || `manual-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
         context,
@@ -4556,6 +4818,42 @@ const AppWorkspace: React.FC = () => {
     setTurnsCursor(null);
     setHasMoreTurns(false);
     setWorkThreadRestoreState(null);
+    const syncWorkspaceForThread = (candidateProjectId: string | null | undefined, rawCwd: string | null | undefined) => {
+      const cleanCwd = (rawCwd || "").replace(/^\\\\\?\\/, "");
+      const projectGroups = typeof homeProjectGroupsRef !== "undefined" ? homeProjectGroupsRef.current : [];
+      const composerList = typeof composerWorkspacesRef !== "undefined" ? composerWorkspacesRef.current : [];
+      let targetPath: string | null = null;
+      if (candidateProjectId) {
+        const byProject = projectGroups.find(
+          (group) => group.id === candidateProjectId || group.serverProjectId === candidateProjectId
+        );
+        if (byProject?.path) targetPath = byProject.path;
+      }
+      if (!targetPath && cleanCwd) {
+        const normCand = cleanCwd.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+        const allCandidates = [...composerList, ...workspacesRef.current];
+        let bestPath: string | null = null;
+        let bestLen = -1;
+        for (const w of allCandidates) {
+          const nw = w.path.replace(/^\\\\\?\\/, "").replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+          if (nw && (normCand === nw || normCand.startsWith(nw + "/")) && nw.length > bestLen) {
+            bestLen = nw.length;
+            bestPath = w.path;
+          }
+        }
+        targetPath = bestPath || cleanCwd;
+      }
+      if (!targetPath) return;
+      const currentActive = workspacesRef.current.find((w) => w.active) || workspacesRef.current[0];
+      const normActive = (currentActive?.path || "").replace(/^\\\\\?\\/, "").replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+      const normTarget = targetPath.replace(/^\\\\\?\\/, "").replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+      if (normTarget && normTarget !== normActive && typeof handleSelectWorkspace === "function") {
+        void handleSelectWorkspace(targetPath);
+      }
+    };
+    const initialSummary = typeof threadsRef !== "undefined" ? threadsRef.current.find((t) => t.id === threadId) : undefined;
+    const initialHint = typeof workspaceHintsRef !== "undefined" ? workspaceHintsRef.current[threadId] : undefined;
+    syncWorkspaceForThread(initialSummary?.projectId, initialSummary?.cwd || initialHint);
     let loadedHistoryForReplay: TurnData[] = [];
     let workHistoryResponse: any = null;
     let classified = false, workThread = false;
@@ -4656,11 +4954,15 @@ const AppWorkspace: React.FC = () => {
         setActiveTurnId(running.id);
       }
 
-      // 同步工作区关联状态：若该会话属于某个已知工作区且尚未激活，则自动切换对应工作区
-      const candidateCwd =
+      // 同步工作区关联状态：优先按项目 ID / 归属匹配，再按目录匹配已知项目或直接同步会话 cwd
+      const threadSummary = threadsRef.current.find((t) => t.id === threadId);
+      const candidateProjectId = fullRes?.thread?.projectId || threadSummary?.projectId || null;
+      const candidateCwd = (
         fullRes?.thread?.cwd ||
-        threadsRef.current.find((t) => t.id === threadId)?.cwd ||
-        workspaceHintsRef.current[threadId];
+        threadSummary?.cwd ||
+        workspaceHintsRef.current[threadId] ||
+        ""
+      ).replace(/^\\\\\?\\/, "");
       const currentReviews = reviewResultsRef.current!.getRuns();
       const reviewHistory = loadedTurns.filter(turn => {
         const current = currentReviews.find(run => run.threadId === threadId && run.turnId === turn.id);
@@ -4668,16 +4970,7 @@ const AppWorkspace: React.FC = () => {
         return !current || JSON.stringify(current) === JSON.stringify(before);
       });
       reviewResultsRef.current!.hydrate(threadId, candidateCwd || "", candidateCwd ? [candidateCwd] : [], reviewHistory);
-      if (candidateCwd) {
-        const normCand = candidateCwd.replace(/\\/g, "/").toLowerCase();
-        const matchedWs = workspacesRef.current.find((w) => {
-          const nw = w.path.replace(/\\/g, "/").toLowerCase();
-          return nw && (normCand === nw || normCand.startsWith(nw + "/"));
-        });
-        if (matchedWs && !matchedWs.active) {
-          void handleSelectWorkspace(matchedWs.path);
-        }
-      }
+      syncWorkspaceForThread(candidateProjectId, candidateCwd);
     } catch (e) {
       if (isCurrent()) setHistoryError(`加载会话失败: ${String(e)}`);
     } finally {
@@ -6209,6 +6502,49 @@ const AppWorkspace: React.FC = () => {
       projectPinPendingRef.current = false;
     }
   };
+  const handleSetProjectAppearance = async (
+    projectId: string,
+    legacyProjectId: string | null,
+    appearance: ProjectAppearance | null
+  ) => {
+    try {
+      const updated = await tauriInvoke<Record<string, ProjectAppearance>>("project_set_appearance", {
+        projectId,
+        legacyProjectId: legacyProjectId ?? legacyProjectPinId(projectId) ?? null,
+        appearance,
+      });
+      ++projectAppearanceRevisionRef.current;
+      if (updated && typeof updated === "object") {
+        setProjectAppearances(updated);
+      }
+    } catch {
+      showAppToast("无法保存项目图标设置，请重试。", "error");
+    }
+  };
+  const handleNewChatInWorktree = async (wtPath: string) => {
+    const navigation = ++navigationRequestRef.current;
+    try {
+      const updated = await tauriInvoke<WorkspaceRootItem[]>("workspace_add", {
+        path: wtPath,
+        setActive: false,
+      });
+      if (navigation !== navigationRequestRef.current) return;
+      setWorkspaces(updated);
+      setUseWorktree(false);
+      startNewThread(wtPath);
+      showAppToast(`✓ 已在 Worktree 目录打开新会话草稿: ${wtPath}`, "info");
+    } catch (error) {
+      if (navigation === navigationRequestRef.current) {
+        showAppToast(`打开 Worktree 会话失败：${String(error)}`, "error");
+      }
+    }
+  };
+  useEffect(() => {
+    if (activeRoute === "worktrees") {
+      setSettingsInitialSection("worktrees");
+      setActiveRoute("settings");
+    }
+  }, [activeRoute]);
 
   const pinMutationPendingRef = useRef(false);
   const archiveMutationPendingRef = useRef(false);
@@ -6517,19 +6853,16 @@ const AppWorkspace: React.FC = () => {
   activeWorkspacePathRef.current = activeWorkspace?.path || "";
 
   useEffect(() => {
-    if (!showGitMenu && !showTokenMeterPopover) return;
+    if (!showGitMenu) return;
     const handleOutside = (event: MouseEvent) => {
       const target = event.target as HTMLElement | null;
       if (showGitMenu && !target?.closest(".project-branch-pill, .git-actions-menu")) {
         setShowGitMenu(false);
       }
-      if (showTokenMeterPopover && !target?.closest(".token-meter-trigger, .token-usage-popover")) {
-        setShowTokenMeterPopover(false);
-      }
     };
     document.addEventListener("mousedown", handleOutside);
     return () => document.removeEventListener("mousedown", handleOutside);
-  }, [showGitMenu, showTokenMeterPopover]);
+  }, [showGitMenu]);
 
   const workbenchWorkspaceRoots = useMemo(() => {
     const cwd = activeWorkspace?.path;
@@ -6679,7 +7012,7 @@ const AppWorkspace: React.FC = () => {
         if (trigger.getAttribute("aria-expanded") !== "true") trigger.click();
       }
     },
-    "toggle-sidebar": () => { if (activeRouteRef.current !== "settings") setSidebarCollapsed((v) => !v); },
+    "toggle-sidebar": () => { if (activeRouteRef.current !== "settings" && activeRouteRef.current !== "profile") setSidebarCollapsed((v) => !v); },
     "toggle-terminal": () => requestTerminalPanel("open-terminal"),
     "toggle-bottom-panel": () => requestTerminalPanel("toggle-bottom"),
     "toggle-changes": () => setShowRightDrawer((v) => !v),
@@ -6759,7 +7092,6 @@ const AppWorkspace: React.FC = () => {
       setFullAccessConfirmScope(null);
       setShowHomeProjectPopover(false);
       setAppshotPickerOpen(false);
-      setShowTokenMeterPopover(false);
       setShowQuickSearch(false);
       setShowGitMenu(false);
       setShowUsagePopover(false);
@@ -7102,14 +7434,16 @@ const AppWorkspace: React.FC = () => {
       setSettingsInitialSection("usage");
       setActiveRoute("settings");
     } else if (action === "show_status") {
-      if (activeRouteRef.current === "thread" && activeThreadId) {
-        setShowTokenMeterPopover(true);
-      } else {
-        showAppToast(
-          `服务状态：${appServerStatus.connected ? "已连接" : "未连接"} · 模型：${selectedModelId || "默认"}`,
-          "info"
-        );
-      }
+      const used = tokenUsage?.last?.totalTokens;
+      const cap = tokenUsage?.modelContextWindow;
+      const contextText =
+        typeof used === "number" && typeof cap === "number" && cap > 0
+          ? ` · 上下文 ${Math.round((Math.min(used, cap) / cap) * 100)}%`
+          : "";
+      showAppToast(
+        `服务状态：${appServerStatus.connected ? "已连接" : "未连接"} · 模型：${selectedModelId || "默认"}${contextText}`,
+        "info"
+      );
     } else if (action === "open_model_picker" || action === "open_reasoning_picker") {
       shortcutHandlersRef.current["open-model-picker"]?.();
     } else if (action === "open_mcp_status") {
@@ -7513,17 +7847,17 @@ const AppWorkspace: React.FC = () => {
       },
       {
         id: "fork_menu",
-        label: "分叉",
+        label: "创建聊天分支",
         icon: <ForkIcon size={14} />,
         children: [
-          { id: "fork_current", label: "当前工作区分叉" },
-          { id: "fork_same_worktree", label: "相同工作树分叉" },
-          { id: "fork_new_worktree", label: "新工作树中分叉" },
+          { id: "fork_current", label: "创建聊天分支" },
+          { id: "fork_same_worktree", label: "在同一工作树中创建聊天分支" },
+          { id: "fork_new_worktree", label: "在新工作树中创建聊天分支" },
         ],
       },
       {
         id: "schedule_task",
-        label: "添加计划任务...",
+        label: "添加计划任务…",
         icon: <ClockIcon size={14} />,
       },
       {
@@ -7538,10 +7872,10 @@ const AppWorkspace: React.FC = () => {
         label: "复制",
         icon: <CopyIcon size={14} />,
         children: [
-          { id: "copy_markdown", label: "复制 Markdown", hint: effectiveBindings("copy-conversation-markdown", keyboardState.bindings, keyboardState.primaryNumberShortcutTarget).join(" / ") },
+          { id: "copy_markdown", label: "复制为 Markdown", hint: effectiveBindings("copy-conversation-markdown", keyboardState.bindings, keyboardState.primaryNumberShortcutTarget).join(" / ") },
           { id: "copy_last_code", label: "复制最后一段代码", hint: effectiveBindings("copy-last-code-block", keyboardState.bindings, keyboardState.primaryNumberShortcutTarget).join(" / ") },
           { id: "copy_cwd", label: "复制工作目录" },
-          { id: "copy_deeplink", label: "复制深层链接" },
+          { id: "copy_deeplink", label: "复制深度链接" },
         ],
       },
       {
@@ -7795,6 +8129,25 @@ const AppWorkspace: React.FC = () => {
         } }} />;
   };
 
+  const recentThreadItems = useMemo(
+    () => threads.slice(0, 5).map((t) => ({ id: t.id, title: t.name || t.preview || t.id })),
+    [threads]
+  );
+  const openPermissionDocs = useCallback(() => {
+    void handleAppCommand("documentation");
+  }, [handleAppCommand]);
+  const openGoalModal = useCallback(() => {
+    setShowGoalModal(true);
+  }, []);
+
+  const threadHookReviewIndicator = !activeWorkRestore && appServerStatus.connected ? (
+    <ComposerHookReview
+      cwd={threadComposerWorkspace?.path || activeThreadObj?.cwd || null}
+      connectionIdentity={JSON.stringify([modelAccountIdentity, appServerStatus.connected, appServerStatus.binaryPath, appServerStatus.appServerVersion])}
+      onOpenHooksSettings={() => openHooksSettings(null)}
+    />
+  ) : undefined;
+
   const renderThreadComposer = () => (
     <ComposerBox
       registerAppshotInput={registerAppshotInput}
@@ -7803,6 +8156,7 @@ const AppWorkspace: React.FC = () => {
       onDictationRecorded={voicePreferencesState.recordDictation}
       composerEnterBehavior={composerEnterBehavior}
       followUpMode={followUpMode}
+      hookReviewIndicator={threadHookReviewIndicator}
       contextUsageIndicator={contextUsageVisible && activeThreadId
         ? <ComposerContextUsage key={activeThreadId} usage={tokenUsage} /> : undefined}
       keyBindings={keyboardState.bindings}
@@ -7816,7 +8170,7 @@ const AppWorkspace: React.FC = () => {
       onInterruptTurn={handleInterruptTurn}
       onQueueMessage={handleEnqueueFollowup}
       isStreaming={isStreaming}
-      workspaces={workspaces}
+      workspaces={composerWorkspaces}
       activeWorkspace={threadComposerWorkspace}
       onSelectWorkspace={handleSelectWorkspace}
       onPickNewFolder={handlePickNewFolder}
@@ -7827,7 +8181,12 @@ const AppWorkspace: React.FC = () => {
       useWorktree={!!threadComposerWorkspace && useWorktree}
       onSetUseWorktree={setUseWorktree}
       permissionMode={permissionMode}
+      effectivePermissionMode={permissionMode === "custom" ? "auto" : permissionMode}
       onSelectPermissionMode={handleSelectPermissionMode}
+      onOpenPermissionDocs={openPermissionDocs}
+      onOpenGoal={openGoalModal}
+      recentThreads={recentThreadItems}
+      onSelectRecentThread={selectThread}
       models={activeWorkRestore ? [] : models}
       workModelPicker={activeRoute === "home" ? homeWorkPicker : undefined}
       modelsLoading={activeWorkRestore ? activeWorkRestore.status === "loading" : modelsLoading}
@@ -7929,7 +8288,7 @@ const AppWorkspace: React.FC = () => {
         sidebarCollapsed={sidebarCollapsed}
         onBack={() => navigateRouteHistory(-1)}
         onForward={() => navigateRouteHistory(1)}
-        onToggleSidebar={activeRoute === "settings" ? undefined : () => setSidebarCollapsed((value) => !value)}
+        onToggleSidebar={activeRoute === "settings" || activeRoute === "profile" ? undefined : () => setSidebarCollapsed((value) => !value)}
         onCommand={(command) => void handleAppCommand(command)}
       />
       {appshotsEntry.intro}
@@ -8027,6 +8386,11 @@ const AppWorkspace: React.FC = () => {
         }}
         onToggleSidebar={() => setSidebarCollapsed((v) => !v)}
         onNavigate={(route) => {
+          if (route === "worktrees") {
+            setSettingsInitialSection("worktrees");
+            setActiveRoute("settings");
+            return;
+          }
           if (route === "library") setLibraryCleanupTab(null);
           if (route === "settings") setSettingsInitialSection("general-settings");
           setActiveRoute(route);
@@ -8034,6 +8398,21 @@ const AppWorkspace: React.FC = () => {
         onOpenUsage={() => {
           setSettingsInitialSection("usage");
           setActiveRoute("settings");
+        }}
+        onOpenPersonalization={() => {
+          setSettingsInitialSection("personalization");
+          setActiveRoute("settings");
+        }}
+        onLogout={() => {
+          void (async () => {
+            try {
+              await callAppServer("account/logout", {});
+              await refreshAccount();
+              showAppToast("已退出当前账号", "info");
+            } catch (err) {
+              showAppToast(`退出登录失败：${String(err)}`, "error");
+            }
+          })();
         }}
         onCommand={(command) => void handleAppCommand(command)}
       />
@@ -8053,7 +8432,7 @@ const AppWorkspace: React.FC = () => {
           else void chatServerList.retry();
         }}
         onLoadMoreChatgptList={() => { void chatServerList.loadMore(); }}
-        collapsed={activeRoute === "settings" || sidebarCollapsed}
+        collapsed={activeRoute === "settings" || activeRoute === "worktrees" || activeRoute === "profile" || activeRoute === "projects" || sidebarCollapsed}
         activeRoute={activeRoute}
         workspaces={workspaces}
         activeWorkspace={activeWorkspace}
@@ -8074,6 +8453,7 @@ const AppWorkspace: React.FC = () => {
         pinnedThreadIds={pinnedThreadIds}
         pinnedProjectIds={pinnedProjectIds ?? undefined}
         projectCatalog={sidebarProjectCatalog}
+        projectAppearances={projectAppearances}
         onSetProjectPinned={pinnedProjectIds ? setProjectPinned : undefined}
         workspaceHints={workspaceHints}
         projectMembership={sidebarProjectMembership}
@@ -8113,13 +8493,15 @@ const AppWorkspace: React.FC = () => {
         onOpenAgentsMd={() => setShowAgentsMdModal(true)}
         onOpenQuickSearch={() => {
           setQuickSearchInitialQuery({ value: "" });
-          setQuickSearchMode("chats");
+          setQuickSearchMode("root");
           setShowQuickSearch(true);
         }}
         onToggleCollapse={() => setSidebarCollapsed((v) => !v)}
         refreshToken={projectsRefreshToken}
         createdThread={sidebarCreatedThread}
         onThreadsChanged={refreshThreads}
+        productMode={productMode}
+        onChangeProductMode={handleChangeProductMode}
         onShowToast={showAppToast}
       />
 
@@ -8127,7 +8509,7 @@ const AppWorkspace: React.FC = () => {
       <div className="workspace-main-with-terminal">
       <main className="codex-main-area">
         {/* Top Window / Thread Chrome Header */}
-        {activeRoute !== "settings" && <header
+        {activeRoute !== "settings" && activeRoute !== "worktrees" && activeRoute !== "profile" && activeRoute !== "projects" && <header
           className="main-top-navbar"
           data-tauri-drag-region={canShowBottomPanelLauncher ? "deep" : true}
           onContextMenu={showBottomPanelLauncherMenu}
@@ -8303,137 +8685,71 @@ const AppWorkspace: React.FC = () => {
             ) : null}
           </div>
 
-          {/* Top Right Panel Toggle Icons & Environment Actions */}
+          {/* Top Right Panel Toggle Icons & Summary / Thread Actions (Official 26.1120) */}
           {!isCloudChatRoute && activeRoute !== "chatgpt-thread" && <div className="top-nav-right">
-            <div className={`thread-header-actions-group ${activeRoute === "home" || turns.length === 0 ? "home-active" : ""}`}>
-              {(activeRoute === "thread" || activeRoute === "home") && <EnvironmentActions
-                cwd={(activeThreadId ? activeThreadObj?.cwd || workspaceHintsRef.current[activeThreadId] : null) || activeWorkspace?.path || ""}
-                conversationId={activeThreadId || `draft:${activeWorkspace?.path || ""}`}
-                connectionIdentity={JSON.stringify([modelAccountIdentity, appServerStatus.connected, appServerStatus.binaryPath, appServerStatus.appServerVersion])}
-                keyBindings={keyboardState.bindings}
-                onRun={runEnvironmentAction}
-                onRegisterRun={runner => { environmentActionRunner.current = runner; }}
-                onOpenSettings={target => {
-                  setEnvironmentTarget({ ...target, id: crypto.randomUUID() });
-                  setSettingsInitialSection("local-environments");
-                  setActiveRoute("settings");
-                }}
-              />}
-              {/* Context & Token Usage Meter Indicator */}
-              <div style={{ position: "relative" }}>
-                <button
-                  type="button"
-                  className={`window-chrome-icon-btn token-meter-trigger ${
-                    showTokenMeterPopover ? "active" : ""
-                  }`}
-                  onClick={() => setShowTokenMeterPopover((v) => !v)}
-                  title="上下文 Token 用量与速率限制"
-                  style={{
-                    padding: "0 6px",
-                    height: 28,
-                    display: "flex",
-                    alignItems: "center",
-                    borderRadius: 6,
-                  }}
-                >
-                  <TokenUsageMeter
-                    usage={tokenUsage}
-                    rateLimits={rateLimits}
-                    variant="compact"
-                  />
-                </button>
-
-                {showTokenMeterPopover && (
-                  <div
-                    className="token-usage-popover"
-                    style={{
-                      position: "absolute",
-                      top: "calc(100% + 8px)",
-                      right: 0,
-                      zIndex: 1000,
-                    }}
-                  >
-                    <TokenUsageMeter
-                      usage={tokenUsage}
-                      rateLimits={rateLimits}
-                      variant="popover"
-                    />
-                  </div>
-                )}
-              </div>
-
-              {/* 1. Chat Actions Menu (...) */}
-              <ThreadActionsMenu
-                items={threadMenuItems}
-                onSelect={handleThreadMenuAction}
-                onOpenChange={workspaceOpenTargets.onMenuOpenChange}
-                align="right"
-                buttonClassName="window-chrome-icon-btn thread-actions-more-btn"
-                label={<EllipsisIcon size={16} />}
-                triggerAriaLabel="会话操作菜单"
-              />
-
-              {/* 2. Project & Sources Popover Trigger (⊶-) */}
-              <div style={{ position: "relative" }}>
-                <button
-                  type="button"
-                  className={`window-chrome-icon-btn project-sources-trigger ${
-                    showSourcesPopover ? "active" : ""
-                  }`}
-                  onClick={() => setShowSourcesPopover((v) => !v)}
-                  title="项目与来源"
-                >
-                  <SlidersIcon size={16} />
-                </button>
-
-                {showSourcesPopover && (
-                  <ProjectSourcesPopover
-                    workspaceName={
-                      activeWorkspace?.label ||
-                      activeWorkspace?.path.split(/[/\\]/).pop() ||
-                      "codex-project"
+            <ThreadHeaderToolbar
+              route={activeRoute}
+              activeThreadId={activeThreadId}
+              moreActionsSlot={
+                <ThreadActionsMenu
+                  items={threadMenuItems}
+                  onSelect={handleThreadMenuAction}
+                  onOpenChange={workspaceOpenTargets.onMenuOpenChange}
+                  align="right"
+                  buttonClassName={THREAD_HEADER_MORE_BUTTON_CLASS}
+                  label={<EllipsisIcon size={16} />}
+                  triggerAriaLabel="聊天操作"
+                />
+              }
+              shareAvailable={shareAvailable}
+              onShare={() => {
+                if (shareAvailable && activeThreadId) setShareThreadId(activeThreadId);
+              }}
+              summaryOpen={showSourcesPopover}
+              onSummaryOpenChange={setShowSourcesPopover}
+              workspaceName={
+                activeWorkspace?.label ||
+                activeWorkspace?.path.split(/[/\\]/).pop() ||
+                "codex-project"
+              }
+              workspacePath={activeWorkspace?.path || ""}
+              onOpenChanges={() => openWorkbenchTab("changes")}
+              onOpenSourcesHub={() => setActiveRoute("skills")}
+              onOpenWorkspaces={() => {
+                if (activeRouteRef.current === "home") {
+                  setShowHomeProjectPopover(true);
+                } else {
+                  setActiveRoute("projects");
+                }
+              }}
+              environmentActions={
+                activeRoute === "thread" || activeRoute === "home"
+                  ? {
+                      cwd: (activeThreadId ? activeThreadObj?.cwd || workspaceHintsRef.current[activeThreadId] : null) || activeWorkspace?.path || "",
+                      conversationId: activeThreadId || `draft:${activeWorkspace?.path || ""}`,
+                      connectionIdentity: JSON.stringify([modelAccountIdentity, appServerStatus.connected, appServerStatus.binaryPath, appServerStatus.appServerVersion]),
+                      keyBindings: keyboardState.bindings,
+                      onRun: runEnvironmentAction,
+                      onRegisterRun: runner => { environmentActionRunner.current = runner; },
+                      onOpenSettings: target => {
+                        setEnvironmentTarget({ ...target, id: crypto.randomUUID() });
+                        setSettingsInitialSection("local-environments");
+                        setActiveRoute("settings");
+                      },
                     }
-                    workspacePath={activeWorkspace?.path || ""}
-                    onOpenChanges={() => openWorkbenchTab("changes")}
-                    onOpenSourcesHub={() => setActiveRoute("skills")}
-                    onOpenWorkspaces={() => {
-                      if (activeRouteRef.current === "home") {
-                        setShowHomeProjectPopover(true);
-                      } else {
-                        setActiveRoute("projects");
-                      }
-                    }}
-                    onClose={() => setShowSourcesPopover(false)}
-                  />
-                )}
-              </div>
-
-              {/* Vertical Header Action Divider | */}
-              <div className="header-action-divider" />
-
-              {/* 3. New Tab Button ([+]) */}
-              <button
-                type="button"
-                className={`window-chrome-icon-btn new-tab-trigger ${
-                  showRightDrawer && initialWorkbenchTab === "newTab"
-                    ? "active"
-                    : ""
-                }`}
-                onClick={() => openWorkbenchTab("newTab")}
-                title="新建标签页"
-              >
-                <SquarePlusIcon size={16} />
-              </button>
-            </div>
-            {bottomPanelLauncherVisible === true && canShowBottomPanelLauncher && (
-              <button type="button" className={`window-chrome-icon-btn ${bottomPanelVisible ? "active" : ""}`}
-                aria-label="显示/隐藏底部面板" aria-pressed={bottomPanelVisible}
-                title={["显示/隐藏底部面板", effectiveBindings("toggle-bottom-panel", keyboardState.bindings).join(" / ")
-                  .replaceAll("CmdOrCtrl", "Ctrl").replaceAll("Control", "Ctrl")].filter(Boolean).join(" · ")}
-                onClick={() => requestTerminalPanel("toggle-bottom")}>
-                <BottomPanelIcon size={16} />
-              </button>
-            )}
+                  : null
+              }
+              showBottomPanelToggle={bottomPanelLauncherVisible === true && canShowBottomPanelLauncher}
+              bottomPanelVisible={bottomPanelVisible}
+              bottomPanelShortcutHint={effectiveBindings("toggle-bottom-panel", keyboardState.bindings).join(" / ")
+                .replaceAll("CmdOrCtrl", "Ctrl").replaceAll("Control", "Ctrl")}
+              onToggleBottomPanel={() => requestTerminalPanel("toggle-bottom")}
+              showRightDrawer={showRightDrawer}
+              onToggleRightDrawer={() => setShowRightDrawer((v) => !v)}
+              showWorkspaceToggleOnHome={true}
+              rightDrawerShortcutHint={effectiveBindings("toggle-changes", keyboardState.bindings).join(" / ")
+                .replaceAll("CmdOrCtrl", "Ctrl").replaceAll("Control", "Ctrl")}
+            />
           </div>}
         </header>}
 
@@ -8471,10 +8787,12 @@ const AppWorkspace: React.FC = () => {
         )}
 
         {/* Windows 沙箱就绪提示 */}
-        {sandboxNotice && activeRoute !== "settings" && (
-          <div className="sandbox-notice-banner">
+        {sandboxNotice && activeRoute !== "settings" && activeRoute !== "profile" && activeRoute !== "projects" && (
+          <div className={`sandbox-notice-banner ${activeRoute === "home" && !activeThreadId && turns.length === 0 ? "home-compact-pill" : ""}`}>
             <span className="sandbox-notice-text">
-              ⚠️ Windows 沙箱未就绪（{sandboxNotice}）：Codex 命令将在降级模式下执行。
+              {activeRoute === "home" && !activeThreadId && turns.length === 0
+                ? `Windows 沙箱未就绪（${sandboxNotice}）`
+                : `⚠️ Windows 沙箱未就绪（${sandboxNotice}）：Codex 命令将在降级模式下执行。`}
             </span>
             <button
               type="button"
@@ -8487,9 +8805,10 @@ const AppWorkspace: React.FC = () => {
             <button
               type="button"
               className="mini-link-btn"
+              aria-label="忽略 Windows 沙箱提示"
               onClick={() => setSandboxNotice(null)}
             >
-              忽略
+              {activeRoute === "home" && !activeThreadId && turns.length === 0 ? "×" : "忽略"}
             </button>
           </div>
         )}
@@ -8549,17 +8868,43 @@ const AppWorkspace: React.FC = () => {
             threads={threads}
             currentThreadId={activeThreadId}
             workspaceHints={workspaceHints}
+            projectMembership={sidebarProjectMembership}
+            projectAppearances={projectAppearances}
+            onSetProjectAppearance={handleSetProjectAppearance}
             onSelectWorkspace={handleSelectWorkspace}
             onStartNewChatInProject={(path, project) => {
               if (!project) return startNewThread(path);
               const entity = sidebarProjectMembership.localProjects?.find(
-                (item) => item.serverProjectId === project.id
+                (item) => item.serverProjectId === project.id || item.id === project.id
               );
-              if (!entity) {
+              if (entity) return startNewThread(path, entity);
+              if (typeof tauriInvoke !== "function") {
                 showAppToast("项目身份尚未同步，请刷新后重试。", "error");
                 return;
               }
-              return startNewThread(path, entity);
+              const navigation = ++navigationRequestRef.current;
+              return tauriInvoke<{ workspaces: WorkspaceRootItem[]; projectMembership: SidebarProjectMembership }>(
+                "workspace_register_created_project",
+                { projectId: project.id }
+              )
+                .then((registered) => {
+                  if (registered?.workspaces?.length) setWorkspaces(registered.workspaces);
+                  if (registered?.projectMembership) setSidebarProjectMembership(registered.projectMembership);
+                  if (navigation !== navigationRequestRef.current) return;
+                  const synced = registered?.projectMembership?.localProjects?.find(
+                    (item) => item.serverProjectId === project.id || item.id === project.id
+                  );
+                  if (!synced) {
+                    showAppToast("项目身份尚未同步，请刷新后重试。", "error");
+                    return;
+                  }
+                  return startNewThread(path, synced);
+                })
+                .catch(() => {
+                  if (navigation === navigationRequestRef.current) {
+                    showAppToast("项目身份尚未同步，请刷新后重试。", "error");
+                  }
+                });
             }}
             onSelectThread={selectThread}
             onPickNewFolder={handlePickNewFolder}
@@ -8574,7 +8919,24 @@ const AppWorkspace: React.FC = () => {
             isProjectPinned={isProjectPinned}
             onSetProjectPinned={pinnedProjectIds ? setProjectPinned : undefined}
             refreshToken={projectsRefreshToken}
-            onProjectsChanged={() => { setProjectsRefreshToken((c) => c + 1); refreshThreads(); }}
+            onProjectsChanged={(created) => {
+              const syncPromise = created?.id
+                ? tauriInvoke<{ workspaces: WorkspaceRootItem[]; projectMembership: SidebarProjectMembership }>(
+                    "workspace_register_created_project",
+                    { projectId: created.id }
+                  )
+                    .then((registered) => {
+                      if (registered?.workspaces?.length) setWorkspaces(registered.workspaces);
+                      if (registered?.projectMembership) setSidebarProjectMembership(registered.projectMembership);
+                    })
+                    .catch(() => {
+                      void refreshWorkspacesAndMeta();
+                    })
+                : refreshWorkspacesAndMeta();
+              setProjectsRefreshToken((c) => c + 1);
+              refreshThreads();
+              return syncPromise;
+            }}
             onThreadsChanged={refreshThreads}
             onShowToast={showAppToast}
           />
@@ -8642,7 +9004,10 @@ const AppWorkspace: React.FC = () => {
                 onOpenSkillFile={handleOpenSkillFile}
                 onTrySkill={handleTrySkill}
                 onTryPlugin={handleTryPlugin}
-                onOpenPluginSettings={section => {
+                onOpenPluginSettings={(section, hookSelection) => {
+                  if (section === "hooks-settings" && typeof setHooksInitialSelection === "function") {
+                    setHooksInitialSelection(hookSelection ?? null);
+                  }
                   setSettingsInitialSection(section);
                   setActiveRoute("settings");
                 }}
@@ -8722,46 +9087,13 @@ const AppWorkspace: React.FC = () => {
               }} />
             </div>
           </div>
-        ) : activeRoute === "worktrees" ? (
-          <div className="full-route-view">
-            <div className="full-route-container">
-              <WorktreesView
-                key={activeWorkspace?.path || ""}
-                activeWorkspaceRoot={activeWorkspace?.path || ""}
-                onSelectThread={selectThread}
-                onStartChatInWorktree={async (wtPath) => {
-                  const navigation = ++navigationRequestRef.current;
-                  try {
-                    const updated = await tauriInvoke<WorkspaceRootItem[]>("workspace_add", {
-                      path: wtPath,
-                      setActive: false,
-                    });
-                    if (navigation !== navigationRequestRef.current) return;
-                    setWorkspaces(updated);
-                    setUseWorktree(false);
-                    startNewThread(wtPath);
-                    showAppToast(`✓ 已在 Worktree 目录打开新会话草稿: ${wtPath}`, "info");
-                  } catch (error) {
-                    if (navigation === navigationRequestRef.current) {
-                      showAppToast(`打开 Worktree 会话失败：${String(error)}`, "error");
-                    }
-                  }
-                }}
-                onOpenTerminalInWorktree={(wtPath) => {
-                  setShowTerminal(true);
-                  setPendingTermCommand({
-                    id: Date.now(),
-                    command: `cd "${wtPath}"`,
-                  });
-                }}
-              />
-            </div>
-          </div>
-        ) : activeRoute === "settings" ? (
+        ) : activeRoute === "settings" || activeRoute === "worktrees" ? (
           <div className="settings-full-route-view">
             <SettingsView
+              profileSummary={settingsProfileSummary}
+              onOpenProfile={() => setActiveRoute("profile")}
               bottomPanelLauncher={{
-                visible: bottomPanelLauncherVisible !== false,
+                visible: bottomPanelLauncherVisible === true,
                 busy: bottomPanelLauncherVisible === null || bottomPanelLauncherSaving,
                 save: value => void saveBottomPanelLauncher(value),
               }}
@@ -8776,6 +9108,14 @@ const AppWorkspace: React.FC = () => {
               environmentProjects={mergeHookRoots(workspaces.map(workspace => workspace.path), sidebarProjectMembership.localProjects?.flatMap(project => project.rootPaths) ?? []).map(path => ({ path, name: sidebarProjectMembership.localProjects?.find(project => project.rootPaths.includes(path))?.name || workspaces.find(workspace => workspace.path === path)?.label || baseNameFsPath(path) || path }))}
               onAddEnvironmentProject={() => void handlePickNewFolder()}
               workspaceRoots={mergeHookRoots(workspaces.map(workspace => workspace.path), sidebarProjectMembership.localProjects?.find(project => project.id === sidebarProjectMembership.selectedProjectId)?.rootPaths ?? [])}
+              projectRootLabels={Object.fromEntries(
+                mergeHookRoots(workspaces.map(workspace => workspace.path), sidebarProjectMembership.localProjects?.flatMap(project => project.rootPaths) ?? [])
+                  .map(path => [path, sidebarProjectMembership.localProjects?.find(project => project.rootPaths.includes(path))?.name || workspaces.find(workspace => workspace.path === path)?.label || baseNameFsPath(path) || path])
+              )}
+              installedPluginsSummary={installedPluginsSummary}
+              hooksInitialSelection={hooksInitialSelection}
+              onClearHooksInitialSelection={() => setHooksInitialSelection(null)}
+              onOpenHooksSettings={openHooksSettings}
               accountIdentity={modelAccountIdentity}
               onAccountChanged={() => void refreshAccount()}
               onNavigationGuardChange={setPersonalizationNavigationGuard}
@@ -8783,6 +9123,7 @@ const AppWorkspace: React.FC = () => {
               onOpenPluginMarketplace={handleOpenPluginMarketplace}
               onOpenPluginDirectoryDetail={handleOpenManagedPluginDirectory}
               onNotify={showAppToast}
+              onRetryAppshotsEntry={() => setAppshotsEntryRetryRevision(value => value + 1)}
               archiveViewProps={{
                 workspaces,
                 projectMembership: sidebarProjectMembership,
@@ -8840,13 +9181,13 @@ const AppWorkspace: React.FC = () => {
               }}
               appServerStatus={appServerStatus}
               models={getPickerModels(models)}
-              initialSection={settingsInitialSection}
+              initialSection={activeRoute === "worktrees" ? "worktrees" : settingsInitialSection}
               activeWorkspaceRoot={activeWorkspace?.path || ""}
               petPreferencesState={petPreferencesState}
               petVisible={petVisible && !desktopMiniPetVisible}
               desktopPetWindowVisible={desktopMiniPetVisible}
               onTogglePetVisible={handleToggleInAppPet}
-              onNewChatInWorktree={(worktreePath) => { void startNewThread(worktreePath); }}
+              onNewChatInWorktree={handleNewChatInWorktree}
               onRestartAppServer={(cliPath) =>
                 tauriInvoke("app_server_restart", {
                   customCliPath: cliPath || null,
@@ -8856,6 +9197,28 @@ const AppWorkspace: React.FC = () => {
               onNavigateRoute={(r) => {
                 if (r === "plugins" || r === "skills") setPluginDirectoryMode("browse");
                 setActiveRoute(r);
+              }}
+            />
+          </div>
+        ) : activeRoute === "profile" ? (
+          <div className="settings-full-route-view profile-full-route-view">
+            <ProfileSettings
+              fullPage
+              accountIdentity={modelAccountIdentity}
+              connectionIdentity={JSON.stringify([appServerStatus.connected, appServerStatus.binaryPath, appServerStatus.appServerVersion, appServerStatus.userAgent])}
+              onNavigationGuardChange={setPersonalizationNavigationGuard}
+              onBackToSettings={() => {
+                setSettingsInitialSection((prev) => (prev === "profile" ? "general-settings" : prev));
+                setActiveRoute("settings");
+              }}
+              onOpenPlugins={() => {
+                setPluginDirectoryMode("browse");
+                setActiveRoute("plugins");
+              }}
+              onOpenSites={() => setActiveRoute("sites")}
+              onOpenSkills={() => {
+                setPluginDirectoryMode("browse");
+                setActiveRoute("skills");
               }}
             />
           </div>
@@ -8870,11 +9233,16 @@ const AppWorkspace: React.FC = () => {
         ) : activeRoute === "home" || (!activeThreadId && turns.length === 0) ? (
           /* ── Home / New Task View ── */
           <div className="home-hero-container">
-            <div className="home-hero-center">
+            <div className="home-hero-center" data-product-mode={productMode}>
               <div className="home-hero-logo-wrap">
                 <CodexHomeIcon />
               </div>
 
+              {productMode === "chatgpt" && (
+                <div className="home-chatgpt-greeting">
+                  <h1 className="home-greeting-title">有什么可以帮你的？</h1>
+                </div>
+              )}
               <div className="home-greeting-wrap">
                 <h1 className="home-greeting-title">
                   {!projectName ? "我们要构建什么？" : (
@@ -8925,13 +9293,20 @@ const AppWorkspace: React.FC = () => {
 
               {!showPopoutModal && (
               <ComposerBox
-                chatgptMode={!!workHomeSession && workHomeModels.isWorkModel === false}
+                chatgptMode={productMode === "chatgpt" || (!!workHomeSession && workHomeModels.isWorkModel === false)}
                 registerAppshotInput={registerAppshotInput}
                   dictationSessionKey={homeCloud.active ? "home-cloud" : promptDraftKey}
                 voicePreferences={voicePreferencesState.preferences}
                 onDictationRecorded={voicePreferencesState.recordDictation}
                 composerEnterBehavior={composerEnterBehavior}
                 followUpMode={followUpMode}
+                hookReviewIndicator={!homeCloud.active && !(productMode === "chatgpt" || (!!workHomeSession && workHomeModels.isWorkModel === false)) && appServerStatus.connected ? (
+                  <ComposerHookReview
+                    cwd={homeWorkspace?.path || null}
+                    connectionIdentity={JSON.stringify([modelAccountIdentity, appServerStatus.connected, appServerStatus.binaryPath, appServerStatus.appServerVersion])}
+                    onOpenHooksSettings={() => openHooksSettings(null)}
+                  />
+                ) : undefined}
                 keyBindings={keyboardState.bindings}
                 submissionDisabled={homeCloud.active ? !homeCloud.canSend : workHomeSession
                   ? !appServerStatus.connected || workHomeModels.loading || workHomeModels.pending || chatPreparingState
@@ -8956,7 +9331,7 @@ const AppWorkspace: React.FC = () => {
               onInterruptTurn={handleInterruptTurn}
               onQueueMessage={handleEnqueueFollowup}
               isStreaming={!homeCloud.active && isStreaming}
-              workspaces={workspaces}
+              workspaces={composerWorkspaces}
               activeWorkspace={homeWorkspace}
               onSelectWorkspace={handleSelectWorkspace}
               onPickNewFolder={handlePickNewFolder}
@@ -8967,7 +9342,12 @@ const AppWorkspace: React.FC = () => {
               useWorktree={!!homeWorkspace && useWorktree}
               onSetUseWorktree={setUseWorktree}
               permissionMode={permissionMode}
+              effectivePermissionMode={permissionMode === "custom" ? "auto" : permissionMode}
               onSelectPermissionMode={handleSelectPermissionMode}
+              onOpenPermissionDocs={() => void handleAppCommand("documentation")}
+              onOpenGoal={() => setShowGoalModal(true)}
+              recentThreads={threads.slice(0, 5).map(t => ({ id: t.id, title: t.name || t.preview || t.id }))}
+              onSelectRecentThread={selectThread}
               models={workHomeSession ? workMessagePreparation?.status === "ready" ? workMessagePreparation.hostModels : [] : models}
               workModelPicker={homeWorkPicker}
               modelsLoading={workHomeSession ? !workMessagePreparation && !workMessageError : modelsLoading}
@@ -9096,15 +9476,6 @@ const AppWorkspace: React.FC = () => {
                   const thoughts = turn.items.filter(
                     (i) => i.type === "reasoning" || i.type === "thought"
                   );
-                  const commands = turn.items.filter((item) =>
-                    ["commandExecution", "command", "execCommand", "toolCall"].includes(item.type)
-                  );
-                  const fileChanges = turn.items.filter((item) =>
-                    ["fileChange", "diff", "file_change"].includes(item.type)
-                  );
-                  const meaningfulThoughts = thoughts.filter(
-                    (item) => extractReasoningText(item).trim().length > 0
-                  );
 
                   const knownNonMessageTypes = new Set([
                     "userMessage",
@@ -9153,9 +9524,18 @@ const AppWorkspace: React.FC = () => {
                     messages.length === 0;
                   const isExpanded = expandedThoughts[turn.id] ?? false;
 
+                  const turnHookStats = computeTurnHookStats(turn.hookRuns);
+                  const runningHookLabel = hasRunningHooks(turn.hookRuns)
+                    ? getRunningHookLabel(turn.hookRuns)
+                    : null;
+                  const hasNonUserTurnItems =
+                    turn.items.some(item => item.type !== "userMessage" && item.type !== "user");
                   const hasAssistantContent =
-                    turn.items.some(item => item.type !== "userMessage" && item.type !== "user") ||
+                    hasNonUserTurnItems ||
+                    Boolean(turnHookStats) ||
+                    Boolean(runningHookLabel) ||
                     (isStreaming && turn.status === "running");
+                  const turnStatusBadge = formatTurnStatusLabel(turn.status, isStreaming);
 
                   const effectiveUserItems = userItems.length > 1
                     ? [userItems.find((it) => !it.id?.startsWith("u-") && !it.id?.startsWith("pending-")) || userItems[0]]
@@ -9244,7 +9624,10 @@ const AppWorkspace: React.FC = () => {
                         if (evt.type === "contextCompaction") text = "🗜️ 上下文已自动压缩整理 (Context compacted)";
                         else if (evt.type === "enteredReviewMode") text = "🔍 已进入代码审查模式 (Entered review mode)";
                         else if (evt.type === "exitedReviewMode") text = "✓ 已退出代码审查模式 (Exited review mode)";
-                        else if (evt.type === "hookPrompt") text = `🪝 触发钩子提示：${(evt as any).hookName || "Hook"}`;
+                        else if (evt.type === "hookPrompt") {
+                          const hookText = formatHookPromptItemText(evt);
+                          text = hookText ? `🪝 钩子提示：${hookText}` : "🪝 触发钩子提示";
+                        }
                         else if (evt.type === "sleep") text = evt.durationMs != null ? `💤 等待操作完成 (${evt.durationMs}ms)...` : "💤 等待操作完成...";
                         return (
                           <div key={evt.id || sIdx} className="timeline-system-pill">
@@ -9334,6 +9717,32 @@ const AppWorkspace: React.FC = () => {
                           {(userText.length > 0 || userAppshots.length === 0) && <UserMessageBubble text={userText} onOpenFile={(filePath) => {
                             openPreviewFile(filePath);
                           }} />}
+                          {turnHookStats && (turnHookStats.blockedSources.length > 0 || turnHookStats.feedbackMessages.length > 0) && (
+                            <div className="turn-hook-badge-row">
+                              {turnHookStats.blockedSources.length > 0 ? (
+                                <>
+                                  <button
+                                    type="button"
+                                    className="turn-hook-badge is-blocked"
+                                    onClick={() => openHooksSettings(resolveHookSourceDeepLink(turnHookStats.blockedSources, activeThreadObj?.cwd || activeWorkspace?.path))}
+                                  >
+                                    Hook 已阻止此消息
+                                  </button>
+                                  {turnHookStats.blockedMessages.map((msg, idx) => (
+                                    <p key={idx} className="turn-hook-blocked-detail">{msg}</p>
+                                  ))}
+                                </>
+                              ) : (
+                                <button
+                                  type="button"
+                                  className="turn-hook-badge is-feedback"
+                                  onClick={() => openHooksSettings(resolveHookSourceDeepLink(turnHookStats.feedbackMessages.map(item => item.source), activeThreadObj?.cwd || activeWorkspace?.path))}
+                                >
+                                  钩子反馈
+                                </button>
+                              )}
+                            </div>
+                          )}
                           <div className="turn-action-buttons-row right">
                             <button
                               type="button"
@@ -9391,129 +9800,134 @@ const AppWorkspace: React.FC = () => {
                           <div className="assistant-header">
                             <OpenAIIcon size={17} />
                             <span>Codex</span>
-                            {turn.status === "running" && isStreaming ? (
+                            {turnStatusBadge ? (
                               <span
                                 style={{
                                   fontSize: "calc(11px * var(--font-ui-scale, 1))",
-                                  color: "var(--accent-blue, #3b82f6)",
+                                  color:
+                                    turnStatusBadge.tone === "running"
+                                      ? "var(--accent-blue, #3b82f6)"
+                                      : turnStatusBadge.tone === "failed"
+                                      ? "#ef4444"
+                                      : "var(--text-tertiary)",
                                   fontWeight: 500,
                                 }}
                               >
-                                · 进行中 (Working...)
-                              </span>
-                            ) : turn.status === "interrupted" ? (
-                              <span
-                                style={{
-                                  fontSize: "calc(11px * var(--font-ui-scale, 1))",
-                                  color: "var(--text-tertiary)",
-                                  fontWeight: 500,
-                                }}
-                              >
-                                · 已暂停 (Paused)
-                              </span>
-                            ) : turn.status === "failed" ? (
-                              <span
-                                style={{
-                                  fontSize: "calc(11px * var(--font-ui-scale, 1))",
-                                  color: "#ef4444",
-                                  fontWeight: 500,
-                                }}
-                              >
-                                · 异常 (Failed)
-                              </span>
-                            ) : turn.durationMs ? (
-                              <span
-                                style={{
-                                  fontSize: "calc(11px * var(--font-ui-scale, 1))",
-                                  color: "var(--text-tertiary)",
-                                  fontWeight: 400,
-                                }}
-                              >
-                                · {(turn.durationMs / 1000).toFixed(1)}s
+                                · {turnStatusBadge.text}
                               </span>
                             ) : null}
                           </div>
 
-                      {turn.items.map((item, index) => {
-                        let content: React.ReactNode;
-                        switch (item.type) {
-                          case "userMessage": case "user": case "patchAutoReviewDenial": return null;
-                          case "reasoning": case "thought": content = renderThought(item, index); break;
-                          case "commandExecution": case "command": case "execCommand": case "toolCall": content = renderCommand(item, index); break;
-                          case "fileChange": case "diff": case "file_change": content = renderFileChange(item, index); break;
-                          case "plan": content = renderPlan(item, index); break;
-                          case "mcpToolCall": case "mcpCall": case "mcp": content = renderMcpCall(item, index); break;
-                          case "dynamicToolCall": case "functionCallOutput": case "collabAgentToolCall": case "subAgentActivity": content = <ToolCallCards items={[item]} onOpenThread={selectThread} />; break;
-                          case "webSearch": case "search": content = renderWebSearch(item, index); break;
-                          case "imageView": case "imageGeneration": case "image": content = renderImage(item, index); break;
-                          case "contextCompaction": case "enteredReviewMode": case "exitedReviewMode": case "hookPrompt": case "sleep": content = renderSystemEvent(item, index); break;
-                          default: content = renderMessage(item, index);
-                        }
-                        return <React.Fragment key={item.id || index}>{content}</React.Fragment>;
-                      })}
+                          <ThreadActivityTimeline
+                            turn={turn}
+                            isStreaming={isStreaming && turn.status === "running"}
+                            isPendingApproval={(item) => {
+                              if (item.type === "fileChange" && item.status === "inProgress") {
+                                return Boolean(fileChangeApprovalForItem(activePendingRequests, turn.id, item.id));
+                              }
+                              if (
+                                ["commandExecution", "command", "execCommand", "toolCall"].includes(item.type) &&
+                                (item.status === "inProgress" || item.status === "running") &&
+                                item.id
+                              ) {
+                                return activePendingRequests.some(
+                                  (req) =>
+                                    (req.method === "item/commandExecution/requestApproval" ||
+                                      req.method === "execCommandApproval") &&
+                                    req.params?.turnId === turn.id &&
+                                    (req.params?.itemId === item.id || req.params?.callId === item.id)
+                                );
+                              }
+                              return false;
+                            }}
+                            renderItem={(item, index) => {
+                              switch (item.type) {
+                                case "userMessage": case "user": case "patchAutoReviewDenial": return null;
+                                case "reasoning": case "thought": return renderThought(item, index);
+                                case "commandExecution": case "command": case "execCommand": case "toolCall": return renderCommand(item, index);
+                                case "fileChange": case "diff": case "file_change": return renderFileChange(item, index);
+                                case "plan": return renderPlan(item, index);
+                                case "mcpToolCall": case "mcpCall": case "mcp": return renderMcpCall(item, index);
+                                case "dynamicToolCall": case "functionCallOutput": case "collabAgentToolCall": case "subAgentActivity": return <ToolCallCards items={[item]} onOpenThread={selectThread} />;
+                                case "webSearch": case "search": return renderWebSearch(item, index);
+                                case "imageView": case "imageGeneration": case "image": return renderImage(item, index);
+                                case "contextCompaction": case "enteredReviewMode": case "exitedReviewMode": case "hookPrompt": case "sleep": return renderSystemEvent(item, index);
+                                default: return renderMessage(item, index);
+                              }
+                            }}
+                          />
 
-                      {messages.length > 0 && !(isStreaming && turn.id === activeTurnId) && (
+                      {runningHookLabel && (
+                        <div className="turn-hook-running-pill" role="status">
+                          <span className="status-spinner-dot" style={{ width: 7, height: 7, borderRadius: "50%", background: "var(--accent-blue, #3b82f6)", display: "inline-block" }} />
+                          <span>正在运行钩子：{runningHookLabel}…</span>
+                        </div>
+                      )}
+
+                      {(messages.length > 0 || Boolean(turnHookStats)) && !(isStreaming && turn.id === activeTurnId) && (
                         <div className="turn-action-buttons-row left">
-                          <button
-                            type="button"
-                            className="turn-action-mini-btn"
-                            title="复制全部回答 Markdown"
-                            onClick={async () => {
-                              const ans = messages
-                                .map(extractTextFromItem)
-                                .join("\n\n");
-                              await copyThreadText(ans, "✓ 已复制回答 Markdown 内容");
-                            }}
-                          >
-                            📋 复制回答
-                          </button>
-                          <button
-                            type="button"
-                            className="turn-action-mini-btn"
-                            title="重新审视并生成回答"
-                            onClick={() => {
-                              handleSendMessage(
-                                "请重新思考当前任务并重新生成一份更完善的解答。"
-                              );
-                            }}
-                          >
-                            🔄 重新生成
-                          </button>
-                          <button
-                            type="button"
-                            className="turn-action-mini-btn"
-                            title="从当前回合分叉出会话 (Fork)"
-                            onClick={() => handleForkChat(turn.id)}
-                          >
-                            🌿 从此分叉
-                          </button>
-                          {/^[0-9a-f]{8}-/i.test(turn.id) && (
-                            <button
-                              type="button"
-                              className="turn-action-mini-btn"
-                              disabled={isStreaming || revertSubmitting}
-                              title="回滚到本轮之前（丢弃本轮及其之后的改动）"
-                              onClick={() => setRevertConfirmTurnId(turn.id)}
-                            >
-                              ⏪ 回滚到此
-                            </button>
+                          {messages.length > 0 && (
+                            <>
+                              <button
+                                type="button"
+                                className="turn-action-mini-btn"
+                                title="复制全部回答 Markdown"
+                                onClick={async () => {
+                                  const ans = messages
+                                    .map(extractTextFromItem)
+                                    .join("\n\n");
+                                  await copyThreadText(ans, "✓ 已复制回答 Markdown 内容");
+                                }}
+                              >
+                                📋 复制回答
+                              </button>
+                              <button
+                                type="button"
+                                className="turn-action-mini-btn"
+                                title="重新审视并生成回答"
+                                onClick={() => {
+                                  handleSendMessage(
+                                    "请重新思考当前任务并重新生成一份更完善的解答。"
+                                  );
+                                }}
+                              >
+                                🔄 重新生成
+                              </button>
+                              <button
+                                type="button"
+                                className="turn-action-mini-btn"
+                                title="从当前回合分叉出会话 (Fork)"
+                                onClick={() => handleForkChat(turn.id)}
+                              >
+                                🌿 从此分叉
+                              </button>
+                              {/^[0-9a-f]{8}-/i.test(turn.id) && (
+                                <button
+                                  type="button"
+                                  className="turn-action-mini-btn"
+                                  disabled={isStreaming || revertSubmitting}
+                                  title="回滚到本轮之前（丢弃本轮及其之后的改动）"
+                                  onClick={() => setRevertConfirmTurnId(turn.id)}
+                                >
+                                  ⏪ 回滚到此
+                                </button>
+                              )}
+                            </>
+                          )}
+                          {turnHookStats && (
+                            <HookStatsTrigger
+                              stats={turnHookStats}
+                              onOpen={() => setActiveHookStatsDialog(turnHookStats)}
+                            />
                           )}
                         </div>
                       )}
 
-                      {/* Live streaming status shimmer (Issue #2 Bug 5) */}
-                      {isStreaming && turn.status === "running" && (
+                      {/* Initial empty streaming placeholder before first activity/text arrives */}
+                      {isStreaming && turn.status === "running" && !hasNonUserTurnItems && (
                         <div className="live-running-indicator" style={{ display: "flex", alignItems: "center", gap: 8, padding: "8px 0", color: "var(--text-secondary)", fontSize: "var(--text-sm)" }}>
                           <span className="status-spinner-dot" style={{ width: 8, height: 8, borderRadius: "50%", background: "var(--accent-blue, #3b82f6)", display: "inline-block", animation: "pulse 1.2s infinite" }} />
-                          <span>
-                            {commands.some((c) => c.exitCode === undefined || c.exitCode === null)
-                              ? "正在执行命令..."
-                              : fileChanges.length > 0
-                              ? "正在修改文件..."
-                              : meaningfulThoughts.length > 0 || (isStreaming && thoughts.length > 0)
-                              ? "正在深入思考中..."
-                              : "正在准备回复..."}
-                          </span>
+                          <span>正在准备回复...</span>
                         </div>
                       )}
                     </div>
@@ -9551,6 +9965,10 @@ const AppWorkspace: React.FC = () => {
 
                 {/* Pending Server Requests: approvals / permissions / user input / option picker */}
                 {!showPopoutModal && renderApprovals()}
+                <HookStatsDialog
+                  stats={activeHookStatsDialog}
+                  onClose={() => setActiveHookStatsDialog(null)}
+                />
               </div>
             </div>
 
@@ -9813,6 +10231,7 @@ const AppWorkspace: React.FC = () => {
           setActiveRoute(route);
         }}
         onStartNewChat={startNewThread}
+        onOpenFolder={handlePickNewFolder}
         onTriggerCommand={(cmd) => {
           setShowTerminal(true);
           setPendingTermCommand({ id: Date.now(), command: cmd });
@@ -10176,6 +10595,7 @@ const AppWorkspace: React.FC = () => {
           {appToast.action && <button type="button" onClick={appToast.action.onClick}>{appToast.action.label}</button>}
         </div>
       )}
+      <TooltipLayer />
     </div>
     </>
   );

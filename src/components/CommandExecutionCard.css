@@ -1,18 +1,19 @@
-/* 26.1120 Aligned CommandExecutionCard & Activity Row
-   Scoped with `div.command-exec-card` to beat legacy styles.css rules. */
+/* Official 26.1120 Aligned CommandExecutionCard (CrhD + MFk9 + PuGl)
+   Scoped with `div.command-exec-card` to override legacy styles.css rules. */
 
 div.command-exec-card {
+  --cmd-surface: rgba(255, 255, 255, 0.03);
+  --cmd-shell-bar-bg: rgba(255, 255, 255, 0.025);
+  --cmd-cmd-bg: rgba(255, 255, 255, 0.015);
   --cmd-bg: var(--bg-main, #181818);
-  --cmd-header-bg: rgba(255, 255, 255, 0.03);
-  --cmd-header-hover: rgba(255, 255, 255, 0.06);
-  --cmd-cmd-bg: rgba(255, 255, 255, 0.02);
-  --cmd-border: rgba(255, 255, 255, 0.1);
-  --cmd-divider: rgba(255, 255, 255, 0.1);
+  --cmd-border: rgba(255, 255, 255, 0.11);
+  --cmd-divider: rgba(255, 255, 255, 0.08);
   --cmd-text-primary: var(--text-primary, #ffffff);
   --cmd-text-secondary: rgba(255, 255, 255, 0.65);
-  --cmd-text-tertiary: rgba(255, 255, 255, 0.5);
+  --cmd-text-tertiary: rgba(255, 255, 255, 0.52);
+  --agent-activity-summary-color: var(--cmd-text-tertiary);
   --cmd-output-fg: rgba(255, 255, 255, 0.78);
-  --cmd-hover: rgba(255, 255, 255, 0.06);
+  --cmd-hover: rgba(255, 255, 255, 0.07);
   --cmd-accent: var(--accent-blue, #3a83f7);
   --cmd-success: #40c977;
   --cmd-danger: #ff6764;
@@ -20,28 +21,29 @@ div.command-exec-card {
   --cmd-scrollbar: rgba(255, 255, 255, 0.16);
   --cmd-scrollbar-hover: rgba(255, 255, 255, 0.28);
 
-  background: var(--cmd-bg);
-  border: 1px solid var(--cmd-border);
-  border-radius: 12px;
-  overflow: hidden;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  overflow: visible;
   color: var(--cmd-text-primary);
   font-family: var(--font-sans);
-  font-size: var(--text-xs);
-  margin: 6px 0;
+  font-size: var(--text-sm, 13px);
+  margin: 2px 0;
 }
 
 [data-theme="light"] div.command-exec-card {
+  --cmd-surface: rgba(26, 28, 31, 0.028);
+  --cmd-shell-bar-bg: rgba(26, 28, 31, 0.025);
+  --cmd-cmd-bg: rgba(26, 28, 31, 0.018);
   --cmd-bg: var(--bg-main, #ffffff);
-  --cmd-header-bg: rgba(26, 28, 31, 0.025);
-  --cmd-header-hover: rgba(26, 28, 31, 0.055);
-  --cmd-cmd-bg: rgba(26, 28, 31, 0.02);
-  --cmd-border: rgba(26, 28, 31, 0.1);
+  --cmd-border: rgba(26, 28, 31, 0.12);
   --cmd-divider: rgba(26, 28, 31, 0.08);
   --cmd-text-primary: #1a1c1f;
-  --cmd-text-secondary: rgba(26, 28, 31, 0.55);
-  --cmd-text-tertiary: rgba(26, 28, 31, 0.45);
+  --cmd-text-secondary: rgba(26, 28, 31, 0.62);
+  --cmd-text-tertiary: rgba(26, 28, 31, 0.52);
+  --agent-activity-summary-color: var(--cmd-text-tertiary);
   --cmd-output-fg: rgba(26, 28, 31, 0.8);
-  --cmd-hover: rgba(26, 28, 31, 0.055);
+  --cmd-hover: rgba(26, 28, 31, 0.06);
   --cmd-accent: var(--accent-blue, #0285ff);
   --cmd-success: #008635;
   --cmd-danger: #ba2623;
@@ -50,39 +52,82 @@ div.command-exec-card {
   --cmd-scrollbar-hover: rgba(26, 28, 31, 0.26);
 }
 
+/* Borderless single-line disclosure trigger (all commands collapsed by default) */
 div.command-exec-card .command-exec-header {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
+  justify-content: flex-start;
+  gap: 6px;
   width: 100%;
-  min-height: 34px;
-  padding: 7px 12px;
+  min-height: 24px;
+  padding: 2px 0;
   border: 0;
-  background: var(--cmd-header-bg);
-  color: var(--cmd-text-secondary);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--agent-activity-summary-color);
   font-family: var(--font-sans);
-  font-size: var(--text-xs);
+  font-size: var(--text-sm, 13px);
+  line-height: 1.45;
   text-align: start;
   cursor: pointer;
   user-select: none;
-  transition: background-color 120ms ease, color 120ms ease;
+  transition: color 120ms ease;
 }
 
 div.command-exec-card .command-exec-header:hover {
-  background: var(--cmd-header-hover);
+  background: transparent;
   color: var(--cmd-text-primary);
+  --agent-activity-summary-color: var(--cmd-text-primary);
+}
+
+div.command-exec-card .command-exec-header:focus:not(:focus-visible),
+div.command-exec-card .command-activity-disclosure:focus:not(:focus-visible),
+div.command-exec-card .command-activity-file:focus:not(:focus-visible),
+div.command-exec-card .command-exec-copy-btn:focus:not(:focus-visible) {
+  outline: none;
 }
 
 div.command-exec-card .command-exec-header:focus-visible {
   outline: 1.5px solid var(--cmd-accent);
-  outline-offset: -2px;
+  outline-offset: 2px;
+}
+
+div.command-exec-card .command-exec-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: currentColor;
+  opacity: 0.78;
 }
 
 div.command-exec-card .command-exec-summary {
   flex-shrink: 0;
-  font-weight: 500;
-  color: var(--cmd-text-secondary);
+  font-weight: 430;
+  color: inherit;
+}
+
+div.command-exec-card[data-execution-status="inProgress"] .command-exec-summary {
+  animation: command-row-shimmer 1.8s ease-in-out infinite;
+}
+
+@keyframes command-row-shimmer {
+  0%, 100% {
+    opacity: 0.55;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+[data-reduced-motion="true"] div.command-exec-card[data-execution-status="inProgress"] .command-exec-summary {
+  animation: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  div.command-exec-card[data-execution-status="inProgress"] .command-exec-summary {
+    animation: none;
+  }
 }
 
 div.command-exec-card .command-exec-title {
@@ -93,26 +138,132 @@ div.command-exec-card .command-exec-title {
   white-space: nowrap;
   font-family: var(--font-mono);
   font-size: var(--font-code-size);
+  color: inherit;
+}
+
+div.command-exec-card .command-exec-chevron {
+  flex-shrink: 0;
+  margin-left: 2px;
+  color: currentColor;
+  opacity: 0.45;
+  transform: rotate(-90deg);
+  transition: transform 150ms ease, opacity 120ms ease;
+}
+
+div.command-exec-card .command-exec-header:hover .command-exec-chevron,
+div.command-exec-card .command-activity-header:hover .command-exec-chevron {
+  opacity: 1;
+}
+
+div.command-exec-card .command-exec-header .command-exec-chevron.expanded,
+div.command-exec-card .command-activity-disclosure .command-exec-chevron.expanded {
+  transform: rotate(0deg);
+  opacity: 0.85;
+}
+
+/* Expanded bordered PuGl shell box (mounted ONLY when expanded === true) */
+div.command-exec-card .command-exec-details {
+  margin-top: 6px;
+  background: var(--cmd-surface);
+  border: 1px solid var(--cmd-border);
+  border-radius: 10px;
+  overflow: hidden;
+}
+
+div.command-exec-card .command-exec-shell-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  height: 26px;
+  padding: 0 10px;
+  background: var(--cmd-shell-bar-bg);
+  border-bottom: 1px solid var(--cmd-divider);
+  color: var(--cmd-text-tertiary);
+  font-family: var(--font-sans);
+  font-size: var(--text-xs, 12px);
+  user-select: none;
+}
+
+div.command-exec-card .command-exec-shell-name {
+  font-weight: 500;
+  color: var(--cmd-text-secondary);
+}
+
+div.command-exec-card .command-exec-shell-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+div.command-exec-card .command-exec-copy-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--cmd-text-tertiary);
+  cursor: pointer;
+  opacity: 0.55;
+  transition: opacity 120ms ease, background-color 120ms ease, color 120ms ease;
+}
+
+div.command-exec-card .command-exec-details:hover .command-exec-copy-btn,
+div.command-exec-card .command-exec-copy-btn:focus-visible {
+  opacity: 0.9;
+}
+
+div.command-exec-card .command-exec-copy-btn:hover {
+  opacity: 1;
+  background: var(--cmd-hover);
   color: var(--cmd-text-primary);
 }
 
-div.command-exec-card .command-exec-command {
-  margin: 0;
-  padding: 9px 12px;
+div.command-exec-card .command-exec-copy-btn:focus-visible {
+  outline: 1.5px solid var(--cmd-accent);
+  outline-offset: 1px;
+}
+
+div.command-exec-card .command-exec-command-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 8px 10px;
   background: var(--cmd-cmd-bg);
+}
+
+div.command-exec-card .command-exec-prompt {
+  flex-shrink: 0;
+  font-family: var(--font-mono);
+  font-size: var(--font-code-size);
+  line-height: 1.55;
+  color: var(--cmd-text-tertiary);
+  user-select: none;
+}
+
+div.command-exec-card .command-exec-command {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
   color: var(--cmd-text-primary);
-  border-top: 1px solid var(--cmd-divider);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   font-family: var(--font-mono);
   font-size: var(--font-code-size);
-  line-height: 1.6;
+  line-height: 1.55;
 }
 
 div.command-exec-card .command-exec-body {
   margin: 0;
-  padding: 9px 12px;
-  max-height: 220px;
+  padding: 8px 10px;
+  max-height: 180px;
   overflow-y: auto;
   background: var(--cmd-bg);
   color: var(--cmd-output-fg);
@@ -121,7 +272,7 @@ div.command-exec-card .command-exec-body {
   border-top: 1px solid var(--cmd-divider);
   font-family: var(--font-mono);
   font-size: var(--font-code-size);
-  line-height: 1.6;
+  line-height: 1.55;
   scrollbar-width: thin;
   scrollbar-color: var(--cmd-scrollbar) transparent;
 }
@@ -144,14 +295,25 @@ div.command-exec-card .command-exec-body::-webkit-scrollbar-thumb:hover {
   background: var(--cmd-scrollbar-hover);
 }
 
+div.command-exec-card .command-exec-empty {
+  padding: 8px 10px;
+  border-top: 1px solid var(--cmd-divider);
+  background: var(--cmd-bg);
+  color: var(--cmd-text-tertiary);
+  font-family: var(--font-mono);
+  font-size: var(--font-code-size);
+  line-height: 1.5;
+  user-select: none;
+}
+
 div.command-exec-card .command-exec-footer {
   display: flex;
   align-items: center;
   justify-content: flex-end;
   gap: 5px;
-  padding: 5px 12px 7px;
+  padding: 5px 10px 6px;
   border-top: 1px solid var(--cmd-divider);
-  background: var(--cmd-bg);
+  background: var(--cmd-shell-bar-bg);
   color: var(--cmd-text-secondary);
   font-family: var(--font-sans);
   font-size: calc(11.5px * var(--font-ui-scale, 1));
@@ -180,20 +342,26 @@ div.command-exec-card.command-activity-row {
   border-radius: 0;
   overflow: visible;
   font-family: var(--font-sans);
-  font-size: inherit;
-  margin: 4px 0;
+  font-size: var(--text-sm, 13px);
+  margin: 2px 0;
 }
 
-.command-activity-header {
+div.command-exec-card.command-activity-row .command-activity-header {
   display: flex;
   align-items: center;
   min-width: 0;
   max-width: 100%;
-  gap: 6px;
-  color: var(--cmd-text-secondary);
+  min-height: 24px;
+  gap: 4px;
+  color: var(--agent-activity-summary-color);
+  transition: color 120ms ease;
 }
 
-.command-activity-label {
+div.command-exec-card.command-activity-row .command-activity-header:hover {
+  color: var(--cmd-text-primary);
+}
+
+div.command-exec-card.command-activity-row .command-activity-label {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -202,16 +370,16 @@ div.command-exec-card.command-activity-row {
 
 div.command-exec-card.command-activity-row .command-exec-summary {
   font-weight: 430;
-  color: var(--cmd-text-secondary);
+  color: inherit;
 }
 
-.command-activity-label .command-exec-title {
+div.command-exec-card.command-activity-row .command-activity-label .command-exec-title {
   color: inherit;
   font-family: inherit;
   font-size: inherit;
 }
 
-.command-activity-file {
+div.command-exec-card.command-activity-row .command-activity-file {
   display: inline;
   border: 0;
   padding: 0;
@@ -221,49 +389,33 @@ div.command-exec-card.command-activity-row .command-exec-summary {
   cursor: pointer;
 }
 
-.command-activity-file:hover {
+div.command-exec-card.command-activity-row .command-activity-file:hover {
   text-decoration: underline;
   color: var(--cmd-text-primary);
 }
 
-.command-activity-disclosure {
+div.command-exec-card.command-activity-row .command-activity-disclosure {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  flex: 0 0 22px;
-  height: 22px;
+  flex: 0 0 20px;
+  height: 20px;
   padding: 0;
   border: 0;
-  border-radius: 6px;
-  color: var(--cmd-text-tertiary);
+  border-radius: 4px;
+  color: currentColor;
   background: transparent;
   cursor: pointer;
   transition: background-color 120ms ease, color 120ms ease;
 }
 
-.command-activity-disclosure:hover {
+div.command-exec-card.command-activity-row .command-activity-disclosure:hover {
   color: var(--cmd-text-primary);
   background: var(--cmd-hover);
 }
 
-.command-activity-disclosure .expanded {
-  transform: rotate(180deg);
-}
-
-.command-activity-file:focus-visible,
-.command-activity-disclosure:focus-visible {
+div.command-exec-card.command-activity-row .command-activity-file:focus-visible,
+div.command-exec-card.command-activity-row .command-activity-disclosure:focus-visible {
   outline: 1.5px solid var(--cmd-accent);
   outline-offset: 2px;
-}
-
-div.command-exec-card.command-activity-row .command-exec-details {
-  margin-top: 6px;
-  background: var(--cmd-bg);
-  border: 1px solid var(--cmd-border);
-  border-radius: 12px;
-  overflow: hidden;
-}
-
-div.command-exec-card.command-activity-row .command-exec-command {
-  border-top: 0;
 }

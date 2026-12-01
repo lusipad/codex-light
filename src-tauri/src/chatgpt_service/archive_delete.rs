@@ -180,8 +180,15 @@ mod tests {
             if matches!(method,HttpMethod::Get|HttpMethod::Delete) {assert!(file.is_none());assert!(!config.contains("data-binary"));}
             else {let path=file.as_ref().unwrap().0.clone();assert!(path.exists());assert!(config.contains("data-binary"));drop(file);assert!(!path.exists());}
         }
-        let invalid=HttpRequest {url:"https://example.test/fixed".into(),headers:BTreeMap::new(),method:HttpMethod::Delete,body:b"{}".to_vec()};
-        assert_eq!(curl_config(&invalid).err().unwrap().code,"invalid_request");
+        let delete_with_body=HttpRequest {url:"https://example.test/fixed".into(),headers:BTreeMap::new(),method:HttpMethod::Delete,body:b"{}".to_vec()};
+        let mut delete_config=curl_config(&delete_with_body).unwrap();
+        let delete_file=curl_upload_body(&delete_with_body,&mut delete_config).unwrap();
+        let delete_path=delete_file.as_ref().unwrap().0.clone();
+        assert!(delete_path.exists());assert!(delete_config.contains("data-binary"));drop(delete_file);assert!(!delete_path.exists());
+        let oversized_delete=HttpRequest {url:"https://example.test/fixed".into(),headers:BTreeMap::new(),method:HttpMethod::Delete,body:vec![b'x'; 256 * 1024 + 1]};
+        assert_eq!(curl_config(&oversized_delete).err().unwrap().code,"invalid_request");
+        let invalid_get=HttpRequest {url:"https://example.test/fixed".into(),headers:BTreeMap::new(),method:HttpMethod::Get,body:b"{}".to_vec()};
+        assert_eq!(curl_config(&invalid_get).err().unwrap().code,"invalid_request");
     }
 
     #[tokio::test]

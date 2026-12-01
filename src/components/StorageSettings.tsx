@@ -98,7 +98,15 @@ function ImageIcon() {
   );
 }
 
-export function StorageSettings({ scope, onOpenLibrary }: { scope: string; onOpenLibrary?: (tab: "all" | "images") => void }) {
+export function StorageSettings({
+  scope,
+  onOpenLibrary,
+  onOpenWorktreesSettings,
+}: {
+  scope: string;
+  onOpenLibrary?: (tab: "all" | "images") => void;
+  onOpenWorktreesSettings?: () => void;
+}) {
   const [snapshot, setSnapshot] = useState<{ scope: string; usage: StorageUsage } | null>(null);
   const [error, setError] = useState("");
   const [syncError, setSyncError] = useState("");
@@ -440,6 +448,23 @@ export function StorageSettings({ scope, onOpenLibrary }: { scope: string; onOpe
                     <span className="storage-quota-remaining">{formatStorageBytes(localStats.worktreesBytes)}</span>
                   </div>
                 </div>
+                {onOpenWorktreesSettings && (
+                  <div className="settings-general-row">
+                    <div className="settings-general-copy">
+                      <span>管理工作树</span>
+                      <p>查看工作副本，并选择要保留的旧工作树数量</p>
+                    </div>
+                    <div className="settings-general-control">
+                      <button
+                        type="button"
+                        className="secondary-btn-sm storage-manage-btn"
+                        onClick={onOpenWorktreesSettings}
+                      >
+                        管理
+                      </button>
+                    </div>
+                  </div>
+                )}
                 <div className="settings-general-row">
                   <div className="settings-general-copy">
                     <span>已安装技能</span>

@@ -10,7 +10,7 @@ const flatten = node => !node || typeof node !== "object" ? [] : [node, ...(node
 const text = node => typeof node === "string" ? node : (node?.children ?? []).map(text).join("");
 function fixture(overrides = {}) {
   let active, tree, dirty = true, focus = null;
-  const instances = new Map(), effects = [], listeners = new Map(), hotkeys = [], destinations = [];
+  const instances = new Map(), effects = [], listeners = new Map(), hotkeys = [], destinations = [], sounds = [];
   const react = {
     createElement: (type, props, ...children) => ({ type, props: props ?? {}, children: children.flat(Infinity) }),
     useState(initial) { const state = active, index = state.cursor++; state.slots[index] ??= { value: initial };
@@ -42,8 +42,10 @@ function fixture(overrides = {}) {
   select = load("src/components/GeneralPreferenceSelect.tsx");
   const view = load("src/components/AppshotsSettings.tsx");
   let props = { available: true, configuredHotkey: "DoubleAlt", supported: true, hotkeyPending: false, hotkeyError: null,
-    destination: "automatic", miniFeature: false, onHotkeyChange: value => hotkeys.push(value),
-    onDestinationChange: value => destinations.push(value), ...overrides };
+    destination: "automatic", soundEnabled: true, soundPending: false, soundError: null, miniFeature: false,
+    onHotkeyChange: value => hotkeys.push(value),
+    onDestinationChange: value => destinations.push(value),
+    onSoundEnabledChange: value => sounds.push(value), ...overrides };
   const expand = node => {
     if (!node || typeof node !== "object") return node;
     if (typeof node.type === "function") {
@@ -66,7 +68,7 @@ function fixture(overrides = {}) {
     return tree;
   };
   render();
-  return { hotkeys, destinations, get tree() { return render(); }, all: () => flatten(render()),
+  return { hotkeys, destinations, sounds, get tree() { return render(); }, all: () => flatten(render()),
     update(patch) { props = { ...props, ...patch }; dirty = true; render(); },
     open(id) { const trigger = flatten(render()).find(node => node.props.id === id); trigger.props.onClick(); render(); },
     choose(value) { const item = flatten(render()).find(node => node.props.role === "menuitemradio" && text(node) === value); assert.ok(item); item.props.onClick(); render(); },
@@ -77,15 +79,41 @@ const selected = view => view.all().filter(node => node.props.role === "menuitem
 const menu = view => view.all().find(node => node.props.role === "menu");
 let retries = 0;
 const unavailable = fixture({ available: false, unavailableMessage: "请先登录 ChatGPT 账号。", onRetry: () => retries++ });
-assert.match(text(unavailable.tree), /应用快照.*请先登录 ChatGPT 账号/);
-assert.equal(unavailable.all().some(node => node.props.id === "appshots-hotkey" || node.props.id === "appshots-destination"), false);
+assert.match(text(unavailable.tree), /应用快照.*选择何时允许应用截取当前活动窗口.*请先登录 ChatGPT 账号/);
+assert.ok(unavailable.all().some(node => node.props["data-testid"] === "appshots-offline-manual-note"));
+assert.equal(unavailable.all().some(node => ["appshots-hotkey", "appshots-destination", "appshots-sound"].includes(node.props.id)), false);
 unavailable.all().find(node => node.type === "button" && text(node) === "重试").props.onClick();
 assert.equal(retries, 1);
-const normal = fixture(); assert.match(text(normal.tree), /截取应用快照，向 ChatGPT 展示最前面的窗口/);
+const normal = fixture();
+assert.match(text(normal.tree), /选择何时允许应用截取当前活动窗口/);
+assert.match(text(normal.tree), /截取应用快照，向 ChatGPT 展示最前面的窗口/);
 assert.match(text(normal.tree), /应用快照包含视觉和文本内容，包括滚动到屏幕外的文本。/);
 assert.match(text(normal.tree), /同时按下两个 Alt 键/);
-assert.equal(normal.all().some(node => ["video", "input"].includes(node.type)), false);
-assert.equal(normal.all().some(node => node.props.role === "switch"), false);
+assert.match(text(normal.tree), /播放音效.*截取窗口时播放提示音/);
+assert.equal(normal.all().some(node => ["video", "input", "img"].includes(node.type)), false);
+const heroSvg = normal.all().find(node => node.type === "svg");
+assert.ok(heroSvg, "renders clean original 32x32 SVG hero icon");
+assert.equal(heroSvg.props.width, "32");
+assert.equal(heroSvg.props.height, "32");
+const soundSwitch = normal.all().find(node => node.props.role === "switch");
+assert.ok(soundSwitch, "renders accessible sound switch");
+assert.equal(soundSwitch.props.id, "appshots-sound");
+assert.equal(soundSwitch.props["aria-label"], "播放应用快照音效");
+assert.equal(soundSwitch.props["aria-checked"], true);
+assert.equal(soundSwitch.props.disabled, false);
+soundSwitch.props.onClick();
+assert.deepEqual(normal.sounds, [false]);
+normal.update({ soundEnabled: false });
+const soundOff = normal.all().find(node => node.props.id === "appshots-sound");
+assert.equal(soundOff.props["aria-checked"], false);
+soundOff.props.onClick();
+assert.deepEqual(normal.sounds, [false, true]);
+const soundBusy = fixture({ soundEnabled: true, soundPending: true, soundError: "无法保存应用快照音效设置，请重试。" });
+const busySwitch = soundBusy.all().find(node => node.props.id === "appshots-sound");
+assert.equal(busySwitch.props.disabled, true);
+busySwitch.props.onClick();
+assert.deepEqual(soundBusy.sounds, [], "pending sound switch ignores extra clicks");
+assert.equal(text(soundBusy.all().find(node => node.props.role === "alert")), "无法保存应用快照音效设置，请重试。");
 normal.open("appshots-hotkey"); assert.deepEqual(selected(normal), ["Alt + Alt"]);
 assert.match(menu(normal).props.className, /appshots-hotkey-select/);
 normal.choose("Alt + Alt"); assert.deepEqual(normal.hotkeys, ["DoubleAlt"], "same-value selection reaches controller to clear its previous inline error; controller owns zero-RPC guard");
@@ -119,4 +147,7 @@ assert.equal(menu(mini), undefined); assert.equal(mini.focus(), "appshots-destin
 const css = fs.readFileSync("src/components/AppshotsSettings.css", "utf8");
 assert.match(css, /appshots-hotkey-select[^}]+min-width: 120px/s);
 assert.match(css, /appshots-destination-select[^}]+width: 360px/s);
-console.log("PASS Appshots settings production JSX + shared menu: availability, exact Chinese, Windows choices, raw custom/null, readback, pending/error, hotkey reselect controller action, destination reselect/unknown/Mini condition, portal classes and Escape focus. Isolated props; controller zero-RPC guard tested separately; no real service/native/pixel acceptance; visual score=null.");
+assert.match(css, /\.appshots-settings-switch\s*\{/);
+assert.match(css, /\.appshots-settings-switch\[aria-checked="true"\]/);
+assert.match(css, /\[data-theme="light"\]\s+\.appshots-settings-switch\[aria-checked="false"\]/);
+console.log("PASS Appshots settings production JSX + shared menu: availability, overview subtitle, 32x32 SVG hero icon, sound switch/pending/error/contrast CSS, exact Chinese, Windows choices, raw custom/null, readback, pending/error, hotkey reselect controller action, destination reselect/unknown/Mini condition, portal classes and Escape focus. Isolated props; controller zero-RPC guard tested separately; no real service/native/pixel acceptance; visual score=null.");

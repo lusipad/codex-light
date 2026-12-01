@@ -74,6 +74,139 @@ fn run_git(cwd: &str, args: &[&str]) -> Result<String, String> {
     run_git_with_diff_status(cwd, args, false)
 }
 
+fn run_git_isolated(cwd: &str, args: &[&str]) -> Result<String, String> {
+    let mut cmd = Command::new("git");
+    cmd.arg("-C").arg(cwd).args(args);
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    for name in [
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GIT_COMMON_DIR",
+        "GIT_INDEX_FILE",
+        "GIT_CONFIG",
+        "GIT_CONFIG_PARAMETERS",
+        "GIT_CONFIG_COUNT",
+    ] {
+        cmd.env_remove(name);
+    }
+    #[cfg(target_os = "windows")]
+    cmd.creation_flags(CREATE_NO_WINDOW);
+
+    let output = cmd.output().map_err(|e| e.to_string())?;
+    if output.status.success() {
+        Ok(String::from_utf8_lossy(&output.stdout).to_string())
+    } else {
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        Err(if !stderr.is_empty() { stderr } else { stdout })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ResolvedGitRepository {
+    pub common_dir: String,
+    pub root: String,
+}
+
+pub(crate) fn resolve_git_repository(target_path: &str) -> Option<ResolvedGitRepository> {
+    let normalized = normalize_fs_path(target_path);
+    if normalized.is_empty() {
+        return None;
+    }
+    let path = Path::new(&normalized);
+    let cwd = if path.is_dir() {
+        normalized
+    } else {
+        path.parent()?.to_string_lossy().to_string()
+    };
+    if !Path::new(&cwd).is_dir() {
+        return None;
+    }
+    let common_raw =
+        run_git_isolated(&cwd, &["rev-parse", "--path-format=absolute", "--git-common-dir"])
+            .ok()?;
+    let common_trimmed = common_raw.trim();
+    if common_trimmed.is_empty() {
+        return None;
+    }
+    let common_dir = normalize_fs_path(common_trimmed);
+    let common_path = Path::new(&common_dir);
+    let root = if common_path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.eq_ignore_ascii_case(".git"))
+    {
+        common_path
+            .parent()
+            .map(|parent| normalize_fs_path(&parent.to_string_lossy()))
+            .filter(|root| !root.is_empty())
+            .unwrap_or_else(|| common_dir.clone())
+    } else {
+        registered_worktree_paths(&cwd)
+            .ok()
+            .and_then(|paths| paths.into_iter().next())
+            .map(|primary| normalize_fs_path(&primary))
+            .filter(|root| !root.is_empty())
+            .or_else(|| {
+                run_git_isolated(&cwd, &["rev-parse", "--show-toplevel"])
+                    .ok()
+                    .map(|top| normalize_fs_path(top.trim()))
+                    .filter(|root| !root.is_empty())
+            })
+            .unwrap_or_else(|| common_dir.clone())
+    };
+    Some(ResolvedGitRepository { common_dir, root })
+}
+
+fn resolve_worktree_dot_git_repo_dir(worktree_dir: &Path) -> Option<String> {
+    let dot_git = worktree_dir.join(".git");
+    if !dot_git.is_file() {
+        return None;
+    }
+    let raw = fs::read_to_string(&dot_git).ok()?;
+    let pointer = raw
+        .lines()
+        .next()?
+        .trim()
+        .strip_prefix("gitdir:")?
+        .trim();
+    if pointer.is_empty() {
+        return None;
+    }
+    let pointer_path = Path::new(pointer);
+    let resolved = if pointer_path.is_absolute() {
+        pointer_path.to_path_buf()
+    } else {
+        worktree_dir.join(pointer_path)
+    };
+    let normalized = PathBuf::from(normalize_fs_path(&resolved.to_string_lossy()));
+    let common_dir = if normalized
+        .parent()
+        .and_then(|parent| parent.file_name())
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.eq_ignore_ascii_case("worktrees"))
+    {
+        normalized.parent()?.parent()?.to_path_buf()
+    } else {
+        normalized
+    };
+    if common_dir
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.eq_ignore_ascii_case(".git"))
+    {
+        common_dir
+            .parent()
+            .map(|parent| normalize_fs_path(&parent.to_string_lossy()))
+            .filter(|root| !root.is_empty())
+    } else {
+        let out = normalize_fs_path(&common_dir.to_string_lossy());
+        (!out.is_empty()).then_some(out)
+    }
+}
+
 fn run_git_with_diff_status(cwd: &str, args: &[&str], accept_difference: bool) -> Result<String, String> {
     let mut cmd = Command::new("git");
     cmd.arg("-C").arg(cwd).args(args);
@@ -1397,8 +1530,17 @@ pub(crate) fn list_worktrees_at_roots(target_path: Option<String>, managed_roots
     if let Some(ref target) = target_path {
         if let Some(git_root) = find_git_root(target) {
             if let Ok(raw) = run_git(&git_root, &["worktree", "list", "--porcelain"]) {
-                let primary = raw.lines().find_map(|line| line.strip_prefix("worktree "))
+                let primary_path = raw
+                    .lines()
+                    .find_map(|line| line.strip_prefix("worktree "))
+                    .map(normalize_fs_path);
+                let primary = primary_path
+                    .as_deref()
                     .map(|path| worktree_path_key(Path::new(path)));
+                let repo_git_dir = resolve_git_repository(&git_root)
+                    .map(|repo| repo.root)
+                    .or_else(|| primary_path.clone())
+                    .unwrap_or_else(|| git_root.clone());
                 let mut curr_path: Option<String> = None;
                 let mut curr_head: Option<String> = None;
                 let mut curr_branch: Option<String> = None;
@@ -1420,7 +1562,7 @@ pub(crate) fn list_worktrees_at_roots(target_path: Option<String>, managed_roots
                         .unwrap_or(true);
                     out.push(GitWorktreeInfo {
                         path: norm_path,
-                        git_dir: git_root.clone(),
+                        git_dir: repo_git_dir.clone(),
                         is_primary,
                         head,
                         branch,
@@ -1501,17 +1643,31 @@ pub(crate) fn list_worktrees_at_roots(target_path: Option<String>, managed_roots
                         let head = run_git(&norm_dir, &["rev-parse", "--short", "HEAD"])
                             .ok()
                             .map(|s| s.trim().to_string());
-                        let is_primary = registered_worktree_paths(&norm_dir).ok()
+                        let primary_worktree = registered_worktree_paths(&norm_dir)
+                            .ok()
                             .and_then(|paths| paths.into_iter().next())
-                            .map(|primary| worktree_path_key(Path::new(&primary)) == worktree_path_key(&dir))
+                            .map(|primary| normalize_fs_path(&primary));
+                        let is_primary = primary_worktree
+                            .as_deref()
+                            .map(|primary| {
+                                worktree_path_key(Path::new(primary)) == worktree_path_key(&dir)
+                            })
                             .unwrap_or(true);
+                        let resolved_git_dir = resolve_git_repository(&norm_dir)
+                            .map(|repo| repo.root)
+                            .or(primary_worktree)
+                            .or_else(|| resolve_worktree_dot_git_repo_dir(&dir))
+                            .unwrap_or_else(|| norm_dir.clone());
+                        let detached = branch
+                            .as_deref()
+                            .is_none_or(|value| value.starts_with("HEAD ("));
                         results.push(GitWorktreeInfo {
-                            path: norm_dir.clone(),
-                            git_dir: norm_dir,
+                            path: norm_dir,
+                            git_dir: resolved_git_dir,
                             is_primary,
                             head,
                             branch,
-                            detached: true,
+                            detached,
                             is_codex_managed: true,
                             owner_thread_id: owner,
                             has_uncommitted_changes: dirty,
@@ -2063,6 +2219,127 @@ mod project_worktree_tests {
             ),
             None
         );
+    }
+
+    #[test]
+    fn managed_worktree_scan_resolves_real_main_repo_git_dir_not_self() {
+        let fixture = Fixture::new();
+        let custom = normalize_fs_path(&fixture.root.join("custom-managed").to_string_lossy());
+        let created =
+            create_codex_worktree(&fixture.repo, "branch", None, None, &custom).unwrap();
+        assert_eq!(
+            worktree_path_key(Path::new(&created.git_dir)),
+            worktree_path_key(Path::new(&fixture.repo))
+        );
+
+        let scanned = list_worktrees_at_roots(None, &[custom.clone()]);
+        let found = scanned
+            .iter()
+            .find(|item| {
+                worktree_path_key(Path::new(&item.path))
+                    == worktree_path_key(Path::new(&created.path))
+            })
+            .expect("scanned worktree must be present");
+        assert!(!found.is_primary);
+        assert!(found.is_codex_managed);
+        assert_ne!(
+            worktree_path_key(Path::new(&found.git_dir)),
+            worktree_path_key(Path::new(&found.path)),
+            "scanned worktree git_dir must not point to the worktree itself"
+        );
+        assert_eq!(
+            worktree_path_key(Path::new(&found.git_dir)),
+            worktree_path_key(Path::new(&fixture.repo)),
+            "scanned worktree git_dir must resolve to the main repository path"
+        );
+        assert!(validate_worktree_removal(&found.path, Some(found.git_dir.clone())).is_ok());
+
+        // Listing with the linked worktree itself as target_path must also report main repo git_dir
+        let from_linked = list_worktrees_at_roots(Some(created.path.clone()), &[custom]);
+        let linked_entry = from_linked
+            .iter()
+            .find(|item| {
+                worktree_path_key(Path::new(&item.path))
+                    == worktree_path_key(Path::new(&created.path))
+            })
+            .expect("linked worktree must be listed");
+        assert_eq!(
+            worktree_path_key(Path::new(&linked_entry.git_dir)),
+            worktree_path_key(Path::new(&fixture.repo))
+        );
+    }
+
+    #[test]
+    fn resolve_git_repository_normalizes_main_subdir_linked_worktree_and_skips_non_git() {
+        let fixture = Fixture::new();
+        let main = resolve_git_repository(&fixture.repo).expect("main repo");
+        let subdir = resolve_git_repository(&fixture.target()).expect("nested subdir");
+        let linked = resolve_git_repository(&fixture.worktree).expect("linked worktree");
+
+        assert_eq!(
+            worktree_path_key(Path::new(&main.root)),
+            worktree_path_key(Path::new(&fixture.repo))
+        );
+        assert_eq!(
+            worktree_path_key(Path::new(&main.common_dir)),
+            worktree_path_key(&Path::new(&fixture.repo).join(".git"))
+        );
+        assert_eq!(
+            worktree_path_key(Path::new(&subdir.common_dir)),
+            worktree_path_key(Path::new(&main.common_dir))
+        );
+        assert_eq!(
+            worktree_path_key(Path::new(&subdir.root)),
+            worktree_path_key(Path::new(&main.root))
+        );
+        assert_eq!(
+            worktree_path_key(Path::new(&linked.common_dir)),
+            worktree_path_key(Path::new(&main.common_dir))
+        );
+        assert_eq!(
+            worktree_path_key(Path::new(&linked.root)),
+            worktree_path_key(Path::new(&main.root))
+        );
+
+        let plain = fixture.root.join("non-git-dir");
+        fs::create_dir_all(&plain).unwrap();
+        assert!(resolve_git_repository(&plain.to_string_lossy()).is_none());
+        assert!(resolve_git_repository(&fixture.root.join("missing").to_string_lossy()).is_none());
+    }
+
+    #[test]
+    fn resolve_worktree_dot_git_repo_dir_parses_absolute_and_relative_pointers() {
+        let fixture = Fixture::new();
+        let expected_repo = worktree_path_key(Path::new(&fixture.repo));
+
+        let abs_wt = fixture.root.join("dotgit-abs");
+        fs::create_dir_all(&abs_wt).unwrap();
+        fs::write(
+            abs_wt.join(".git"),
+            format!(
+                "gitdir: {}\n",
+                Path::new(&fixture.repo)
+                    .join(".git")
+                    .join("worktrees")
+                    .join("abs")
+                    .to_string_lossy()
+            ),
+        )
+        .unwrap();
+        let resolved_abs =
+            resolve_worktree_dot_git_repo_dir(&abs_wt).expect("absolute gitdir pointer");
+        assert_eq!(worktree_path_key(Path::new(&resolved_abs)), expected_repo);
+
+        let rel_wt = fixture.root.join("nested-holder").join("dotgit-rel");
+        fs::create_dir_all(&rel_wt).unwrap();
+        fs::write(
+            rel_wt.join(".git"),
+            "gitdir: ../../repo/.git/worktrees/rel\r\n",
+        )
+        .unwrap();
+        let resolved_rel =
+            resolve_worktree_dot_git_repo_dir(&rel_wt).expect("relative gitdir pointer");
+        assert_eq!(worktree_path_key(Path::new(&resolved_rel)), expected_repo);
     }
 }
 

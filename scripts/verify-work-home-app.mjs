@@ -44,7 +44,7 @@ function fixture() {
     showAppToast: (...args) => calls.push(["toast", ...args]), handleSelectWorkspace: () => assert.fail("unexpected workspace selection"),
     tauriInvoke: () => assert.fail("unexpected project write"),
   };
-  for (const name of ["setLoadingEarlierTurns", "setLoadingThread", "setHistoryError", "setIsStreaming", "setActiveThreadId", "setActiveTurnId", "setActiveThreadStatus", "setTurns", "setTurnsCursor", "setHasMoreTurns", "setPlanSteps", "setPlanExplanation", "setTurnDiffFiles", "setThreadUsage"]) context[name] = () => {};
+  for (const name of ["setLoadingEarlierTurns", "setLoadingThread", "setHistoryError", "setIsStreaming", "setActiveThreadId", "setActiveTurnId", "setActiveThreadStatus", "setTurns", "setTurnsCursor", "setHasMoreTurns", "setPlanSteps", "setPlanExplanation", "setTurnDiffFiles", "setThreadUsage", "setWorkbenchChatSession"]) context[name] = () => {};
   vm.createContext(context);
   vm.runInContext(compile(`var commitNewThreadNavigation = ${navigation}; (${factory})();`), context);
   const controller = new AbortController();

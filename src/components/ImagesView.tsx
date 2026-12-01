@@ -1,12 +1,13 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { ArrowUp, ImageOff } from "lucide-react";
+import { ArrowUp, ImageOff, Square } from "lucide-react";
 import { tauriListen } from "../bridge";
 import { serviceErrorMessage, type ImagesAssetRef } from "../chatgptService";
 import { readImagesAccess, readImagesCatalog, readImagesHistory, readImagesAsset, ImagesHistoryRetryError,
   type ImagesAccess, type ImagesCatalogResult, type ImagesHistoryResult } from "../imagesClient";
 import { mergeImagesCatalog, mergeImagesHistory, imagesSections, type CloudImage, type ImagePrompt, type ImagePromptGroup } from "../imagesData";
 import { selectPromptAsset, selectHistoryAsset, selectHistoryPreview } from "../imagesAssets";
+import { generateImageFromPrompt, stopImageGeneration, type ImageGenerationPhase } from "../imagesGenerate";
 import { saveDecodedImage } from "../imageSave";
 import { ImagesHistoryMasonry } from "./ImagesHistoryMasonry";
 import { LibraryPagination } from "./LibraryPagination";
@@ -134,6 +135,29 @@ const ImagesPreview: React.FC<PreviewProps> = ({ images, selectedId, pages, acce
   </div>, document.body);
 };
 
+interface ActiveImageGeneration {
+  id: number;
+  prompt: string;
+  phase: ImageGenerationPhase;
+  label: string;
+  imageTitle: string | null;
+  conversationId: string | null;
+  accepted: boolean;
+  stopping: boolean;
+}
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  value !== null && typeof value === "object" && !Array.isArray(value);
+
+function promptRequiresReferenceImage(action: unknown): boolean {
+  if (!isRecord(action)) return false;
+  const requirements = isRecord(action.input_requirements) ? action.input_requirements : null;
+  if (!requirements) return false;
+  if (typeof requirements.min_images === "number" && requirements.min_images > 0) return true;
+  if (requirements.image_upload === true || requirements.requires_image === true) return true;
+  return false;
+}
+
 export const ImagesView: React.FC = () => {
   const [revision, setRevision] = useState(0);
   const [access, setAccess] = useState<ImagesAccess | null>(null);
@@ -149,6 +173,8 @@ export const ImagesView: React.FC = () => {
   const [section, setSection] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
   const [notice, setNotice] = useState("");
+  const [generation, setGeneration] = useState<ActiveImageGeneration | null>(null);
+  const [generationError, setGenerationError] = useState<string | null>(null);
   const [preview, setPreview] = useState<{ id: string } | null>(null);
   const previewRef = useRef(preview); previewRef.current = preview;
   const previewId = preview?.id ?? null;
@@ -160,8 +186,28 @@ export const ImagesView: React.FC = () => {
   const savingDialog = useRef(false);
   const source = useRef<AbortController | null>(null), assetSource = useRef(new AbortController());
   const catalogAssetSource = useRef(new AbortController());
+  const generationAbort = useRef<AbortController | null>(null);
+  const generationStopAbort = useRef<AbortController | null>(null);
+  const generationSeq = useRef(0);
+  const generationRef = useRef<ActiveImageGeneration | null>(null); generationRef.current = generation;
+  const userStoppedRun = useRef<number | null>(null);
+  const postGenRefreshTimer = useRef<number | null>(null);
   const identity = useRef<ImagesAccess["identity"] | null>(null);
   const pending = useRef(false), usedCursors = useRef(new Set<string>());
+  const clearPostGenTimer = useCallback(() => {
+    if (postGenRefreshTimer.current !== null && typeof window.clearTimeout === "function") {
+      window.clearTimeout(postGenRefreshTimer.current);
+    }
+    postGenRefreshTimer.current = null;
+  }, []);
+  const abortGeneration = useCallback(() => {
+    generationSeq.current += 1;
+    generationAbort.current?.abort(); generationAbort.current = null;
+    generationStopAbort.current?.abort(); generationStopAbort.current = null;
+    userStoppedRun.current = null;
+    clearPostGenTimer();
+    setGeneration(null); setGenerationError(null);
+  }, [clearPostGenTimer]);
   const closePreview = useCallback(() => { restorePreviewFocus.current = true; setPreview(null); }, []);
   useLayoutEffect(() => {
     if (preview !== null || !restorePreviewFocus.current) return;
@@ -177,11 +223,12 @@ export const ImagesView: React.FC = () => {
     if (kind === "history") { setPreview(null); setHidden(new Set()); }
   };
   const refresh = useCallback(() => {
+    clearPostGenTimer();
     source.current?.abort(); revokeAssets();
     setCatalog(previous => previous ? { ...previous, catalogAssets: [], stylesAssets: [] } : null);
     setPages(previous => previous.map(page => ({ ...page, assets: [] })));
     setRevision(value => value + 1);
-  }, [revokeAssets]);
+  }, [clearPostGenTimer, revokeAssets]);
   useLayoutEffect(() => {
     const element = composer.current, container = root.current;
     if (!element || !container) return;
@@ -197,7 +244,7 @@ export const ImagesView: React.FC = () => {
       try {
         unlisten = await tauriListen("chatgpt-service:invalidated", () => {
           if (controller.signal.aborted) return;
-          controller.abort(); revokeAssets(); identity.current = null; setAccess(null); setCatalog(null); setPages([]); setDraft(""); setNotice(""); setSection(null);
+          controller.abort(); abortGeneration(); revokeAssets(); identity.current = null; setAccess(null); setCatalog(null); setPages([]); setDraft(""); setNotice(""); setSection(null);
           setRevision(value => value + 1);
         });
         if (controller.signal.aborted) { unlisten(); return; }
@@ -205,11 +252,11 @@ export const ImagesView: React.FC = () => {
         if (controller.signal.aborted) return;
         const previous = identity.current;
         if (previous && (previous.accountId !== current.identity.accountId || previous.userId !== current.identity.userId || previous.generation !== current.identity.generation)) {
-          setCatalog(null); setPages([]); setDraft(""); setNotice(""); setSection(null);
+          abortGeneration(); setCatalog(null); setPages([]); setDraft(""); setNotice(""); setSection(null);
         }
         identity.current = current.identity;
         setAccess(current);
-        if (!current.available) { setCatalog(null); setPages([]); return; }
+        if (!current.available) { abortGeneration(); setCatalog(null); setPages([]); return; }
         // The catalog's two endpoints settle together; history is an independent query.
         void readImagesCatalog(current, controller.signal).then(result => {
           if (!controller.signal.aborted) { rotateAssets("catalog"); setCatalog(result); }
@@ -224,18 +271,24 @@ export const ImagesView: React.FC = () => {
       } catch (cause) { if (!controller.signal.aborted) { setAccess(null); setError(serviceErrorMessage(cause)); } }
       finally { if (!controller.signal.aborted) setLoading(false); }
     })();
-    return () => { controller.abort(); assetSource.current.abort(); catalogAssetSource.current.abort(); unlisten?.(); };
-  }, [revision, revokeAssets]);
+    return () => { controller.abort(); assetSource.current.abort(); catalogAssetSource.current.abort(); clearPostGenTimer(); unlisten?.(); };
+  }, [revision, abortGeneration, clearPostGenTimer, revokeAssets]);
+  useEffect(() => () => {
+    generationSeq.current += 1;
+    generationAbort.current?.abort();
+    generationStopAbort.current?.abort();
+    clearPostGenTimer();
+  }, [clearPostGenTimer]);
   useEffect(() => {
     const autoRefresh = () => {
-      if (previewRef.current != null || savingDialog.current) return;
+      if (previewRef.current != null || savingDialog.current || generationRef.current != null) return;
       refresh();
     };
     const interval = window.setInterval(autoRefresh, 300000);
     let returningFromSave = false;
     const blur = () => { if (savingDialog.current) returningFromSave = true; };
     const focus = () => {
-      const skip = returningFromSave || savingDialog.current || previewRef.current != null;
+      const skip = returningFromSave || savingDialog.current || previewRef.current != null || generationRef.current != null;
       returningFromSave = false;
       if (!skip) refresh();
     };
@@ -248,7 +301,7 @@ export const ImagesView: React.FC = () => {
   const historyTab = access?.myImagesTabEnabled === true;
   const selected = section === "my_images" && historyTab ? "my_images" : section !== null && sections.includes(section) ? section : sections[0] ?? "";
   const tabKeydown = (event: React.KeyboardEvent<HTMLButtonElement>) => {
-    if (event.nativeEvent.isComposing || event.altKey || event.ctrlKey || event.metaKey) return;
+    if (event.nativeEvent?.isComposing || event.altKey || event.ctrlKey || event.metaKey) return;
     const keys = [...(sections.length ? sections : [""]), ...(historyTab ? ["my_images"] : [])];
     const index = keys.indexOf(selected);
     const next = event.key === "Home" ? 0 : event.key === "End" ? keys.length - 1
@@ -295,17 +348,189 @@ export const ImagesView: React.FC = () => {
     }
     finally { if (!scope.signal.aborted) { pending.current = false; setPaging(false); } }
   };
-  const selectPrompt = (item: ImagePrompt, group: ImagePromptGroup) => {
-    if (!scope || scope !== source.current || scope.signal.aborted || catalogLoading) return;
-    const prompt = typeof item.prompt_text === "string" ? item.prompt_text : "";
-    if (prompt) { setDraft(prompt); draftInput.current?.focus(); }
-    const action = item.action ?? group.action;
-    setNotice(prompt ? "已放入本地草稿。图像生成尚未接入，不会自动发送。" : action ? "此模板需要图像生成或上传服务，当前尚未接入。" : "此模板没有可读取的提示词。");
+  const reloadHistoryAfterGeneration = async (
+    currentAccess: ImagesAccess,
+    activeScope: AbortController,
+    previousTopId: string | null,
+    outcome: { generatedImageCount: number; imageTitle: string | null; assistantText: string | null },
+    allowDelayedRecheck: boolean,
+  ) => {
+    if (activeScope !== source.current || activeScope.signal.aborted) return;
+    setHistoryLoading(true); setHistoryError(null); setNextPageError(null);
+    try {
+      const latest = await readImagesHistory(currentAccess, null, activeScope.signal);
+      if (activeScope !== source.current || activeScope.signal.aborted) return;
+      usedCursors.current.clear();
+      rotateAssets("history");
+      setPages([latest]);
+      const nextTopId = latest.items[0]?.id ?? null;
+      const appeared = nextTopId !== null && nextTopId !== previousTopId;
+      if (appeared) {
+        setNotice(outcome.imageTitle ? `已生成「${outcome.imageTitle}」并同步到「我的图像」。` : "图像已生成并同步到「我的图像」。");
+      } else if (outcome.generatedImageCount > 0) {
+        if (allowDelayedRecheck && typeof window.setTimeout === "function") {
+          setNotice("图像生成已完成，正在同步到「我的图像」…");
+          clearPostGenTimer();
+          postGenRefreshTimer.current = window.setTimeout(() => {
+            postGenRefreshTimer.current = null;
+            void reloadHistoryAfterGeneration(currentAccess, activeScope, previousTopId, outcome, false);
+          }, 2000);
+        } else {
+          setNotice("图像生成已完成；如列表暂未显示，请稍后点击右上角「刷新」。");
+        }
+      } else if (outcome.assistantText) {
+        setNotice(outcome.assistantText);
+      } else {
+        setNotice("服务端未返回新图像，请调整提示词后重试。");
+      }
+    } catch (cause) {
+      if (activeScope === source.current && !activeScope.signal.aborted) {
+        setHistoryError(serviceErrorMessage(cause));
+        setNotice("图像生成请求已结束，但刷新「我的图像」失败，请点击重试。");
+      }
+    } finally {
+      if (activeScope === source.current && !activeScope.signal.aborted) setHistoryLoading(false);
+    }
   };
+  const submitGeneration = async () => {
+    const prompt = draft.trim();
+    if (!prompt || !access?.available || !scope || scope !== source.current || scope.signal.aborted || generationRef.current) return;
+    const currentAccess = access;
+    const activeScope = scope;
+    const previousTopId = images[0]?.id ?? null;
+    const runId = ++generationSeq.current;
+    const controller = new AbortController();
+    generationAbort.current = controller;
+    userStoppedRun.current = null;
+    clearPostGenTimer();
+    setGenerationError(null);
+    setNotice("");
+    let accepted = false;
+    const initial: ActiveImageGeneration = {
+      id: runId,
+      prompt,
+      phase: "preparing",
+      label: "正在提交图像生成请求…",
+      imageTitle: null,
+      conversationId: null,
+      accepted: false,
+      stopping: false,
+    };
+    generationRef.current = initial;
+    setGeneration(initial);
+    try {
+      const result = await generateImageFromPrompt({
+        access: currentAccess,
+        prompt,
+        signal: controller.signal,
+        onAccepted: () => {
+          if (generationSeq.current !== runId || activeScope !== source.current || activeScope.signal.aborted) return;
+          accepted = true;
+          setDraft("");
+          if (currentAccess.myImagesTabEnabled === true) setSection("my_images");
+          setGeneration(current => current && current.id === runId ? { ...current, accepted: true } : current);
+        },
+        onConversationId: conversationId => {
+          if (generationSeq.current !== runId || activeScope !== source.current || activeScope.signal.aborted) return;
+          setGeneration(current => current && current.id === runId ? { ...current, conversationId } : current);
+        },
+        onProgress: progress => {
+          if (generationSeq.current !== runId || activeScope !== source.current || activeScope.signal.aborted) return;
+          setGeneration(current => current && current.id === runId
+            ? { ...current, phase: progress.phase, label: progress.label, imageTitle: progress.imageTitle }
+            : current);
+        },
+      });
+      if (generationSeq.current !== runId || activeScope !== source.current || activeScope.signal.aborted) return;
+      generationAbort.current = null;
+      generationRef.current = null;
+      setGeneration(null);
+      if (!accepted) setDraft("");
+      await reloadHistoryAfterGeneration(currentAccess, activeScope, previousTopId, result, true);
+    } catch (cause) {
+      if (generationSeq.current !== runId || activeScope !== source.current || activeScope.signal.aborted) return;
+      generationAbort.current = null;
+      const stoppedByUser = userStoppedRun.current === runId;
+      userStoppedRun.current = null;
+      generationRef.current = null;
+      setGeneration(null);
+      if (stoppedByUser) return;
+      const notDispatched = isRecord(cause) && cause.completionDispatched === false;
+      if (notDispatched || !accepted) {
+        setDraft(current => current.trim() ? current : prompt);
+      }
+      setGenerationError(serviceErrorMessage(cause));
+    }
+  };
+  const handleStopGeneration = async () => {
+    const current = generationRef.current;
+    if (!current || current.stopping || !access?.available || !scope || scope !== source.current || scope.signal.aborted) return;
+    const runId = current.id;
+    if (!current.conversationId) {
+      userStoppedRun.current = runId;
+      generationAbort.current?.abort(); generationAbort.current = null;
+      generationRef.current = null;
+      setGeneration(null);
+      if (!current.accepted) setDraft(value => value.trim() ? value : current.prompt);
+      setNotice("已取消当前图像生成连接；服务端是否已开始处理尚未确认，请稍后刷新核对。");
+      return;
+    }
+    const stopController = new AbortController();
+    generationStopAbort.current = stopController;
+    setGeneration(state => state && state.id === runId ? { ...state, stopping: true, label: "正在停止生成…" } : state);
+    try {
+      await stopImageGeneration(access, current.conversationId, stopController.signal);
+      if (generationSeq.current !== runId || scope !== source.current || scope.signal.aborted) return;
+      userStoppedRun.current = runId;
+      generationAbort.current?.abort(); generationAbort.current = null;
+      generationStopAbort.current = null;
+      generationRef.current = null;
+      setGeneration(null);
+      setNotice("已停止图像生成。");
+    } catch (cause) {
+      if (generationSeq.current !== runId || scope !== source.current || scope.signal.aborted) return;
+      generationStopAbort.current = null;
+      setGeneration(state => state && state.id === runId ? { ...state, stopping: false } : state);
+      setGenerationError(`停止生成失败：${serviceErrorMessage(cause)}`);
+    }
+  };
+  const handleComposerKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (event.nativeEvent?.isComposing || event.keyCode === 229) return;
+    if (event.key === "Enter" && !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey) {
+      event.preventDefault();
+      void submitGeneration();
+    }
+  };
+  const selectPrompt = (item: ImagePrompt, group: ImagePromptGroup) => {
+    if (!scope || scope !== source.current || scope.signal.aborted || catalogLoading || generationRef.current) return;
+    const prompt = typeof item.prompt_text === "string" ? item.prompt_text : "";
+    if (prompt) { setDraft(prompt); setGenerationError(null); draftInput.current?.focus(); }
+    const action = item.action ?? group.action;
+    if (prompt && promptRequiresReferenceImage(action)) {
+      setNotice("已填入提示词。此模板通常配合参考图使用，当前暂未接入参考图上传，可直接按 Enter 按纯文本生成。");
+    } else if (prompt) {
+      setNotice("已填入提示词，按 Enter 或点击右侧按钮即可生成图像。");
+    } else if (action) {
+      setNotice("此模板需要上传参考图或编辑服务，当前尚未接入。");
+    } else {
+      setNotice("此模板没有可读取的提示词。");
+    }
+  };
+  const canSubmit = Boolean(access?.available) && draft.trim().length > 0 && !generation;
   const history = <section className="images-history" aria-labelledby="images-history-heading">
     <h2 id="images-history-heading">我的图像</h2>
+    {generation && <div className="images-generating-card" role="status" aria-live="polite">
+      <div className="images-generating-thumb" aria-hidden="true" />
+      <div className="images-generating-body">
+        <div className="images-generating-prompt">{generation.imageTitle || generation.prompt}</div>
+        <div className="images-generating-status">{generation.label}</div>
+      </div>
+      <button type="button" className="images-generating-stop-btn" disabled={generation.stopping} onClick={() => void handleStopGeneration()}>
+        {generation.stopping ? "停止中…" : "停止"}
+      </button>
+    </div>}
     {historyLoading && pages.length === 0 && <p role="status" className="images-message">正在加载图像…</p>}
-    {!historyLoading && !historyError && visibleImages.length === 0 && !cursor && <p className="images-message">你用 ChatGPT 创建的图像将显示在这里</p>}
+    {!historyLoading && !historyError && visibleImages.length === 0 && !cursor && !generation && <p className="images-message">你用 ChatGPT 创建的图像将显示在这里</p>}
     <ImagesHistoryMasonry items={visibleImages.map(image => ({ id: image.id, content:
       <button className="images-history-card" data-image-history={image.id} disabled={historyLoading || !previewIds.has(image.id)}
         aria-label={image.title || "查看图像"} onClick={event => { if (!scope || scope !== source.current || scope.signal.aborted || historyLoading) return; previewTrigger.current = event.currentTarget; setPreview({ id: image.id }); }}>
@@ -322,7 +547,7 @@ export const ImagesView: React.FC = () => {
   </section>;
   return <div ref={root} className={`images-view-container${access?.newLayout === true ? " images-layout-wide" : ""}`}>
     <div className="images-scroll" inert={activePreview || undefined}><div className="images-page-content">
-      <header className="images-view-header"><h1>图像</h1>{access?.available && <button className="images-refresh" onClick={refresh} disabled={loading}>刷新</button>}</header>
+      <header className="images-view-header"><h1>图像</h1>{access?.available && <button className="images-refresh" onClick={refresh} disabled={loading || Boolean(generation)}>刷新</button>}</header>
       {error && <div role="alert" className="images-inline-error">{error}<button className="images-retry" onClick={refresh}>重试</button></div>}
       {!error && !access && loading && <p role="status">正在加载图像…</p>}
       {access && !access.available && <p role="status" className="images-message">当前账号暂不支持图像。</p>}
@@ -336,7 +561,7 @@ export const ImagesView: React.FC = () => {
           {selected === "my_images" ? history : <div className="images-prompts">
             {catalog?.errors.length ? <div role="alert" className="images-inline-error">部分图像提示无法加载：{catalog.errors.join("；")}<button className="images-retry" onClick={refresh} disabled={catalogLoading}>重试</button></div> : null}
             {catalogLoading && !catalog && <div className="images-prompt-grid" aria-label="正在加载图像提示">{Array.from({ length: 15 }, (_, index) => <div key={index} className="images-skeleton" />)}</div>}
-            {!catalogLoading && catalog?.catalog && groups.length === 0 && <div className="images-message">从你的创意开始<br />描述你想创建的图像</div>}
+            {!catalogLoading && catalog?.catalog && groups.length === 0 && <div className="images-message images-empty-prompts">从你的创意开始<br />描述你想创建的图像</div>}
             {groups.filter(group => group.kind == null || group.kind === "prompt_collection")
               .map((group): ImagePromptGroup => ({ ...group, items: group.items.filter(item => !sections.some(Boolean) || (item.section || "") === selected) }))
               .filter(group => group.items.length > 0).map((group, index) => {
@@ -348,7 +573,7 @@ export const ImagesView: React.FC = () => {
                 <div className={imageCard ? "images-prompt-grid" : presentation === "text_pill" ? "images-text-pills" : "images-icon-pills"}>
                   {items.map(item => <button key={item.id} className={imageCard ? "images-prompt-card" : presentation === "text_pill" ? "images-text-pill" : "images-icon-pill"}
                     aria-label={[item.title, item.image_alt].filter(value => typeof value === "string" && value).filter((value, i, values) => values.indexOf(value) === i).join(", ") || "图像模板"}
-                    disabled={catalogLoading} title="选择只会填入本地草稿；生成与上传尚未接入" onClick={() => selectPrompt(item, group)}>
+                    disabled={catalogLoading || Boolean(generation)} title="点击填入提示词到下方输入框" onClick={() => selectPrompt(item, group)}>
                     {presentation !== "text_pill" && <span className={presentation === "icon_pill" ? "images-icon-wrap" : undefined}><ImagesAsset key={`${assetRevision.catalog}:${group.id}:${item.id}`} asset={selectPromptAsset(group, item, catalog!)} access={access} scope={catalogAssetScope} /></span>}
                     <span className={imageCard ? "images-prompt-title" : undefined}>{item.title}</span>
                   </button>)}
@@ -360,9 +585,27 @@ export const ImagesView: React.FC = () => {
         {!historyTab && history}
       </>}
     </div></div>
-    {access?.available && <div className="images-composer-overlay" ref={composer} inert={activePreview || undefined} aria-label="图像草稿（生成尚未接入）">
-      <textarea ref={draftInput} aria-label="图像提示词草稿" placeholder="描述你想创建的图像" value={draft} rows={2} onChange={event => setDraft(event.target.value)} />
-      <div className="images-composer-footer"><span role="status">{notice || "本地草稿；生成、上传和编辑尚未接入。"}</span><button className="images-composer-send" disabled aria-label="生成图像尚未连接"><ArrowUp size={18} /></button></div>
+    {access?.available && <div className="images-composer-overlay" ref={composer} inert={activePreview || undefined} aria-label="图像生成输入框">
+      <textarea
+        ref={draftInput}
+        aria-label="描述你想创建的图像"
+        placeholder="描述你想创建的图像"
+        value={draft}
+        rows={2}
+        disabled={Boolean(generation)}
+        onChange={event => { setDraft(event.target.value); if (generationError) setGenerationError(null); }}
+        onKeyDown={handleComposerKeyDown}
+      />
+      <div className="images-composer-footer">
+        {generationError
+          ? <span role="alert" className="images-composer-status is-error">{generationError}</span>
+          : generation
+            ? <span role="status" className="images-composer-status is-active">{generation.label}</span>
+            : <span role="status" className="images-composer-status">{notice || "Enter 生成图像 · Shift+Enter 换行（参考图上传与编辑暂未接入）"}</span>}
+        {generation
+          ? <button type="button" className="images-composer-send images-composer-stop" disabled={generation.stopping} aria-label="停止生成图像" title="停止生成" onClick={() => void handleStopGeneration()}><Square size={12} fill="currentColor" /></button>
+          : <button type="button" className="images-composer-send" disabled={!canSubmit} aria-label="生成图像" title="生成图像 (Enter)" onClick={() => void submitGeneration()}><ArrowUp size={18} /></button>}
+      </div>
     </div>}
     {preview && activePreview && access?.available && <ImagesPreview images={previewImages} selectedId={preview.id} pages={pages} access={access}
       scope={assetScope} hasNextPage={hasNextPage} paging={paging} nextPageError={nextPageError !== null} savingDialog={savingDialog} onLoadNextPage={() => void loadMore(preview)}

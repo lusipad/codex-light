@@ -136,9 +136,14 @@ assert.ok(
   !appSrc.includes("item.type === \"reasoning\" ? { text: undefined"),
   "App.tsx must NOT contain the destructive reasoning undefined assignment"
 );
+const timelineSrc = fs.readFileSync("src/components/ThreadActivityTimeline.tsx", "utf8");
 assert.ok(
-  appSrc.includes("meaningfulThoughts = thoughts.filter"),
+  appSrc.includes("meaningfulThoughts = extractReasoningText(item).trim()") || appSrc.includes("meaningfulThoughts = thoughts.filter"),
   "App.tsx must filter for meaningful thoughts"
+);
+assert.ok(
+  timelineSrc.includes("hasMeaningfulReasoningText(item)"),
+  "ThreadActivityTimeline.tsx must filter empty reasoning items"
 );
 await import("./verify-agent-execution-b.mjs");
 console.log("PASS 3: no reasoning wipeout; actual App requests preserve configured none/concise and existing-thread summary");

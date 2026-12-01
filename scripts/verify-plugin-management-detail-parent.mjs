@@ -21,7 +21,7 @@ try {
   assert.equal(included.props.detail, metadata, "all declared apps, MCP, skills and hooks reach the real included component");
   assert.equal(included.props.mcpCwd, "C:/first-project-root", "official config read uses the first host root, not the active editor root");
   included.props.onOpenMcpSettings(); included.props.onOpenHooksSettings();
-  assert.deepEqual(settings, ["connections", "hooks-settings"]);
+  assert.deepEqual(settings, ["mcp-settings", "hooks-settings"]);
   assert.equal(await included.props.loadSkillContents(metadata.skills[0], null), "real contents");
   assert.deepEqual(files, ["C:/isolated/tool/SKILL.md"]);
   assert.equal(view.calls.filter(call => ["toggle", "run"].includes(call[0])).length, 0, "reading management content never mutates its installation");

@@ -1,17 +1,17 @@
 .hooks-settings {
   --hooks-warning: #e25507;
   --hooks-warning-border: rgba(226, 85, 7, 0.35);
-  --hooks-warning-bg: rgba(226, 85, 7, 0.08);
+  --hooks-warning-bg: rgba(226, 85, 7, 0.1);
   --hooks-danger: #f87171;
   --hooks-danger-border: rgba(239, 68, 68, 0.35);
-  --hooks-danger-bg: rgba(239, 68, 68, 0.1);
+  --hooks-danger-bg: rgba(239, 68, 68, 0.12);
   color: var(--settings-text-primary, var(--text-primary));
   gap: 33px;
 }
 
 [data-theme="light"] .hooks-settings {
   --hooks-warning: #923b0f;
-  --hooks-warning-border: rgba(146, 59, 15, 0.28);
+  --hooks-warning-border: rgba(146, 59, 15, 0.3);
   --hooks-warning-bg: rgba(226, 85, 7, 0.08);
   --hooks-danger: #b91c1c;
   --hooks-danger-border: rgba(185, 28, 28, 0.28);
@@ -32,6 +32,7 @@
   font-size: calc(14px * var(--font-ui-scale, 1));
   font-weight: 430;
   line-height: 24px;
+  min-width: 0;
 }
 
 .hooks-settings-subtitle a {
@@ -179,7 +180,7 @@
 
 .hooks-empty {
   display: grid;
-  gap: 3px;
+  gap: 4px;
   padding: 0;
 }
 
@@ -260,8 +261,18 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  width: 20px;
+  height: 20px;
   flex-shrink: 0;
   color: var(--text-secondary);
+}
+
+.hooks-source-plugin-logo {
+  width: 18px;
+  height: 18px;
+  border-radius: 4px;
+  object-fit: contain;
+  display: block;
 }
 
 .hooks-source-main {
@@ -332,7 +343,7 @@
 }
 
 .hooks-source-drawer::backdrop {
-  background: rgb(0 0 0 / 45%);
+  background: rgb(0 0 0 / 48%);
 }
 
 .hooks-drawer-content {
@@ -365,6 +376,7 @@
   font-weight: 600;
   line-height: 24px;
   min-width: 0;
+  color: var(--text-primary);
 }
 
 .hooks-drawer-title-icon {
@@ -372,11 +384,38 @@
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
+  color: var(--text-secondary);
 }
 
 .hooks-drawer-header h2 > span:last-child {
   min-width: 0;
   overflow-wrap: anywhere;
+}
+
+.hooks-drawer-title-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 2px 4px;
+  margin: -2px -4px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.hooks-drawer-title-link:hover {
+  background: var(--bg-hover);
+  text-decoration: underline;
+}
+
+.hooks-drawer-title-link svg {
+  flex-shrink: 0;
+  color: var(--text-secondary);
 }
 
 .hooks-drawer-header p {
@@ -497,6 +536,14 @@
 .hooks-event-groups {
   display: flex;
   flex-direction: column;
+}
+
+/* Official 26.1120 136096 modal card retains 16px rounded border outside [data-settings-panel] main surface */
+.hooks-source-drawer .hooks-event-groups {
+  border: 1px solid var(--border-default);
+  border-radius: 16px;
+  overflow: hidden;
+  background: var(--bg-primary);
 }
 
 .hooks-event-group + .hooks-event-group {
@@ -651,7 +698,7 @@
   border: 0;
   border-radius: 9999px;
   padding: 2px;
-  background: var(--settings-switch-bg, color-mix(in srgb, var(--text-primary) 10%, transparent));
+  background: var(--settings-switch-bg, color-mix(in srgb, var(--text-primary) 16%, transparent));
   cursor: pointer;
   transition: background-color 150ms ease-out;
 }
@@ -662,7 +709,7 @@
   height: var(--settings-switch-thumb, 16px);
   border-radius: 50%;
   background: #ffffff;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.18);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.24);
   transition: transform 150ms ease-out;
 }
 

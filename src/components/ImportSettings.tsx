@@ -119,7 +119,15 @@ function ImportTrayIcon() {
   );
 }
 
-export function ImportSettings({ state, cwd }: { state: ExternalImportsState; cwd: string }) {
+export function ImportSettings({
+  state,
+  cwd,
+  onOpenHooksSettings,
+}: {
+  state: ExternalImportsState;
+  cwd: string;
+  onOpenHooksSettings?: () => void;
+}) {
   const busy = state.phase === "detecting" || state.phase === "importing";
   const [confirmOpen, setConfirmOpen] = React.useState(false);
   const confirmDialogRef = React.useRef<HTMLDialogElement>(null);
@@ -443,6 +451,24 @@ export function ImportSettings({ state, cwd }: { state: ExternalImportsState; cw
                     </div>
                   </div>
                 ))}
+
+                {onOpenHooksSettings && report.successes.some(item => String(item.itemType).toUpperCase() === "HOOKS") && (
+                  <div className="settings-general-row import-hooks-manage-row">
+                    <div className="settings-general-copy">
+                      <span>管理导入的钩子</span>
+                      <p>在 Hooks 设置中管理已导入的钩子</p>
+                    </div>
+                    <div className="settings-general-control">
+                      <button
+                        type="button"
+                        className="secondary-btn-sm"
+                        onClick={() => onOpenHooksSettings()}
+                      >
+                        打开钩子设置
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
             );
           })}

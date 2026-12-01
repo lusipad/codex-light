@@ -2,6 +2,18 @@
 
 文中的 `.ref/`、`.omx/` 和 `dist-artifacts/` 指各轮测试机器上的原始证据和本地构建。仓库内可查阅相应的验收记录，已发布安装包见[GitHub Releases](https://github.com/lusipad/codex-light/releases)。
 
+## 2026-12-01 — `v0.2.0-preview.30` 发布前收口（26.1120 P02–P08 像素/交互对齐、云端与图像补齐及便携发布合入）
+
+- **功能与像素对齐**：在 `P01` 基础上完成会话工作台（`P02` 活动时间线与命令折叠、右上角工具栏与浅色模式“更多”菜单）、个人资料（`P03` 全宽 `/profile`、头像形状/裁剪/分享、52 周热力图与展示编辑）、Images `picture_v2`、Codex 云端环境与 Personal Vault（支持带请求体 `DELETE`）、应用快照（`P04` `26.1120` 捕获流程、`PlaySoundW` 提示音与启动竞态修复）、钩子（`P05` 四处交互面与空工作区保护）、连接（`P06` `RemoteConnectionsSettings` SSH/WSL2/控制本机实时配对 + MCP 收敛至插件）、项目与 Worktrees（`P07`/`P08` 官方 `/projects` 全宽列表、`ProjectAppearancePicker` 30 图标/8 色/Emoji 选择器、统一弹窗、设置内 Worktrees 规则管理与退役非官方 `/worktrees` 路由），并将便携程序打包/启动校验流程同步至 `master`。详见 [v0.2.0-preview.30.md](releases/v0.2.0-preview.30.md) 与 `docs/research/interactive-parity/`。
+- **发布前回归修复与验证**：修复 `src-tauri/src/chatgpt_service/archive_delete.rs` 中过时的 `DELETE` 负断言（保留空请求体 `DELETE` 零 `--data-binary` 约束并覆盖 `/v1/personal-secrets` 带体 `DELETE` 边界与 RAII 清理），同步修复 7 项因前端重构失效的校验脚本。全量自验退出码均为 `0`：`cargo test --locked`（**1,249 passed / 0 failed**）、`node scripts/verify-ui-parity-release.mjs`（**232/232 PASS**）、`node scripts/verify-release-metadata.mjs`、`npm run build`、6 项新增 parity 校验脚本及 `git diff --check`；`scripts/verify-all.ps1 -Fast` 仅余 3 项历史 `.ref/` 缺失前置用例（均非 CI 门禁）。物理中文 IME、实时云端语音流、跨设备远控实测与原位安装迁移保留为未验边界，仍为预览版。
+
+## 2026-11-29 — 逐界面交互对齐规范与 P01（公共外壳 + 首页 `01H`）16 项实机交互修复
+
+- **规范确立**：新增永久规范 [docs/INTERACTIVE-PARITY-STANDARD.md](INTERACTIVE-PARITY-STANDARD.md)，确立 8 维交互验收清单（`I1`–`I8`）、`S0/S1/S2/DECISION/BLOCKED` 分级、`P01`–`P12` 串行单元队列以及「单单元未获用户验收前严禁启动下一单元」红线。
+- **P01 Step A–B 双边摸底与取舍确认**：以只读官方 Windows Codex App `26.1120.6357.0` 网页端与我方隔离原生端双边实机采证 10 态，记录 16 项交互差距（`P01-GAP-01`–`16`）至 [docs/research/interactive-parity/P01-shell-and-home.md](research/interactive-parity/P01-shell-and-home.md)，并获用户确认 `D1`（顶栏与沙箱胶囊收敛）、`D2`（实心语音钮接入真实听写）、`D3`（干净首屏默认隐藏宠物 `"on-demand"`）。
+- **P01 Step C 单元修复**：新增全局主题化悬浮提示层 `TooltipLayer.{tsx,css}`（兼容 SVG `Element` 与快捷键胶囊）；重构 `CodexSidebar`（`Codex ▾` 模式切换器、活动筛选蓝圆激活态 + 偏好滑块图标 + 空态修复）、`QuickSearchModal`（默认 `全部` 展示 `Quick actions` + 底部 5 Pill Tab + 轻遮罩）、`NavigationRail`（Explore 未固定图钉 Hover 显现、Profile 官绿头像 + 套餐副标题 + `Alt+Win+P` + `个性化` + `退出登录`）、`ModelSelector`（紧凑三栏 `⚡` / 蓝色档名 + `模型 ›` / `↺` + 5 点离散轨道滑块与 `"选择推理强度"` 触发态形变）、`ComposerBox`（运行位置搜索框、等宽 `736px` `+` 富上下文面板、默认 `帮我批准 ✓` + `了解更多`、实心语音波形 ↔ 发送箭头形变）及 `App.tsx` / `styles.css` / `state.rs` / `petPreferences.ts`（首页顶栏收敛、居中 `341px` 沙箱胶囊、Hero 柔和点状下划线、默认 `"on-demand"` 宠物与弹层焦点/圆角统一），并沉淀永久实机交互脚本 `scripts/e2e/parity-P01.mjs`。
+- **P01 Step D 全量回归与实机复验**：`npx tsc --noEmit && npm run build`、`node scripts/verify-shortcuts.mjs`、`git diff --check`、全库 `cargo test --locked`（**1,198 passed / 0 failed**）、全量前端 parity 回放（**232/232 PASS**）、`scripts/e2e/parity-P01.mjs --copy-auth`（**14/14 PASS**，`Console Errors: 0`）及全应用原生 E2E `scripts/e2e/run-native-e2e.mjs`（**8/8 PASS**，`Console Errors: 0`、`Uncaught Exceptions: 0`、`Stray Procs: 0`）全退出 `0`；已还原无 CDP 干净 Debug EXE `C:\Users\lus\.cargo-target\codex-desktop-native\debug\codex-tauri.exe`（SHA-256 `a379b5ad8ca486744b7ad2126965a3d65add6fedc1c71730d1afe42ff2a4f5f4`）。物理中文 IME 手测与云端实时语音流保留为未验边界，**P01 当前状态为「待用户验收」**。
+
 ## 2026-11-29 — 全应用逐页功能完整性与交互一致性审查与修复（Batch 1–6）
 
 - **审查基准与范围**：对照固定版本官方 Windows Codex App `26.1120.6357.0`（只读 `D:\Repos\codex-app-offline` 静态源码与 `.ref/parity/web-ref-26.1120/`），分 6 个批次逐页核查并修复全应用前端、桥接与 Rust 交互缺陷，同时保持全部 232 项前端 parity 回归合同不被破坏。

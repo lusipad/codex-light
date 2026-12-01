@@ -221,6 +221,13 @@ impl Controller {
         self.pressed = false;
         self.flight.take().map(|flight| flight.id)
     }
+    pub fn can_down(&self, generation: u64, input_epoch: u64) -> bool {
+        generation == self.generation
+            && input_epoch != 0
+            && input_epoch == self.input_epoch
+            && self.registration == Registration::Ready
+            && !self.pressed
+    }
     /// Called only for the native adapter's proven simultaneous modifier down.
     /// target is already latched by that trusted adapter; never supplied by JS.
     pub fn down(
@@ -229,11 +236,7 @@ impl Controller {
         input_epoch: u64,
         target: CaptureTarget,
     ) -> Option<FlightStart> {
-        if generation != self.generation
-            || input_epoch == 0
-            || input_epoch != self.input_epoch
-            || self.registration != Registration::Ready
-            || self.pressed
+        if !self.can_down(generation, input_epoch)
             || target.hwnd == 0
             || target.pid == 0
             || target.process_creation_time == 0
@@ -304,7 +307,18 @@ impl Controller {
         let route = if flight.dispatched_down {
             Route::Skip
         } else {
-            plan_route(destination, primary, now_ms, work_allowed)
+            match plan_route(destination, primary, now_ms, work_allowed) {
+                // When Automatic exceeds 60s without Work new-chat eligibility, degrade
+                // to the live ready primary composer instead of silently swallowing the hotkey.
+                Route::Skip
+                    if destination == Destination::Automatic
+                        && !work_allowed
+                        && primary.is_some_and(|p| p.is_primary && p.alive && p.can_accept) =>
+                {
+                    Route::Current
+                }
+                other => other,
+            }
         };
         flight.route_authorized |= route != Route::Skip;
         Some((flight.id, route))
@@ -878,6 +892,66 @@ mod tests {
         assert_eq!(
             plan_route(Destination::NewChat, Some(&p), 100, false),
             Route::Current
+        );
+    }
+
+    #[test]
+    fn appshots_entry_automatic_over_60s_degrades_to_current_without_work_and_keeps_new_chat_with_work() {
+        let mut p = primary();
+        p.focused = false;
+        p.last_active_ms = Some(100);
+        let over_60s = 100 + 60_001;
+
+        // Without Work eligibility, Automatic >60s degrades to Route::Current on Up and authorizes consume.
+        let (mut c, generation) = ready();
+        let id = c.down(generation, 1, target(9)).unwrap().id;
+        assert_eq!(
+            c.route_down(id, Destination::Automatic, Some(&p), over_60s),
+            Route::Skip
+        );
+        assert_eq!(
+            c.up(generation, 1, Destination::Automatic, Some(&p), over_60s, false),
+            Some((id, Route::Current))
+        );
+        assert!(c.claim(id, "window-a", "account-a"));
+        assert!(c.consume(id, "window-a", &scope("thread-a")));
+        assert_eq!(
+            c.start_capture(id, "window-a", &scope("thread-a"))
+                .unwrap()
+                .hwnd,
+            9
+        );
+
+        // With Work eligibility, Automatic >60s still preserves official Route::NewChat.
+        let (mut c_work, gen_work) = ready();
+        let id_work = c_work.down(gen_work, 1, target(10)).unwrap().id;
+        assert_eq!(
+            c_work.route_down(id_work, Destination::Automatic, Some(&p), over_60s),
+            Route::Skip
+        );
+        assert_eq!(
+            c_work.up(gen_work, 1, Destination::Automatic, Some(&p), over_60s, true),
+            Some((id_work, Route::NewChat))
+        );
+
+        // When primary cannot accept (e.g. Settings page) and work is disallowed, stays Route::Skip.
+        p.can_accept = false;
+        let (mut c_blocked, gen_blocked) = ready();
+        let id_blocked = c_blocked.down(gen_blocked, 1, target(11)).unwrap().id;
+        assert_eq!(
+            c_blocked.route_down(id_blocked, Destination::Automatic, Some(&p), over_60s),
+            Route::Skip
+        );
+        assert_eq!(
+            c_blocked.up(
+                gen_blocked,
+                1,
+                Destination::Automatic,
+                Some(&p),
+                over_60s,
+                false
+            ),
+            Some((id_blocked, Route::Skip))
         );
     }
 }

@@ -46,12 +46,33 @@ console.log("PASS ECRM01: abort before prepare, late preparation and partial arc
   await until(() => h.calls.some(call => call[0] === "git_worktree_delete")); controller.abort(); gate.reject(Error("cleanup failed")); await assert.rejects(run,/取消请求未确认.*cancel IPC lost/);
 }
 console.log("PASS ECRM02: owner-cancel operation identity, one cancellation, shared delete single-flight, no false success on cancellation and cancellation IPC failure remains visible");
-const viewSource = fs.readFileSync("src/components/WorktreesView.tsx", "utf8"), ast = ts.createSourceFile("WorktreesView.tsx", viewSource, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+const viewSource = fs.readFileSync("src/components/WorktreeInventory.tsx", "utf8"), ast = ts.createSourceFile("WorktreeInventory.tsx", viewSource, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
 let lifecycle;
-function visit(node) { if (ts.isCallExpression(node) && node.expression.getText(ast) === "useEffect" && node.arguments[1]?.getText(ast) === "[activeWorkspaceRoot]") lifecycle = node.arguments[0].getText(ast); ts.forEachChild(node,visit); } visit(ast); assert.ok(lifecycle);
+function visit(node) { if (ts.isCallExpression(node) && node.expression.getText(ast) === "useEffect" && node.arguments[1]?.getText(ast) === "[hostId]") lifecycle = node.arguments[0].getText(ast); ts.forEachChild(node,visit); } visit(ast); assert.ok(lifecycle);
 for (const reason of ["scope", "unmount"]) {
-  const deleting = new AbortController(), creating = new AbortController(), context = { exports: {}, mountedRef: { current: false }, creationControllerRef: { current: creating }, deletionControllerRef: { current: deleting }, refreshControllerRef: { current: new AbortController() }, requestRef: { current: 3 }, setCreating() {}, setCreationProgress() {}, setRefreshSkipped() {}, refresh() {} };
-  vm.runInNewContext(ts.transpileModule(`exports.effect = ${lifecycle}`, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS } }).outputText, context); const cleanup = context.exports.effect(); assert.equal(context.mountedRef.current,true); cleanup(); assert.equal(deleting.signal.aborted,true,reason); assert.equal(creating.signal.aborted,true,reason); assert.equal(context.deletionControllerRef.current,null); assert.equal(context.requestRef.current,4);
+  const deleting = new AbortController(), pendingList = new AbortController(), statusCheck = new AbortController();
+  let dialogClosed = 0;
+  const context = {
+    exports: {}, isLocalHost: true, mounted: { current: false },
+    pending: { current: pendingList }, statusCheckController: { current: statusCheck },
+    deletionController: { current: deleting }, deleteComposingRef: { current: true },
+    deleteDialogRef: { current: { close() { dialogClosed++; } } },
+    preferenceSnapshot: { current: null },
+    setBusy() {}, setOpenMenuPath() {}, setConfirmBeforeDelete() {},
+    loadPreference() {}, refresh() {}, tauriListen: async () => () => {},
+    WORKTREE_PREFERENCES_EVENT: "worktree-preferences-updated", WORKTREE_ROOT_UPDATED_EVENT: "worktree-root-updated",
+  };
+  vm.runInNewContext(ts.transpileModule(`exports.effect = ${lifecycle}`, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS } }).outputText, context);
+  const cleanup = context.exports.effect();
+  assert.equal(context.mounted.current, true);
+  cleanup();
+  assert.equal(context.mounted.current, false, reason);
+  assert.equal(deleting.signal.aborted, true, reason);
+  assert.equal(pendingList.signal.aborted, true, reason);
+  assert.equal(statusCheck.signal.aborted, true, reason);
+  assert.equal(context.deletionController.current, null);
+  assert.equal(context.pending.current, null);
+  assert.equal(dialogClosed, 1, reason);
 }
-console.log("PASS ECRM03: production WorktreesView scope/unmount lifecycle aborts active deletion and setup and invalidates late list reads");
+console.log("PASS ECRM03: production WorktreeInventory scope/unmount lifecycle aborts active deletion and list reads and closes dialogs");
 await import("./verify-worktree-removal.mjs");

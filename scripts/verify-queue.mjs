@@ -117,6 +117,9 @@ assert.ok(!source.includes(".catch(() => setFollowupQueue((prev) => prev.slice(1
 assert.match(source, /handleSteerTurn\(followupQueue\[0\]\.text, followupQueue\[0\]\)/);
 assert.match(source, /handleCancelQueuedFollowup\(followupQueue\[0\]\)/);
 console.log("PASS actual queue buttons use server-aware handlers");
+let queueBar;
+const className=node=>ts.isJsxElement(node)?node.openingElement.attributes.properties.find(attr=>attr.name?.getText(ast)==="className")?.initializer?.text:undefined;
+const findBar=node=>{if(className(node)==="floating-up-next-bar")queueBar=node;ts.forEachChild(node,findBar)};findBar(ast);assert.ok(queueBar);
 const buttonDisabled = label => {
   let expression;
   const visit = node => {
@@ -125,7 +128,7 @@ const buttonDisabled = label => {
     }
     ts.forEachChild(node, visit);
   };
-  visit(ast); assert.ok(expression, `${label} disabled state`); return expression;
+  visit(queueBar); assert.ok(expression, `${label} disabled state`); return expression;
 };
 const startDisabled = buttonDisabled("立即发送"), steerDisabled = buttonDisabled("引导到当前轮 (Steer)"), cancelDisabled = buttonDisabled("取消");
 const renderCtx = vm.createContext({ queueBusy: false, activeThreadId: "a", isStreaming: true, followupQueue: [{ id: "accepted" }], steeredQueueItemsRef: { current: new Map([["a:accepted", "accepted"]]) } });
@@ -143,9 +146,6 @@ assert.equal(ctx.steeredQueueItemsRef.current.get("a:uncertain"),"unknown");
 const uncertainCalls=calls.length;await ctx.handleSteerTurn(uncertain.text,uncertain);await ctx.handleStartServerQueue();
 assert.equal(calls.length,uncertainCalls,"unknown queue Steer must not be sent again");
 console.log("PASS unconfirmed queue Steer blocks repeat start and Steer");
-let queueBar;
-const className=node=>ts.isJsxElement(node)?node.openingElement.attributes.properties.find(attr=>attr.name?.getText(ast)==="className")?.initializer?.text:undefined;
-const findBar=node=>{if(className(node)==="floating-up-next-bar")queueBar=node;ts.forEachChild(node,findBar)};findBar(ast);assert.ok(queueBar);
 let interactive=false;
 for(let parent=queueBar.parent;parent;parent=parent.parent)if(className(parent)==="floating-composer-inner")interactive=true;
 assert.equal(interactive,true,"queue controls must be inside the existing pointer-enabled composer surface");

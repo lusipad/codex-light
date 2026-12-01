@@ -52,14 +52,19 @@ function findCapture(node) {
 findCapture(appSource); assert.ok(captureCallback);
 for (const completion of [[1, 2], [2, 1]]) {
   let contexts = [{ id: "restored", context: {} }];
+  const toasts = [];
   const generation = { current: { scope: 3 } };
   const capture = vm.runInNewContext(compile("(" + captureCallback.getText(appSource) + ")"), {
-    appshotScope: "scope", appshotCaptureGenerations: generation, setScopedAppshots: (scope, update) => { assert.equal(scope, "scope"); contexts = update(contexts); }
+    appshotScope: "scope", appshotCaptureGenerations: generation,
+    setScopedAppshots: (scope, update) => { assert.equal(scope, "scope"); contexts = update(contexts); },
+    showAppToast: (message, type) => toasts.push({ message, type }),
   });
-  for (const order of completion) capture({ id: "shot-" + order, context: {}, capture: { generation: 3, order } });
+  for (const order of completion) capture({ id: "shot-" + order, context: { appName: "App " + order, windowTitle: "Win " + order }, capture: { generation: 3, order } });
   assert.deepEqual(Array.from(contexts, item => item.id), ["shot-2", "shot-1", "restored"], "actual App capture insertion follows start rank even out of order");
-  capture(contexts[0]); assert.equal(contexts.length, 3);
-  generation.current.scope++; capture({ id: "stale", capture: { generation: 3, order: 4 } });
+  assert.equal(toasts.length, 2, "accepted hotkey captures surface success toast");
+  capture(contexts[0]); assert.equal(contexts.length, 3); assert.equal(toasts.length, 2, "duplicate capture does not emit duplicate toast");
+  generation.current.scope++; capture({ id: "stale", context: { appName: "Stale" }, capture: { generation: 3, order: 4 } });
   assert.equal(contexts.length, 3, "send generation still rejects a late result");
+  assert.equal(toasts.length, 2, "stale generation capture does not emit toast");
 }
 console.log("Actual App callback: sequential/reversed completion retains start order, restored items, duplicate rejection and stale-generation guard.");

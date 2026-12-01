@@ -77,6 +77,7 @@ export interface ComposerBoxProps {
   composerEnterBehavior: ComposerEnterBehavior;
   followUpMode?: FollowUpMode;
   contextUsageIndicator?: React.ReactNode;
+  hookReviewIndicator?: React.ReactNode;
   keyBindings?: KeyBinding[];
   submissionDisabled?: boolean;
   variant: "home" | "thread";
@@ -103,7 +104,9 @@ export interface ComposerBoxProps {
   onCreateCloudEnvironment?: () => void;
   onManageCloudEnvironments?: () => void;
   permissionMode: "custom" | "ask" | "auto" | "full";
+  effectivePermissionMode?: "custom" | "ask" | "auto" | "full";
   onSelectPermissionMode: (mode: "ask" | "auto" | "full") => void;
+  onOpenPermissionDocs?: () => void;
   // Model, effort, speed, plan mode
   models: ModelInfo[];
   modelsLoading?: boolean;
@@ -144,6 +147,9 @@ export interface ComposerBoxProps {
   workspaceFiles: string[];
   workspaceFileHits: WorkspaceFileHit[];
   skills: SkillInfoItem[];
+  recentThreads?: ReadonlyArray<{ id: string; title: string }>;
+  onSelectRecentThread?: (id: string) => void;
+  onOpenGoal?: () => void;
   onSlashAction?: (action: string) => void;
   textareaRef?: React.RefObject<HTMLTextAreaElement | null>;
   voicePreferences?: VoicePreferences;
@@ -192,6 +198,7 @@ export const ComposerBox: React.FC<ComposerBoxProps> = ({
   onPromptInputChange,
   followUpMode = "steer",
   contextUsageIndicator,
+  hookReviewIndicator,
   onSendMessage,
   onQueueMessage,
   onInterruptTurn,
@@ -210,7 +217,9 @@ export const ComposerBox: React.FC<ComposerBoxProps> = ({
   onCreateCloudEnvironment,
   onManageCloudEnvironments,
   permissionMode,
+  effectivePermissionMode,
   onSelectPermissionMode,
+  onOpenPermissionDocs,
   models,
   modelsLoading,
   modelsError,
@@ -249,6 +258,9 @@ export const ComposerBox: React.FC<ComposerBoxProps> = ({
   workspaceFiles,
   workspaceFileHits,
   skills,
+  recentThreads = [],
+  onSelectRecentThread,
+  onOpenGoal,
   onSlashAction,
   textareaRef,
   voicePreferences,
@@ -298,6 +310,7 @@ export const ComposerBox: React.FC<ComposerBoxProps> = ({
   const workModelPickerRef = useRef(workModelPicker);
   workModelPickerRef.current = workModelPicker;
   const [newBranchInput, setNewBranchInput] = useState("");
+  const [envQuery, setEnvQuery] = useState("");
   const [projectQuery, setProjectQuery] = useState("");
   const [cloudQuery, setCloudQuery] = useState("");
   const cloudActive = variant === "home" && homeCloud?.active === true;
@@ -392,6 +405,7 @@ export const ComposerBox: React.FC<ComposerBoxProps> = ({
   };
 
   useEffect(() => {
+    if (openMenu !== "env") setEnvQuery("");
     if (openMenu !== "project") setProjectQuery("");
     if (openMenu !== "cloud") setCloudQuery("");
     if (openMenu !== "branch") setNewBranchInput("");
@@ -401,6 +415,10 @@ export const ComposerBox: React.FC<ComposerBoxProps> = ({
       const menu = menuRef.current;
       const trigger = menuTriggersRef.current[openMenu];
       if (!menu || !trigger) return;
+      if (openMenu === "plus") {
+        menu.style.maxHeight = `${Math.min(380, Math.max(160, trigger.getBoundingClientRect().top - 64))}px`;
+        return;
+      }
       menu.style.maxHeight = `${Math.max(0, trigger.getBoundingClientRect().top - 16)}px`;
       menu.style.left = "";
       const rect = menu.getBoundingClientRect();
@@ -764,8 +782,13 @@ export const ComposerBox: React.FC<ComposerBoxProps> = ({
     return () => document.removeEventListener("mousedown", handleOutsideClick);
   }, []);
 
+  const resolvedPermissionMode = effectivePermissionMode ?? permissionMode;
   const activePermission =
-    PERMISSION_OPTIONS.find((p) => p.id === permissionMode) || { shortLabel: "自定义", title: "自定义 (config.toml)", desc: "使用 config.toml 中定义的权限" };
+    PERMISSION_OPTIONS.find((p) => p.id === resolvedPermissionMode) || { shortLabel: "自定义", title: "自定义 (config.toml)", desc: "使用 config.toml 中定义的权限" };
+  const normalizedEnvQuery = envQuery.trim().toLowerCase();
+  const showLocalEnvOption = !normalizedEnvQuery || "本地 this computer local".includes(normalizedEnvQuery);
+  const showWorktreeEnvOption = !normalizedEnvQuery || "新建本地工作树 worktree".includes(normalizedEnvQuery);
+  const showCloudEnvOption = variant === "home" && homeCloud?.available && (!normalizedEnvQuery || "云端 remote cloud".includes(normalizedEnvQuery));
 
   const handleInputChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
     const val = e.target.value;
@@ -1049,7 +1072,7 @@ export const ComposerBox: React.FC<ComposerBoxProps> = ({
             <button
               ref={(node) => { menuTriggersRef.current.env = node; }}
               type="button"
-              className={`composer-top-chip ${!cloudActive && useWorktree ? "worktree-active" : ""}`}
+              className={`composer-top-chip ${!cloudActive && useWorktree ? "worktree-active" : ""} ${openMenu === "env" ? "active" : ""}`}
               disabled={cloudActive && homeCloud?.busy}
               aria-haspopup="menu"
               aria-expanded={openMenu === "env"}
@@ -1057,15 +1080,24 @@ export const ComposerBox: React.FC<ComposerBoxProps> = ({
               onKeyDown={(event) => handleComposerTriggerKeys(event, "env")}
               onClick={() => setOpenMenu((m) => (m === "env" ? null : "env"))}
               title="选择聊天的运行位置"
+              data-tooltip="工作位置"
             >
               {cloudActive ? <Cloud size={16} /> : useWorktree ? <WorktreeIcon size={16} /> : <LaptopIcon size={16} />}
               <span>{cloudActive ? "云端" : useWorktree ? "新工作树" : "本地"}</span>
             </button>
 
             {openMenu === "env" && (
-              <div id="composer-env-menu" ref={menuRef} role="menu" aria-label="选择聊天的运行位置" className="composer-popover-menu top-left" onKeyDown={handleComposerMenuKeys}>
+              <div id="composer-env-menu" ref={menuRef} role="menu" aria-label="选择聊天的运行位置" className="composer-popover-menu top-left composer-runtime-menu" onKeyDown={handleComposerMenuKeys}>
                 <div className="popover-section-label">工作位置</div>
-                <button
+                <input
+                  type="text"
+                  className="popover-search-input"
+                  aria-label="筛选运行位置"
+                  placeholder="工作位置…"
+                  value={envQuery}
+                  onChange={(event) => setEnvQuery(event.target.value)}
+                />
+                {showLocalEnvOption && <button
                   type="button"
                   role="menuitemradio"
                   aria-checked={!cloudActive && !useWorktree}
@@ -1083,8 +1115,8 @@ export const ComposerBox: React.FC<ComposerBoxProps> = ({
                     </div>
                   </div>
                   {!cloudActive && !useWorktree && <CheckIcon size={13} />}
-                </button>
-                <button
+                </button>}
+                {showWorktreeEnvOption && <button
                   type="button"
                   role="menuitemradio"
                   aria-checked={!cloudActive && useWorktree}
@@ -1105,8 +1137,8 @@ export const ComposerBox: React.FC<ComposerBoxProps> = ({
                     </div>
                   </div>
                   {!cloudActive && useWorktree && <CheckIcon size={13} />}
-                </button>
-                {variant === "home" && homeCloud?.available && <button type="button" role="menuitemradio"
+                </button>}
+                {showCloudEnvOption && <button type="button" role="menuitemradio"
                   aria-checked={cloudActive} className={`popover-menu-item ${cloudActive ? "selected" : ""}`}
                   onClick={() => {
                     setAutocompleteMode(null);
@@ -1116,6 +1148,9 @@ export const ComposerBox: React.FC<ComposerBoxProps> = ({
                   <span className="popover-item-header"><Cloud size={14} /> 云端</span>
                   {cloudActive && <CheckIcon size={13} />}
                 </button>}
+                {!showLocalEnvOption && !showWorktreeEnvOption && !showCloudEnvOption && (
+                  <div role="status" className="popover-section-label">未找到匹配位置</div>
+                )}
               </div>
             )}
           </div>
@@ -1125,13 +1160,14 @@ export const ComposerBox: React.FC<ComposerBoxProps> = ({
             <button
               ref={(node) => { menuTriggersRef.current.project = node; }}
               type="button"
-              className="composer-top-chip"
+              className={`composer-top-chip ${openMenu === "project" ? "active" : ""}`}
               aria-haspopup="menu"
               aria-expanded={openMenu === "project"}
               aria-controls={openMenu === "project" ? "composer-project-menu" : undefined}
               onKeyDown={(event) => handleComposerTriggerKeys(event, "project")}
               onClick={() => setOpenMenu((m) => (m === "project" ? null : "project"))}
               title={activeWorkspace?.path ? `当前项目: ${activeWorkspace.path}` : "选择一个项目来运行聊天"}
+              data-tooltip="切换项目"
             >
               <FolderIcon size={16} />
               <span>{projectName}</span>
@@ -1157,10 +1193,12 @@ export const ComposerBox: React.FC<ComposerBoxProps> = ({
                   }}
                 />
                 {filteredWorkspaces.map((ws) => {
-                  const isCurrent = ws.path === activeWorkspace?.path;
+                  const normWs = ws.path.replace(/^\\\\\?\\/, "").replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+                  const normActive = (activeWorkspace?.path || "").replace(/^\\\\\?\\/, "").replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+                  const isCurrent = Boolean(normWs) && normWs === normActive;
                   return (
                     <button
-                      key={ws.path}
+                      key={ws.id || ws.path}
                       type="button"
                       role="menuitemradio"
                       aria-checked={isCurrent}
@@ -1359,6 +1397,187 @@ export const ComposerBox: React.FC<ComposerBoxProps> = ({
 
       {/* ── Tier 2: Inner Input Surface ── */}
       <div className="composer-inner-surface" style={{ position: "relative" }}>
+        {!cloudActive && openMenu === "plus" && (
+          <div
+            id="composer-plus-menu"
+            ref={menuRef}
+            role="menu"
+            aria-label="添加文件、照片或切换模式"
+            className="composer-popover-menu composer-plus-rich-panel"
+            onKeyDown={handleComposerMenuKeys}
+          >
+            <div className="composer-plus-section-title">添加</div>
+            <button
+              type="button"
+              role="menuitem"
+              className="popover-menu-item composer-plus-row"
+              onClick={() => {
+                closeComposerMenu();
+                onAttachFiles();
+              }}
+            >
+              <div className="popover-item-header">
+                <PaperclipIcon size={15} />
+                <span className="popover-item-title">文件和文件夹</span>
+                <span className="composer-plus-inline-hint">添加文件或图像…</span>
+              </div>
+            </button>
+            {!chatgptMode && (
+              <button
+                type="button"
+                role="menuitem"
+                className="popover-menu-item composer-plus-row"
+                onClick={() => setOpenMenu("project")}
+              >
+                <div className="popover-item-header">
+                  <FolderIcon size={15} />
+                  <span className="popover-item-title">在项目中工作</span>
+                  <span className="composer-plus-inline-hint">选择新聊天所在的本地项目</span>
+                </div>
+              </button>
+            )}
+            {!chatgptMode && onOpenGoal && (
+              <button
+                type="button"
+                role="menuitem"
+                className="popover-menu-item composer-plus-row"
+                onClick={() => {
+                  closeComposerMenu();
+                  onOpenGoal();
+                }}
+              >
+                <div className="popover-item-header">
+                  <SparklesIcon size={15} />
+                  <span className="popover-item-title">目标</span>
+                  <span className="composer-plus-inline-hint">设定持续推进的任务目标</span>
+                </div>
+              </button>
+            )}
+            {!chatgptMode && (
+              <button
+                type="button"
+                role="menuitemcheckbox"
+                aria-checked={planMode}
+                className={`popover-menu-item composer-plus-row ${planMode ? "selected" : ""}`}
+                onClick={() => {
+                  onTogglePlanMode();
+                  closeComposerMenu();
+                }}
+              >
+                <div className="popover-item-header">
+                  <Lightbulb size={15} />
+                  <span className="popover-item-title">计划模式</span>
+                  <span className="composer-plus-inline-hint">{planMode ? "关闭计划模式" : "开启计划模式"}</span>
+                </div>
+                {planMode && <CheckIcon size={13} />}
+              </button>
+            )}
+            {!chatgptMode && onAppshot && (
+              <button
+                type="button"
+                role="menuitem"
+                data-testid="appshots-menu-trigger"
+                className="popover-menu-item composer-plus-row"
+                onClick={() => {
+                  closeComposerMenu();
+                  onAppshot();
+                }}
+              >
+                <div className="popover-item-header">
+                  <CameraIcon size={15} />
+                  <span className="popover-item-title">应用快照</span>
+                  <span className="composer-plus-inline-hint">捕获桌面窗口作为上下文</span>
+                </div>
+              </button>
+            )}
+            {!chatgptMode && (
+              <button
+                type="button"
+                role="menuitem"
+                className="popover-menu-item composer-plus-row"
+                onClick={() => {
+                  closeComposerMenu();
+                  onPromptInputChange(promptInput + (promptInput ? " " : "") + "@电脑 ");
+                  actualTextareaRef.current?.focus();
+                }}
+              >
+                <div className="popover-item-header">
+                  <LaptopIcon size={15} />
+                  <span className="popover-item-title">操控桌面应用 (@电脑)</span>
+                  <span className="composer-plus-inline-hint">通过原生 UIA 操作桌面窗口</span>
+                </div>
+              </button>
+            )}
+
+            {!chatgptMode && skills.length > 0 && (
+              <>
+                <div className="composer-plus-section-title">技能与插件</div>
+                {skills.slice(0, 6).map((skill) => (
+                  <button
+                    key={skill.name}
+                    type="button"
+                    role="menuitem"
+                    className="popover-menu-item composer-plus-row"
+                    onClick={() => {
+                      closeComposerMenu();
+                      onPromptInputChange(promptInput + (promptInput ? " " : "") + `$${skill.name} `);
+                      actualTextareaRef.current?.focus();
+                    }}
+                  >
+                    <div className="popover-item-header">
+                      <SparklesIcon size={14} />
+                      <span className="popover-item-title">{skill.name}</span>
+                      {skill.description && <span className="composer-plus-inline-hint">{skill.description}</span>}
+                    </div>
+                  </button>
+                ))}
+              </>
+            )}
+
+            {!chatgptMode && (workspaceFiles.length > 0 || recentThreads.length > 0) && (
+              <>
+                <div className="composer-plus-section-title">文件与聊天</div>
+                {workspaceFiles.slice(0, 4).map((relPath) => (
+                  <button
+                    key={`wf:${relPath}`}
+                    type="button"
+                    role="menuitem"
+                    className="popover-menu-item composer-plus-row"
+                    onClick={() => {
+                      closeComposerMenu();
+                      onPromptInputChange(promptInput + (promptInput ? " " : "") + `@${relPath} `);
+                      actualTextareaRef.current?.focus();
+                    }}
+                  >
+                    <div className="popover-item-header">
+                      <PaperclipIcon size={14} />
+                      <span className="popover-item-title">{relPath.split(/[\\/]/).pop() || relPath}</span>
+                      <span className="composer-plus-inline-hint">{relPath}</span>
+                    </div>
+                  </button>
+                ))}
+                {recentThreads.slice(0, 4).map((thread) => (
+                  <button
+                    key={`rt:${thread.id}`}
+                    type="button"
+                    role="menuitem"
+                    className="popover-menu-item composer-plus-row"
+                    onClick={() => {
+                      closeComposerMenu();
+                      onSelectRecentThread?.(thread.id);
+                    }}
+                  >
+                    <div className="popover-item-header">
+                      <FolderIcon size={14} />
+                      <span className="popover-item-title">{thread.title}</span>
+                    </div>
+                  </button>
+                ))}
+              </>
+            )}
+          </div>
+        )}
+
         {!cloudActive && autocompleteMode && (
           <ComposerAutocomplete
             items={autocompleteItems}
@@ -1446,7 +1665,7 @@ export const ComposerBox: React.FC<ComposerBoxProps> = ({
               <button
                 ref={(node) => { menuTriggersRef.current.plus = node; }}
                 type="button"
-                className="composer-icon-circle-btn"
+                className={`composer-icon-circle-btn ${openMenu === "plus" ? "active" : ""}`}
                 aria-label="添加文件、照片或切换模式"
                 aria-haspopup="menu"
                 aria-expanded={openMenu === "plus"}
@@ -1454,77 +1673,11 @@ export const ComposerBox: React.FC<ComposerBoxProps> = ({
                 onKeyDown={(event) => handleComposerTriggerKeys(event, "plus")}
                 onClick={() => setOpenMenu((m) => (m === "plus" ? null : "plus"))}
                 title="添加文件、照片或切换模式"
+                data-tooltip="添加文件与更多"
+                data-tooltip-shortcut="@"
               >
                 <PlusIcon size={16} />
               </button>
-
-              {openMenu === "plus" && (
-                <div id="composer-plus-menu" ref={menuRef} role="menu" aria-label="添加文件、照片或切换模式" className="composer-popover-menu bottom-left" style={{ minWidth: 230 }} onKeyDown={handleComposerMenuKeys}>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className="popover-menu-item"
-                    onClick={() => {
-                      closeComposerMenu();
-                      onAttachFiles();
-                    }}
-                  >
-                    <div className="popover-item-header">
-                      <PaperclipIcon size={14} />
-                      <span className="popover-item-title">添加文件或图像...</span>
-                    </div>
-                  </button>
-                  {!chatgptMode && onAppshot && (
-                    <button
-                      type="button"
-                      role="menuitem"
-                      data-testid="appshots-menu-trigger"
-                      className="popover-menu-item"
-                      onClick={() => {
-                        closeComposerMenu();
-                        onAppshot();
-                      }}
-                    >
-                      <div className="popover-item-header">
-                        <CameraIcon size={14} />
-                        <span className="popover-item-title">应用快照</span>
-                      </div>
-                    </button>
-                  )}
-                  {!chatgptMode && <><button
-                    type="button"
-                    role="menuitem"
-                    className="popover-menu-item"
-                    onClick={() => {
-                      closeComposerMenu();
-                      onPromptInputChange(promptInput + (promptInput ? " " : "") + "@电脑 ");
-                      actualTextareaRef.current?.focus();
-                    }}
-                  >
-                    <div className="popover-item-header">
-                      <LaptopIcon size={14} />
-                      <span className="popover-item-title">操控桌面应用 (@电脑)</span>
-                    </div>
-                  </button>
-                  <div className="popover-divider" />
-                  <button
-                    type="button"
-                    role="menuitemcheckbox"
-                    aria-checked={planMode}
-                    className={`popover-menu-item ${planMode ? "selected" : ""}`}
-                    onClick={() => {
-                      onTogglePlanMode();
-                      closeComposerMenu();
-                    }}
-                  >
-                    <div className="popover-item-header">
-                      <SparklesIcon size={14} />
-                      <span className="popover-item-title">计划模式 (Plan Mode)</span>
-                    </div>
-                    {planMode && <CheckIcon size={13} />}
-                  </button></>}
-                </div>
-              )}
             </div>
 
             {!chatgptMode && <div className="composer-dropdown-anchor">
@@ -1534,8 +1687,8 @@ export const ComposerBox: React.FC<ComposerBoxProps> = ({
                 }}
                 type="button"
                 className={`composer-inline-pill composer-permission-trigger ${
-                  permissionMode === "full" ? "danger-accent" : ""
-                }`}
+                  resolvedPermissionMode === "full" ? "danger-accent" : ""
+                } ${openMenu === "permission" ? "active" : ""}`}
                 aria-label="更改权限"
                 aria-haspopup="menu"
                 aria-expanded={openMenu === "permission"}
@@ -1545,8 +1698,9 @@ export const ComposerBox: React.FC<ComposerBoxProps> = ({
                   setOpenMenu((m) => (m === "permission" ? null : "permission"))
                 }
                 title="更改权限"
+                data-tooltip="更改权限"
               >
-                {permissionMode === "full" && <ShieldIcon size={13} />}
+                {resolvedPermissionMode === "full" && <ShieldIcon size={13} />}
                 <span>{activePermission.shortLabel}</span>
               </button>
 
@@ -1559,9 +1713,23 @@ export const ComposerBox: React.FC<ComposerBoxProps> = ({
                   aria-label="更改权限"
                   onKeyDown={handleComposerMenuKeys}
                 >
-                  <div className="permission-popover-heading">应如何批准 ChatGPT 操作？</div>
+                  <div className="permission-popover-heading">
+                    <span>应如何批准 ChatGPT 操作？</span>
+                    {onOpenPermissionDocs && (
+                      <button
+                        type="button"
+                        className="permission-learn-more-link"
+                        onClick={() => {
+                          closeComposerMenu();
+                          onOpenPermissionDocs();
+                        }}
+                      >
+                        了解更多
+                      </button>
+                    )}
+                  </div>
                   {PERMISSION_OPTIONS.map((opt) => {
-                    const isSelected = opt.id === permissionMode;
+                    const isSelected = opt.id === resolvedPermissionMode;
                     return (
                       <button
                         key={opt.id}
@@ -1595,8 +1763,9 @@ export const ComposerBox: React.FC<ComposerBoxProps> = ({
             )}
           </div>}
 
-          {/* Right: Combined Model+Effort Dropdown + Mic + Send */}
+          {/* Right: Hook Review + Context Usage + Combined Model+Effort Dropdown + Mic + Send */}
           <div className="composer-bottom-right">
+            {!cloudActive && !chatgptMode && !isDictating && hookReviewIndicator}
             {!cloudActive && !isDictating && contextUsageIndicator}
             {!cloudActive && (workModelPicker ? <WorkModelPicker {...workModelPicker}
               open={openMenu === "model" || openMenu === "model-recent"}
@@ -1637,6 +1806,7 @@ export const ComposerBox: React.FC<ComposerBoxProps> = ({
               disabled={isTranscribing}
               aria-pressed={isDictating}
               aria-label={isTranscribing ? "正在转写语音" : isDictating ? "停止语音听写" : "语音听写"}
+              data-tooltip={isTranscribing ? "正在转写语音…" : isDictating ? "停止语音听写" : "语音听写"}
               title={
                 isTranscribing
                   ? "正在转写语音…"
@@ -1680,10 +1850,13 @@ export const ComposerBox: React.FC<ComposerBoxProps> = ({
             ) : !cloudActive && !hasDraftContent ? (
               <button
                 type="button"
-                className="composer-voice-mode-btn"
-                disabled
-                aria-label="实时语音对话（当前不可用）"
-                title="实时语音对话当前不可用，请使用左侧麦克风按钮进行语音听写"
+                className={`composer-voice-mode-btn ${isDictating ? "dictating" : ""}`}
+                disabled={isTranscribing}
+                onClick={() => void toggleDictation()}
+                aria-pressed={isDictating}
+                aria-label={isDictating ? "停止语音听写" : "语音输入（点击开始语音听写；实时语音暂未接入）"}
+                title={isDictating ? "停止语音听写" : "开始语音听写（实时语音对话暂未接入）"}
+                data-tooltip={isDictating ? "停止语音听写" : "开始语音听写"}
               >
                 <VoiceWaveIcon size={16} />
               </button>
@@ -1695,6 +1868,8 @@ export const ComposerBox: React.FC<ComposerBoxProps> = ({
                 onClick={() => onSendMessage()}
                 aria-label="发送消息"
                 title={composerEnterBehavior === "cmdAlways" || (composerEnterBehavior === "cmdIfMultiline" && promptInput.includes("\n")) ? "发送 (Ctrl+Enter)" : "发送 (Enter)"}
+                data-tooltip="发送消息"
+                data-tooltip-shortcut={composerEnterBehavior === "cmdAlways" || (composerEnterBehavior === "cmdIfMultiline" && promptInput.includes("\n")) ? "Ctrl+Enter" : "Enter"}
               >
                 <SendIcon size={15} />
               </button>

@@ -46,11 +46,11 @@ function mount(project) {
 }
 
 const create = mount(undefined);
-assert.equal(text(create.find(node => node.type === "h2")), "新建项目");
+assert.equal(text(create.find(node => node.type === "h2")), "创建项目");
 assert.equal(create.find(node => node.type === "input").props.value, "");
 assert.equal(create.find(node => node.type === "button" && text(node) === "移除本地项目"), undefined);
 create.find(node => node.type === "input").props.onChange({ target: { value: "Created from home" } }); create.render();
-create.find(node => node.type === "button" && text(node) === "添加文件夹").props.onClick(); await flush(); create.render();
+create.find(node => node.type === "button" && text(node).includes("添加 Codex 可读取和编辑的文件夹")).props.onClick(); await flush(); create.render();
 create.find(node => node.type === "form").props.onSubmit({ preventDefault() {} }); await flush();
 assert.equal(create.saves.length, 1);
 assert.equal(create.saves[0].name, "Created from home");
@@ -127,8 +127,8 @@ console.log("PASS real home create callback: stable idempotency, native confirme
 {
   let finishMetadata;
   const view = host();
-  Object.assign(view.context, { threadPinRevisionRef: { current: 0 }, projectPinRevisionRef: { current: 0 },
-    setPinnedThreadIds() {}, setPinnedProjectIds() {}, setWorkspaceHints() {},
+  Object.assign(view.context, { threadPinRevisionRef: { current: 0 }, projectPinRevisionRef: { current: 0 }, projectAppearanceRevisionRef: { current: 0 },
+    setPinnedThreadIds() {}, setPinnedProjectIds() {}, setProjectAppearances() {}, setWorkspaceHints() {},
     tauriInvoke: async command => command === "workspace_list" ? [{ path: "D:/old", active: true }]
       : command === "threads_meta_get" ? new Promise(resolve => { finishMetadata = resolve; }) : view.response,
   });

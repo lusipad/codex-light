@@ -124,7 +124,7 @@ assert.ok(!/callAppServer|turn\/start|thread\/start|showAppToast/.test(callbacks
   const open = vm.runInNewContext(ts.transpileModule(`(${openSettings})`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText, {
     setSettingsInitialSection: section => calls.push(["section", section]), setActiveRoute: route => calls.push(["route", route]),
   });
-  for (const section of ["connections", "hooks-settings"]) {
+  for (const section of ["mcp-settings", "hooks-settings"]) {
     calls.length = 0; open(section);
     assert.deepEqual(calls, [["section", section], ["route", "settings"]]);
   }

@@ -1,12 +1,88 @@
 import type { HookGroup, HookInfo, HooksListResult, HookWarningItem } from "./hooksClient";
 
 export type HookSourceId = "plugin" | "user" | "admin" | "project" | "sessionFlags" | "unknown";
+export type HookSourceSelection = {
+  source: HookSourceId;
+  projectRoot?: string;
+  pluginId?: string | null;
+};
 export interface HookSourceEntry {
   key: string; source: HookSourceId; cwd: string; pluginId?: string | null;
   hooks: HookInfo[]; warnings: string[]; errors: HookWarningItem[];
   installed: number; active: number; needsReview: number;
 }
 export interface HookSourceSection { id: HookSourceId; entry: HookSourceEntry | null; entries: HookSourceEntry[] }
+
+export function normalizeHookPath(path: string): string {
+  const trimmed = path.trim();
+  if (!trimmed) return "";
+  let normalized = trimmed.replace(/\//g, "\\");
+  if (normalized.startsWith("\\\\?\\UNC\\")) {
+    normalized = `\\\\${normalized.slice(8)}`;
+  } else if (normalized.startsWith("\\\\?\\")) {
+    normalized = normalized.slice(4);
+  }
+  while (normalized.length > 1 && normalized.endsWith("\\") && !/^[A-Za-z]:\\$/.test(normalized)) {
+    normalized = normalized.slice(0, -1);
+  }
+  return normalized.toLowerCase();
+}
+
+export function hookPathMatches(a: string | null | undefined, b: string | null | undefined): boolean {
+  if (!a || !b) return false;
+  const left = normalizeHookPath(a);
+  const right = normalizeHookPath(b);
+  return Boolean(left) && left === right;
+}
+
+export function filterRegisteredHookEntries(entries: HookSourceEntry[], registeredRoots: string[]): HookSourceEntry[] {
+  const allowedRoots = new Set(registeredRoots.map(normalizeHookPath).filter(Boolean));
+  return entries.filter(item => item.source !== "project" || allowedRoots.has(normalizeHookPath(item.cwd)));
+}
+
+export function resolveHookSourceEntry(
+  entries: HookSourceEntry[],
+  selection: HookSourceSelection | null | undefined,
+): HookSourceEntry | null {
+  if (!selection) return null;
+  if (selection.source === "project") {
+    if (selection.projectRoot) {
+      return entries.find(item => item.source === "project" && hookPathMatches(item.cwd, selection.projectRoot)) ?? null;
+    }
+    const projectEntries = entries.filter(item => item.source === "project");
+    return projectEntries.length === 1 ? projectEntries[0] : null;
+  }
+  if (selection.source === "plugin") {
+    const pluginEntries = entries.filter(item => item.source === "plugin");
+    if (selection.pluginId !== undefined) {
+      const targetId = selection.pluginId ?? null;
+      const exact = pluginEntries.find(item => (item.pluginId ?? null) === targetId);
+      if (exact) return exact;
+      if (targetId) {
+        const prefix = targetId.split("@")[0];
+        const byPrefix = pluginEntries.filter(item => item.pluginId && item.pluginId.split("@")[0] === prefix);
+        if (byPrefix.length === 1) return byPrefix[0];
+      }
+      return null;
+    }
+    return pluginEntries.length === 1 ? pluginEntries[0] : null;
+  }
+  return entries.find(item => item.source === selection.source) ?? null;
+}
+
+export function resolveProjectRootLabel(cwd: string, projectRootLabels?: Record<string, string>): string {
+  if (projectRootLabels) {
+    const direct = projectRootLabels[cwd]?.trim();
+    if (direct) return direct;
+    const target = normalizeHookPath(cwd);
+    if (target) {
+      for (const [root, label] of Object.entries(projectRootLabels)) {
+        if (label?.trim() && normalizeHookPath(root) === target) return label.trim();
+      }
+    }
+  }
+  return cwd.split(/[\\/]/).filter(Boolean).at(-1) || cwd;
+}
 
 const sourceOrder: HookSourceId[] = ["plugin", "user", "admin", "project", "sessionFlags", "unknown"];
 export function mergeHookRoots(hostRoots: string[], selectedProjectRoots: string[]): string[] {

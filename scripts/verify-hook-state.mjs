@@ -35,24 +35,38 @@ await module.exports.writeHookState(["workspace"], [hook, hook], "trust");
 assert.equal(writes[0][0].length, 1);
 assert.equal(writes[0][0][0].value, hook.currentHash);
 assert.ok(writes[0][0][0].keyPath.endsWith(".trusted_hash"));
+// Empty cwds still permits trusting user/plugin hooks when no workspace is open.
+reset();
+listed = [data([{ ...hook, trustStatus: "untrusted" }]), data([{ ...hook, trustStatus: "trusted" }])];
+await module.exports.writeHookState([], [{ ...hook, trustStatus: "untrusted" }], "trust");
+assert.equal(writes.length, 1);
 for (const changed of [{ ...hook, isManaged: true }, { ...hook, currentHash: "hash-2" }, { ...hook, raw: {} }, null]) {
   reset(); listed[0] = data(changed ? [changed] : []);
   await assert.rejects(() => module.exports.writeHookState(["workspace"], [hook], false));
   assert.equal(writes.length, 0);
 }
 reset(); result.status = "okOverridden";
-await assert.rejects(() => module.exports.writeHookState(["workspace"], [hook], false), /覆盖/);
+assert.equal(typeof module.exports.HookStateOverriddenError, "function");
+await assert.rejects(
+  () => module.exports.writeHookState(["workspace"], [hook], false),
+  err => err instanceof module.exports.HookStateOverriddenError &&
+    err.message === "另一个配置层覆盖了这些 Hook 设置，必须先修改该层配置，批准才能生效",
+);
 reset(); listed[1] = data([hook]);
 await assert.rejects(() => module.exports.writeHookState(["workspace"], [hook], false), /读回不一致/);
 reset(); snapshot.layers[0].name.profile = "named";
 await assert.rejects(() => module.exports.writeHookState(["workspace"], [hook], false), /用户配置层/);
 assert.equal(writes.length, 0);
-console.log("PASS HK01/HK02: exact quoted key, hash/managed guards, user-layer version, effective readback and override failure");
+console.log("PASS HK01/HK02: exact quoted key, hash/managed guards, user-layer version, effective readback and HookStateOverriddenError");
 
 const { verifyHooksUI } = await import("./verify-hooks-settings-b-ui.mjs");
 await verifyHooksUI();
 const parent = fs.readFileSync("src/components/SettingsView.tsx", "utf8");
 assert.ok(parent.includes("<HooksSettings"));
 assert.ok(parent.includes("connectionIdentity="));
+assert.ok(parent.includes("hooksInitialSelection"));
+assert.ok(parent.includes("installedPluginsSummary"));
+assert.ok(parent.includes("projectRootLabels"));
+assert.ok(parent.includes("onOpenHooksSettings"));
 assert.ok(!parent.includes("Hook 执行开关"));
 console.log("PASS HK03/HK04: production source-review UI regression and real settings wiring");

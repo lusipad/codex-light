@@ -242,17 +242,66 @@
   white-space: nowrap;
 }
 
-/* Official 26.1120 Profile nav item: green circular badge + trailing external arrow */
+/* Official 26.1120 Profile nav item (`468418#ts`): 20px real avatar / 5-color initials badge + trailing external arrow */
 .settings-center-shell .settings-nav-profile-badge {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  width: 18px;
-  height: 18px;
+  width: 20px;
+  height: 20px;
   border-radius: 50%;
+  overflow: hidden;
   background: #10a37f;
   color: #ffffff;
+}
+
+.settings-center-shell .settings-nav-profile-badge[data-avatar-color="blue"] {
+  background: #0485ff;
+}
+
+.settings-center-shell .settings-nav-profile-badge[data-avatar-color="purple"] {
+  background: #ae7bf9;
+}
+
+.settings-center-shell .settings-nav-profile-badge[data-avatar-color="green"] {
+  background: #07b84c;
+}
+
+.settings-center-shell .settings-nav-profile-badge[data-avatar-color="yellow"] {
+  background: #ffc304;
+}
+
+.settings-center-shell .settings-nav-profile-badge[data-avatar-color="red"] {
+  background: #ff7419;
+}
+
+.settings-center-shell .settings-nav-profile-badge[data-avatar-color="gray"] {
+  background: #414141;
+}
+
+.settings-center-shell .settings-nav-profile-avatar-img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+
+.settings-center-shell .settings-nav-profile-avatar-img[data-loaded="true"] {
+  opacity: 1;
+}
+
+.settings-center-shell .settings-nav-profile-initials {
+  font-size: 9.5px;
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: -0.02em;
+  user-select: none;
 }
 
 .settings-center-shell .settings-nav-profile-badge > svg {

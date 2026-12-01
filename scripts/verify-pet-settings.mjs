@@ -273,7 +273,7 @@ await retryBtn.props.onClick();
 assert.equal(loads, 2);
 
 const view = fs.readFileSync("src/components/SettingsView.tsx", "utf8");
-assert.ok(view.includes('<PetsSettings state={petPreferencesState}'));
+assert.match(view, /<PetsSettings\s+state=\{petPreferencesState\}/);
 assert.ok(!view.includes("setPetScale") && !view.includes("setPetVisibility"));
 assert.ok(app.includes('utility") === "mini-pet"'), "App.tsx exposes lightweight ?utility=mini-pet standalone shell");
 assert.ok(app.includes('petVisibility === "always-visible"'), "App.tsx initializes Mini visibility from always-visible preference");

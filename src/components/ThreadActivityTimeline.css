@@ -1,0 +1,172 @@
+/* Official 26.1120 Aligned ThreadActivityTimeline
+   Matches .summary-fnAD_7, .indented-NdDHUk.steps-SF26rj, and .stack-eQ550z tokens. */
+
+.thread-activity-timeline {
+  --timeline-summary-color: rgba(255, 255, 255, 0.52);
+  --timeline-summary-hover: var(--text-primary, #ffffff);
+  --timeline-rail-color: var(--border-default, rgba(255, 255, 255, 0.1));
+  --timeline-accent: var(--accent-blue, #3a83f7);
+
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  width: 100%;
+}
+
+[data-theme="light"] .thread-activity-timeline {
+  --timeline-summary-color: rgba(26, 28, 31, 0.52);
+  --timeline-summary-hover: var(--text-primary, #1a1c1f);
+  --timeline-rail-color: var(--border-default, rgba(26, 28, 31, 0.118));
+  --timeline-accent: var(--accent-blue, #0285ff);
+}
+
+.thread-turn-disclosure,
+.activity-group-block {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  min-width: 0;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+
+/* Borderless single-line disclosure trigger (turn-level `用时 {time} ▸` & group summary) */
+.thread-turn-disclosure-btn,
+.activity-group-trigger {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: 5px;
+  max-width: 100%;
+  min-height: 24px;
+  padding: 2px 0;
+  margin: 0;
+  background: transparent;
+  border: 0;
+  border-radius: 4px;
+  color: var(--timeline-summary-color);
+  font-family: var(--font-sans);
+  font-size: var(--text-sm, 13px);
+  font-weight: 430;
+  line-height: 1.45;
+  text-align: start;
+  cursor: pointer;
+  user-select: none;
+  transition: color 120ms ease;
+}
+
+.thread-turn-disclosure-btn:hover,
+.activity-group-trigger:hover {
+  background: transparent;
+  color: var(--timeline-summary-hover);
+}
+
+.thread-turn-disclosure-btn:focus:not(:focus-visible),
+.activity-group-trigger:focus:not(:focus-visible) {
+  outline: none;
+}
+
+.thread-turn-disclosure-btn:focus-visible,
+.activity-group-trigger:focus-visible {
+  outline: 1.5px solid var(--timeline-accent);
+  outline-offset: 2px;
+}
+
+.thread-turn-disclosure-label,
+.activity-group-summary {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: inherit;
+}
+
+.thread-disclosure-chevron {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: currentColor;
+  opacity: 0.6;
+  transform: rotate(0deg);
+  transition: transform 150ms ease, opacity 120ms ease;
+}
+
+.thread-turn-disclosure-btn:hover .thread-disclosure-chevron,
+.activity-group-trigger:hover .thread-disclosure-chevron {
+  opacity: 1;
+}
+
+.thread-disclosure-chevron.expanded {
+  transform: rotate(90deg);
+  opacity: 0.85;
+}
+
+/* Shimmer for active streaming step */
+.activity-shimmer {
+  animation: timeline-activity-shimmer 1.8s ease-in-out infinite;
+}
+
+@keyframes timeline-activity-shimmer {
+  0%, 100% {
+    opacity: 0.55;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+[data-reduced-motion="true"] .activity-shimmer {
+  animation: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .activity-shimmer {
+    animation: none;
+  }
+}
+
+/* Expanded steps rail — matches Official .indented-NdDHUk.steps-SF26rj
+   (24px start indent + 1px solid vertical rail at 8px) */
+.activity-steps-rail {
+  position: relative;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-inline-start: calc(var(--spacing, 4px) * 6);
+  padding-block-start: calc(var(--spacing, 4px) * 2);
+  padding-block-end: 2px;
+}
+
+.activity-steps-rail::before {
+  content: "";
+  position: absolute;
+  inset-inline-start: calc(var(--spacing, 4px) * 2);
+  inset-block: calc(var(--spacing, 4px) * 2) 2px;
+  border-inline-start: 1px solid var(--timeline-rail-color);
+  pointer-events: none;
+}
+
+/* Prevent double indentation / duplicate rails when groups nest inside turn disclosure */
+.activity-steps-rail .activity-steps-rail {
+  padding-inline-start: 0;
+  padding-block-start: 4px;
+}
+
+.activity-steps-rail .activity-steps-rail::before {
+  display: none;
+}
+
+.activity-step-item,
+.timeline-standalone-item,
+.timeline-single-activity {
+  min-width: 0;
+}
+
+.timeline-find-anchor[hidden] {
+  display: none !important;
+}

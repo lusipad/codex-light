@@ -53,11 +53,15 @@ mod sites_assets;
 mod sites_settings;
 mod cloud_drafts;
 mod cloud_draft_save;
+mod cloud_manage;
 mod cloud_publish;
 mod cloud_repositories;
+mod profile_manage;
 pub use cloud_draft_save::CloudDraftSaveRequest;
+pub use cloud_manage::{CloudConfigDeleteRequest, CloudConfigUpdateRequest, CloudPersonalSecretsRequest};
 pub use cloud_publish::CloudPublishRequest;
 pub use cloud_drafts::{CloudConfigRequest, CloudConfigResponse, CloudDraftRequest, CloudDraftResponse};
+pub use profile_manage::{ProfilePhotoUploadRequest, ProfilePhotoUploadResponse};
 mod durable_models;
 mod work_models;
 mod work_custom_instructions;
@@ -159,6 +163,9 @@ pub enum ServiceOperation {
     AccountMe,
     ProfileIdentity,
     ProfilePage,
+    ProfilePinsV2,
+    ProfilePinOptionsV2,
+    ProfilePinsLegacy,
 }
 
 #[derive(Clone, Deserialize)]
@@ -241,7 +248,15 @@ pub struct AccountInstructionsWriteRequest {
 
 #[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum ProfileMutationOperation { AccountName, UsernameCheck, Username, Profile }
+pub enum ProfileMutationOperation {
+    AccountName,
+    UsernameCheck,
+    Username,
+    Profile,
+    ProfileVisibility,
+    ProfileDisplaySettings,
+    ProfilePins,
+}
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -945,13 +960,36 @@ impl ChatgptService {
         let registration = self.register(&request.request_id)?;
         let identity = &request.expected_identity;
         self.check_share_current(identity, &registration)?;
-        let (route, method, read_route) = match request.operation {
-            ProfileMutationOperation::AccountName => ("/backend-api/accounts/users/name", HttpMethod::Patch, "/backend-api/me"),
-            ProfileMutationOperation::UsernameCheck => ("/backend-api/wham/profiles/username/check", HttpMethod::Post, "/backend-api/profiles/me"),
-            ProfileMutationOperation::Username => ("/backend-api/wham/profiles/me", HttpMethod::Patch, "/backend-api/profiles/me"),
-            ProfileMutationOperation::Profile => ("/backend-api/profiles/me", HttpMethod::Patch, "/backend-api/profiles/me/page"),
+        let (route, method, before_route, read_route) = match request.operation {
+            ProfileMutationOperation::AccountName => ("/backend-api/accounts/users/name", HttpMethod::Patch, "/backend-api/me", "/backend-api/me"),
+            ProfileMutationOperation::UsernameCheck => ("/backend-api/wham/profiles/username/check", HttpMethod::Post, "/backend-api/profiles/me", "/backend-api/profiles/me"),
+            ProfileMutationOperation::Username => ("/backend-api/wham/profiles/me", HttpMethod::Patch, "/backend-api/profiles/me", "/backend-api/profiles/me"),
+            ProfileMutationOperation::Profile => (
+                "/backend-api/profiles/me",
+                HttpMethod::Patch,
+                "/backend-api/profiles/me/page?include_search_visibility=true",
+                "/backend-api/profiles/me/page?include_search_visibility=true",
+            ),
+            ProfileMutationOperation::ProfileVisibility => (
+                "/backend-api/profiles/me",
+                HttpMethod::Patch,
+                "/backend-api/profiles/me/page?include_search_visibility=true",
+                "/backend-api/profiles/me/page?include_search_visibility=true",
+            ),
+            ProfileMutationOperation::ProfileDisplaySettings => (
+                "/backend-api/profiles/me/page",
+                HttpMethod::Patch,
+                "/backend-api/profiles/me/page?include_search_visibility=true",
+                "/backend-api/profiles/me/page?include_search_visibility=true",
+            ),
+            ProfileMutationOperation::ProfilePins => (
+                "/backend-api/profiles/v2/me/page/pins?pin_kinds=site&pin_kinds=skill",
+                HttpMethod::Put,
+                "/backend-api/profiles/me/page?include_search_visibility=true",
+                "/backend-api/profiles/v2/me/page/pins?pin_kinds=site&pin_kinds=skill",
+            ),
         };
-        let before = self.profile_http(read_route, HttpMethod::Get, None, &request, &registration, &call, transport).await?;
+        let before = self.profile_http(before_route, HttpMethod::Get, None, &request, &registration, &call, transport).await?;
         match request.operation {
             ProfileMutationOperation::AccountName => {
                 validate_profile_read(&ServiceOperation::AccountMe, &before, identity)?;
@@ -967,8 +1005,57 @@ impl ChatgptService {
                 if before.get("can_edit") != Some(&Value::Bool(true)) || !before["profile_details"].is_object() {
                     return Err(failure("forbidden", "Public profile editing is not available"));
                 }
-                params.as_object_mut().unwrap().retain(|key, value| before["profile_details"].get(key) != Some(value));
+                params.as_object_mut().unwrap().retain(|key, value| {
+                    key == "profile_asset_pointer" || before["profile_details"].get(key) != Some(value)
+                });
                 if params.as_object().unwrap().is_empty() { return Err(failure("invalid_request", "Public profile is unchanged")); }
+            }
+            ProfileMutationOperation::ProfileVisibility => {
+                validate_profile_read(&ServiceOperation::ProfilePage, &before, identity)?;
+                if before.get("can_edit") != Some(&Value::Bool(true)) {
+                    return Err(failure("forbidden", "Public profile editing is not available"));
+                }
+                if let Some(can_edit_visibility) = before.pointer("/page/visibility/can_edit") {
+                    match can_edit_visibility {
+                        Value::Bool(true) | Value::Null => {}
+                        Value::Bool(false) => return Err(failure("forbidden", "Profile visibility editing is not available")),
+                        _ => return Err(failure("invalid_response", "Profile visibility permissions are invalid")),
+                    }
+                }
+                let requested = params["profile_visibility"].as_str().unwrap();
+                if let Some(selectable) = before.pointer("/page/visibility/selectable_options") {
+                    match selectable {
+                        Value::Null => {}
+                        Value::Array(options) => {
+                            if !options.iter().any(|option| option.as_str() == Some(requested)) {
+                                return Err(failure("forbidden", "Selected profile visibility is not available for this account"));
+                            }
+                        }
+                        _ => return Err(failure("invalid_response", "Profile visibility options are invalid")),
+                    }
+                }
+                if before.pointer("/page/visibility/value") == params.get("profile_visibility") {
+                    return Err(failure("invalid_request", "Profile visibility is unchanged"));
+                }
+            }
+            ProfileMutationOperation::ProfileDisplaySettings => {
+                validate_profile_read(&ServiceOperation::ProfilePage, &before, identity)?;
+                if before.get("can_edit") != Some(&Value::Bool(true)) {
+                    return Err(failure("forbidden", "Public profile editing is not available"));
+                }
+                if let Some(existing) = before.pointer("/page/display_settings").and_then(Value::as_object) {
+                    let target = params["display_settings"].as_object_mut().unwrap();
+                    target.retain(|key, value| existing.get(key) != Some(value));
+                    if target.is_empty() {
+                        return Err(failure("invalid_request", "Profile display settings are unchanged"));
+                    }
+                }
+            }
+            ProfileMutationOperation::ProfilePins => {
+                validate_profile_read(&ServiceOperation::ProfilePage, &before, identity)?;
+                if before.get("can_edit") != Some(&Value::Bool(true)) {
+                    return Err(failure("forbidden", "Public profile editing is not available"));
+                }
             }
         }
         self.check_share_current(identity, &registration)?;
@@ -992,7 +1079,20 @@ impl ChatgptService {
                     saved.is_some_and(|saved| saved.split('~').next() == params.get("username").and_then(Value::as_str)) &&
                     readback.pointer("/profile_details/username").and_then(Value::as_str) == saved
             },
-            ProfileMutationOperation::Profile => validate_profile_read(&ServiceOperation::ProfilePage, &readback, identity).is_ok() && params.as_object().unwrap().iter().all(|(key, expected)| readback["profile_details"].get(key) == Some(expected)),
+            ProfileMutationOperation::Profile => validate_profile_read(&ServiceOperation::ProfilePage, &readback, identity).is_ok() && params.as_object().unwrap().iter().all(|(key, expected)| {
+                if key == "profile_asset_pointer" {
+                    profile_manage::profile_photo_readback_confirmed(&before, &body, &readback)
+                } else {
+                    readback["profile_details"].get(key) == Some(expected)
+                }
+            }),
+            ProfileMutationOperation::ProfileVisibility => validate_profile_read(&ServiceOperation::ProfilePage, &readback, identity).is_ok() &&
+                readback.pointer("/page/visibility/value") == params.get("profile_visibility"),
+            ProfileMutationOperation::ProfileDisplaySettings => validate_profile_read(&ServiceOperation::ProfilePage, &readback, identity).is_ok() &&
+                params["display_settings"].as_object().unwrap().iter().all(|(key, expected)| {
+                    readback.pointer(&format!("/page/display_settings/{key}")) == Some(expected)
+                }),
+            ProfileMutationOperation::ProfilePins => profile_manage::profile_pins_readback_matches(params["pins"].as_array().unwrap(), &readback),
             ProfileMutationOperation::UsernameCheck => false,
         };
         if matches!(request.operation, ProfileMutationOperation::AccountName) && !readback.is_null() {
@@ -1028,14 +1128,18 @@ impl ChatgptService {
                     if body.is_some() { outgoing.headers.insert("Content-Type".into(), "application/json".into()); }
                     share_network_allowed(call, &outgoing.url).await?;
                     self.check_share_current(identity, registration)?;
+                    let is_write = matches!(method, HttpMethod::Patch | HttpMethod::Put);
                     let response = send_bounded(transport, outgoing, registration.cancelled.clone(), Duration::from_secs(50)).await
-                        .map_err(|error| if method == HttpMethod::Patch { failure("profile_write_unknown", "Profile write outcome is unknown; read before retrying") } else { error })?;
+                        .map_err(|error| if is_write { failure("profile_write_unknown", "Profile write outcome is unknown; read before retrying") } else { error })?;
                     self.check_share_current(identity, registration)?;
                     apply_integrity(&mut session.integrity, integrity.as_deref(), response.headers.get("x-oai-is-update"));
                     if account_instructions_ip_denied(&response) { return Err(ServiceError { code:"ip_not_authorized", message:"Current IP address is not authorized for this workspace", status:Some(401) }); }
                     if response.status == 401 && attempt == 0 { self.prepare(&mut session, identity.generation, call, true).await?; continue; }
-                    if method == HttpMethod::Patch && response.status >= 500 { return Err(failure("profile_write_unknown", "Profile write outcome is unknown; read before retrying")); }
-                    if method == HttpMethod::Patch && (200..300).contains(&response.status) {
+                    if is_write {
+                        if let Some(error) = profile_manage::profile_pin_error(&response) { return Err(error); }
+                    }
+                    if is_write && response.status >= 500 { return Err(failure("profile_write_unknown", "Profile write outcome is unknown; read before retrying")); }
+                    if is_write && (200..300).contains(&response.status) {
                         // Only the follow-up GET establishes persistence; an empty write response is not a failure.
                         return Ok(serde_json::from_slice(&response.body).unwrap_or(Value::Null));
                     }
@@ -1839,7 +1943,15 @@ impl ChatgptService {
                             .map_err(|_| failure("invalid_request", "Invalid library query"))?;
                     }
                     let usage = matches!(request.operation, ServiceOperation::WhamUsage);
-                    let profile_read = matches!(request.operation, ServiceOperation::AccountMe | ServiceOperation::ProfileIdentity | ServiceOperation::ProfilePage);
+                    let profile_read = matches!(
+                        request.operation,
+                        ServiceOperation::AccountMe
+                            | ServiceOperation::ProfileIdentity
+                            | ServiceOperation::ProfilePage
+                            | ServiceOperation::ProfilePinsV2
+                            | ServiceOperation::ProfilePinOptionsV2
+                            | ServiceOperation::ProfilePinsLegacy
+                    );
                     let review_connections = matches!(request.operation, ServiceOperation::GithubConnections);
                     if review_connections {
                         http_request.headers.insert("X-Codex-Expected-User-Id".into(), request.expected_identity.user_id.clone());
@@ -2780,6 +2892,10 @@ fn resolve_read_route(operation: &ServiceOperation, params: &Value, identity: &S
 
 fn resolve_route(operation: &ServiceOperation, params: &Value) -> ServiceResult<String> {
     if matches!(operation, ServiceOperation::ArchiveCloudTasks) { return archive_cloud_tasks_route(params); }
+    if matches!(operation, ServiceOperation::ProfilePage) { return profile_manage::profile_page_route(params); }
+    if matches!(operation, ServiceOperation::ProfilePinsV2) { return profile_manage::profile_pins_v2_route(params); }
+    if matches!(operation, ServiceOperation::ProfilePinOptionsV2) { return profile_manage::profile_pin_options_v2_route(params); }
+    if matches!(operation, ServiceOperation::ProfilePinsLegacy) { return profile_manage::profile_pins_legacy_route(params); }
     if matches!(operation, ServiceOperation::LibraryDirectoryPath) { return library_directory_path_route(params); }
     if matches!(operation, ServiceOperation::LibraryImage) { return library_image_route(params); }
     if matches!(operation, ServiceOperation::LibraryImages | ServiceOperation::LibrarySuggested) {
@@ -2826,7 +2942,10 @@ fn resolve_route(operation: &ServiceOperation, params: &Value) -> ServiceResult<
         ServiceOperation::ArchiveCloudTasks => unreachable!(),
         ServiceOperation::AccountMe => ("/backend-api/me".into(), &[]),
         ServiceOperation::ProfileIdentity => ("/backend-api/profiles/me".into(), &[]),
-        ServiceOperation::ProfilePage => ("/backend-api/profiles/me/page".into(), &[]),
+        ServiceOperation::ProfilePage
+        | ServiceOperation::ProfilePinsV2
+        | ServiceOperation::ProfilePinOptionsV2
+        | ServiceOperation::ProfilePinsLegacy => unreachable!(),
         ServiceOperation::ImagesInit => ("/backend-api/images/init".into(), &[]),
         ServiceOperation::GptsAvatar => return Err(failure("invalid_request", "Registered GPT avatar reference required")),
         ServiceOperation::ImagesAsset => return Err(failure("invalid_request", "Registered image reference required")),
@@ -3730,8 +3849,20 @@ fn profile_mutation_params(operation: ProfileMutationOperation, params: &Value) 
     if serde_json::to_vec(params).map_err(|_| failure("invalid_request", "Invalid profile request"))?.len() > 256 * 1024 {
         return Err(failure("invalid_request", "Profile request exceeded transport limit"));
     }
-    let keys: &[&str] = match operation { ProfileMutationOperation::AccountName => &["name"],
-        ProfileMutationOperation::Username | ProfileMutationOperation::UsernameCheck => &["username"], ProfileMutationOperation::Profile => &["display_name","description"] };
+    match operation {
+        ProfileMutationOperation::ProfileVisibility => return profile_manage::profile_visibility_params(params),
+        ProfileMutationOperation::ProfileDisplaySettings => return profile_manage::profile_display_settings_params(params),
+        ProfileMutationOperation::ProfilePins => return profile_manage::profile_pins_params(params),
+        _ => {}
+    }
+    let keys: &[&str] = match operation {
+        ProfileMutationOperation::AccountName => &["name"],
+        ProfileMutationOperation::Username | ProfileMutationOperation::UsernameCheck => &["username"],
+        ProfileMutationOperation::Profile => &["display_name", "description", "photo_frame_style", "profile_asset_pointer"],
+        ProfileMutationOperation::ProfileVisibility
+        | ProfileMutationOperation::ProfileDisplaySettings
+        | ProfileMutationOperation::ProfilePins => unreachable!(),
+    };
     if object.is_empty() || object.keys().any(|key| !keys.contains(&key.as_str())) || object.values().any(|value| !value.is_string()) {
         return Err(failure("invalid_request", "Unsupported profile parameters"));
     }
@@ -3752,13 +3883,30 @@ fn profile_mutation_params(operation: ProfileMutationOperation, params: &Value) 
         ProfileMutationOperation::Profile => {
             for (key, value) in &mut normalized {
                 let raw = value.as_str().unwrap();
-                let text = if key == "description" { raw.replace("\r\n", " ").replace(['\r','\n','\u{2028}','\u{2029}'], " ").trim().to_owned() } else { raw.trim().to_owned() };
-                if (key == "display_name" && text.is_empty()) || text.encode_utf16().count() > if key == "display_name" {64} else {140} {
-                    return Err(failure("invalid_request", "Public profile text exceeds the supported format"));
+                match key.as_str() {
+                    "photo_frame_style" => {
+                        if !profile_manage::valid_photo_frame_style(raw) {
+                            return Err(failure("invalid_request", "Unsupported profile photo frame style"));
+                        }
+                    }
+                    "profile_asset_pointer" => {
+                        if !profile_manage::valid_profile_asset_pointer(raw) {
+                            return Err(failure("invalid_request", "Unsupported profile asset pointer"));
+                        }
+                    }
+                    _ => {
+                        let text = if key == "description" { raw.replace("\r\n", " ").replace(['\r','\n','\u{2028}','\u{2029}'], " ").trim().to_owned() } else { raw.trim().to_owned() };
+                        if (key == "display_name" && text.is_empty()) || text.encode_utf16().count() > if key == "display_name" {64} else {140} {
+                            return Err(failure("invalid_request", "Public profile text exceeds the supported format"));
+                        }
+                        *value = json!(text);
+                    }
                 }
-                *value = json!(text);
             }
         }
+        ProfileMutationOperation::ProfileVisibility
+        | ProfileMutationOperation::ProfileDisplaySettings
+        | ProfileMutationOperation::ProfilePins => unreachable!(),
     }
     Ok(Value::Object(normalized))
 }
@@ -3770,6 +3918,12 @@ fn profile_username_editable(body: &Value) -> bool {
 }
 
 fn validate_profile_read(operation: &ServiceOperation, body: &Value, identity: &ServiceIdentity) -> ServiceResult<()> {
+    if matches!(operation, ServiceOperation::ProfilePinsV2 | ServiceOperation::ProfilePinsLegacy) {
+        return profile_manage::validate_profile_pins_response(body);
+    }
+    if matches!(operation, ServiceOperation::ProfilePinOptionsV2) {
+        return profile_manage::validate_profile_pin_options_response(body);
+    }
     let object = body.as_object().ok_or_else(|| failure("invalid_response", "Invalid account profile response"))?;
     if matches!(operation, ServiceOperation::AccountMe) {
         if object.get("id").and_then(Value::as_str) != Some(identity.user_id.as_str()) {
@@ -3799,7 +3953,7 @@ fn validate_profile_read(operation: &ServiceOperation, body: &Value, identity: &
             }
         }
         if let Some(details) = object.get("profile_details").and_then(Value::as_object) {
-            for key in ["display_name", "username", "description", "profile_picture_url", "profile_url"] {
+            for key in ["display_name", "username", "description", "profile_picture_url", "profile_url", "photo_frame_style"] {
                 if details.get(key).is_some_and(|value| !value.is_null() && !value.is_string()) {
                     return Err(failure("invalid_response", "Invalid public profile details"));
                 }
@@ -3998,6 +4152,7 @@ trait Transport {
     fn send(&self, request: HttpRequest, cancel: Arc<AtomicBool>) -> TransportFuture<'_>;
     fn send_library_file(&self, request: HttpRequest, cancel: Arc<AtomicBool>) -> TransportFuture<'_> { self.send(request, cancel) }
     fn send_cloud_draft(&self, request: HttpRequest, cancel: Arc<AtomicBool>) -> TransportFuture<'_> { self.send(request, cancel) }
+    fn send_profile_photo(&self, request: HttpRequest, cancel: Arc<AtomicBool>) -> TransportFuture<'_> { self.send(request, cancel) }
 }
 
 struct CurlTransport;
@@ -4010,6 +4165,9 @@ impl Transport for CurlTransport {
     }
     fn send_cloud_draft(&self, request: HttpRequest, cancel: Arc<AtomicBool>) -> TransportFuture<'_> {
         Box::pin(curl_request_timed(request, cancel, MAX_RESPONSE, 600))
+    }
+    fn send_profile_photo(&self, request: HttpRequest, cancel: Arc<AtomicBool>) -> TransportFuture<'_> {
+        Box::pin(curl_request_post_limit(request, cancel, MAX_RESPONSE, 60, profile_manage::MAX_PROFILE_PHOTO_MULTIPART))
     }
 }
 
@@ -4041,17 +4199,16 @@ fn curl_quote(value: &str) -> ServiceResult<String> {
     Ok(format!("\"{}\"", value.replace('\\', "\\\\").replace('"', "\\\"")))
 }
 
+#[cfg(test)]
 fn curl_config(request: &HttpRequest) -> ServiceResult<String> {
     curl_config_with_post_limit(request, 256 * 1024)
 }
 
 fn curl_config_with_post_limit(request: &HttpRequest, post_limit: usize) -> ServiceResult<String> {
     match request.method {
-        HttpMethod::Delete if !request.body.is_empty() =>
-            return Err(failure("invalid_request", "DELETE cannot carry an upload body")),
         HttpMethod::Get if !request.body.is_empty() =>
             return Err(failure("invalid_request", "GET cannot carry an upload body")),
-        HttpMethod::Post | HttpMethod::Patch if request.body.len() > post_limit =>
+        HttpMethod::Post | HttpMethod::Patch | HttpMethod::Delete if request.body.len() > post_limit =>
             return Err(failure("invalid_request", "Share request exceeded size limit")),
         HttpMethod::Put if request.body.len() > MAX_SHARE_ASSET =>
             return Err(failure("invalid_request", "Share upload exceeded size limit")),
@@ -4100,7 +4257,7 @@ fn curl_method(method:HttpMethod) -> &'static str {
 }
 
 fn curl_upload_body(request:&HttpRequest,config:&mut String) -> ServiceResult<Option<UploadBodyFile>> {
-    if matches!(request.method,HttpMethod::Get|HttpMethod::Delete) {return Ok(None);}
+    if matches!(request.method,HttpMethod::Get) || (matches!(request.method,HttpMethod::Delete) && request.body.is_empty()) {return Ok(None);}
     let file=UploadBodyFile::create(&request.body)?;
     let path=file.0.to_str().ok_or_else(||failure("transport_error","Upload body path unavailable"))?;
     config.push_str(&format!("data-binary = {}\n",curl_quote(&format!("@{path}"))?));
@@ -4119,10 +4276,14 @@ async fn curl_request_limit(request: HttpRequest, cancel: Arc<AtomicBool>, limit
 }
 
 async fn curl_request_timed(request: HttpRequest, cancel: Arc<AtomicBool>, limit: u64, timeout_seconds: u64) -> ServiceResult<HttpResponse> {
+    curl_request_post_limit(request, cancel, limit, timeout_seconds, 256 * 1024).await
+}
+
+async fn curl_request_post_limit(request: HttpRequest, cancel: Arc<AtomicBool>, limit: u64, timeout_seconds: u64, post_limit: usize) -> ServiceResult<HttpResponse> {
     if cancel.load(Ordering::SeqCst) {
         return Err(failure("cancelled", "Service request cancelled"));
     }
-    let mut config = curl_config(&request)?;
+    let mut config = curl_config_with_post_limit(&request, post_limit)?;
     let system_proxy = tokio::select! {
         _ = cancelled(&cancel) => return Err(failure("cancelled", "Service request cancelled")),
         proxy = windows_proxy::resolve_windows_proxy_for_url(&request.url) => proxy,
@@ -4271,6 +4432,7 @@ mod tests {
     use std::sync::atomic::AtomicUsize;
     include!("chatgpt_service/cloud_drafts_tests.rs");
     include!("chatgpt_service/cloud_draft_save_tests.rs");
+    include!("chatgpt_service/cloud_manage_tests.rs");
     include!("chatgpt_service/cloud_publish_tests.rs");
     include!("chatgpt_service/durable_models_tests.rs");
     include!("chatgpt_service/durable_apply_tests.rs");
@@ -5881,7 +6043,7 @@ mod tests {
         for (operation, path, body) in [
             (ServiceOperation::AccountMe,"/backend-api/me",json!({"id":"user-fixture","name":null,"email":"fixture@example.test"})),
             (ServiceOperation::ProfileIdentity,"/backend-api/profiles/me",profile_identity_body()),
-            (ServiceOperation::ProfilePage,"/backend-api/profiles/me/page",json!({"can_edit":true,"profile_details":{"display_name":"Different public name"}})),
+            (ServiceOperation::ProfilePage,"/backend-api/profiles/me/page?include_search_visibility=true",json!({"can_edit":true,"profile_details":{"display_name":"Different public name"}})),
         ] {
             let service = ChatgptService::default();
             let transport = instructions_transport(&[200], &[body.clone()]);

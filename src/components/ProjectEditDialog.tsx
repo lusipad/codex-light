@@ -2,26 +2,57 @@ import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { isTauriRuntime, tauriInvoke } from "../bridge";
 import { baseNameFsPath, getMetadata } from "../fsClient";
 import type { Project, ProjectPatch } from "../projects";
-import { CloseIcon, FolderIcon } from "./Icons";
+import type { ProjectAppearance } from "../types";
+import {
+  CheckIcon,
+  ChevronDownIcon,
+  FolderIcon,
+  FolderPlusIcon,
+  PlusIcon,
+  XmarkMdIcon,
+} from "./Icons";
+import { ProjectAppearancePicker } from "./ProjectAppearancePicker";
 
-export function ProjectEditDialog({ project, onSave, onRemove, onClose }: {
+export interface ProjectEditDialogProps {
+  mode?: "create" | "edit";
   project?: Project;
+  initialAppearance?: ProjectAppearance | null;
+  onAppearanceChange?: (appearance: ProjectAppearance | null) => void | Promise<void>;
+  connectedRemoteHostsCount?: number;
   onSave: (patch: ProjectPatch) => Promise<void>;
   onRemove?: () => void;
   onClose: () => void;
-}) {
+}
+
+export function ProjectEditDialog({
+  mode,
+  project,
+  initialAppearance = null,
+  onAppearanceChange,
+  connectedRemoteHostsCount = 0,
+  onSave,
+  onRemove,
+  onClose,
+}: ProjectEditDialogProps) {
+  const isEdit = mode ? mode === "edit" : Boolean(project);
   const [name, setName] = useState(project?.name ?? "");
   const [roots, setRoots] = useState(() => project?.roots.map(root => root.path) ?? []);
+  const [draftAppearance, setDraftAppearance] = useState<ProjectAppearance | null>(initialAppearance ?? null);
+  const [deviceMenuOpen, setDeviceMenuOpen] = useState(false);
+  const [dragOver, setDragOver] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const dialogRef = useRef<HTMLDialogElement>(null);
   const sourcesRef = useRef<HTMLDivElement>(null);
+  const deviceMenuRef = useRef<HTMLDivElement>(null);
+  const appearanceDirty = useRef(false);
   const pending = useRef(false);
   const composing = useRef(false);
   const mounted = useRef(false);
 
   function appendRoots(paths: string[]) {
-    if (paths.length) setError(null);
+    if (!paths.length) return;
+    setError(null);
     setRoots(previous => {
       const seen = new Set<string>();
       return [...previous, ...paths].filter(path => {
@@ -31,6 +62,12 @@ export function ProjectEditDialog({ project, onSave, onRemove, onClose }: {
         return true;
       });
     });
+    if (!isEdit) {
+      const firstLabel = baseNameFsPath(paths[0]) || "";
+      if (firstLabel) {
+        setName(previous => (previous.trim() ? previous : firstLabel));
+      }
+    }
   }
 
   useLayoutEffect(() => {
@@ -46,17 +83,40 @@ export function ProjectEditDialog({ project, onSave, onRemove, onClose }: {
   }, []);
 
   useEffect(() => {
+    if (!deviceMenuOpen) return;
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target as Node | null;
+      if (deviceMenuRef.current && target && !deviceMenuRef.current.contains(target)) {
+        setDeviceMenuOpen(false);
+      }
+    };
+    document.addEventListener("pointerdown", onPointerDown, true);
+    return () => document.removeEventListener("pointerdown", onPointerDown, true);
+  }, [deviceMenuOpen]);
+
+  useEffect(() => {
     if (!isTauriRuntime()) return;
     let disposed = false;
     let unlisten: (() => void) | undefined;
     void import("@tauri-apps/api/webview").then(async ({ getCurrentWebview }) => {
       const stop = await getCurrentWebview().onDragDropEvent(async ({ payload }) => {
-        if (disposed || pending.current || payload.type !== "drop") return;
+        if (disposed || pending.current) return;
+        if (payload.type === "leave") {
+          setDragOver(false);
+          return;
+        }
         const rect = sourcesRef.current?.getBoundingClientRect();
         if (!rect) return;
         const x = payload.position.x / window.devicePixelRatio;
         const y = payload.position.y / window.devicePixelRatio;
-        if (x < rect.left || x >= rect.right || y < rect.top || y >= rect.bottom) return;
+        const inside = x >= rect.left && x < rect.right && y >= rect.top && y < rect.bottom;
+        if (payload.type === "enter" || payload.type === "over") {
+          setDragOver(inside);
+          return;
+        }
+        if (payload.type !== "drop") return;
+        setDragOver(false);
+        if (!inside) return;
         const folders = await Promise.all(payload.paths.map(async path => {
           try { return (await getMetadata(path)).isDirectory ? path : null; }
           catch { return null; }
@@ -69,8 +129,9 @@ export function ProjectEditDialog({ project, onSave, onRemove, onClose }: {
     return () => { disposed = true; unlisten?.(); };
   }, []);
 
-  const missingRoots = roots.length === 0 && (!project || project.roots.length > 0);
+  const missingRoots = roots.length === 0 && (!isEdit || (project?.roots.length ?? 0) > 0);
   const dismiss = () => { if (!pending.current && !composing.current) onClose(); };
+
   const run = async (operation: () => Promise<boolean>, message: string) => {
     if (pending.current || composing.current) return;
     pending.current = true;
@@ -86,77 +147,278 @@ export function ProjectEditDialog({ project, onSave, onRemove, onClose }: {
     }
   };
 
-  return <dialog ref={dialogRef} className="project-edit-dialog" aria-labelledby="project-edit-title"
-    onCancel={event => { event.preventDefault(); event.stopPropagation(); dismiss(); }}
-    onKeyDown={event => {
-      event.stopPropagation();
-      if (event.key === "Escape" && (composing.current || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229)) event.preventDefault();
-    }}
-    onMouseDown={event => {
-      if (event.target !== event.currentTarget) return;
-      const rect = event.currentTarget.getBoundingClientRect();
-      if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) dismiss();
-    }}>
-    <form onCompositionStart={() => { composing.current = true; }} onCompositionEnd={() => { composing.current = false; }}
-      onSubmit={event => {
+  const handleAppearanceSelect = (next: ProjectAppearance | null) => {
+    if (pending.current) return;
+    setDraftAppearance(next);
+    appearanceDirty.current = true;
+    if (!isEdit) {
+      void onAppearanceChange?.(next);
+    }
+  };
+
+  const pickFolders = () => {
+    void run(async () => {
+      const paths = await tauriInvoke<string[]>("pick_project_source_folders");
+      if (mounted.current && Array.isArray(paths)) appendRoots(paths.filter(Boolean));
+      return false;
+    }, "选择文件夹失败");
+  };
+
+  return (
+    <dialog
+      ref={dialogRef}
+      className="project-edit-dialog"
+      aria-labelledby="project-edit-title"
+      onCancel={event => {
         event.preventDefault();
-        const trimmed = name.trim();
-        if (!trimmed) return;
-        if (missingRoots) {
-          setError(project ? "请至少保留一个源文件夹后再保存项目" : "请至少添加一个源文件夹后再创建项目");
+        event.stopPropagation();
+        if (deviceMenuOpen) {
+          setDeviceMenuOpen(false);
           return;
         }
-        const patch: ProjectPatch = {};
-        if (!project || trimmed !== project.name) patch.name = trimmed;
-        if (!project || roots.length !== project.roots.length || roots.some((path, index) => path !== project.roots[index]?.path)) {
-          patch.roots = roots.map(path => ({ path }));
+        dismiss();
+      }}
+      onKeyDown={event => {
+        event.stopPropagation();
+        const isIme = composing.current || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229;
+        if (isIme && (event.key === "Escape" || event.key === "Enter")) {
+          event.preventDefault();
+          return;
         }
-        void run(async () => {
-          if (patch.name !== undefined || patch.roots !== undefined) await onSave(patch);
-          return true;
-        }, project ? "项目保存失败" : "项目创建失败");
-      }}>
-      <h2 id="project-edit-title">{project ? "编辑项目" : "新建项目"}</h2>
-      <fieldset disabled={busy}>
-        <label className="form-field">名称
-          <input type="text" placeholder="项目名称" autoFocus value={name} onChange={event => setName(event.target.value)} />
-        </label>
-        <div ref={sourcesRef} className="project-edit-sources" aria-label="源文件夹" role="group">
-          <span>源文件夹</span>
-          <div className="project-edit-folders">
-            {roots.map((path, index) => {
-              const label = baseNameFsPath(path) || path;
-              return <div className="project-edit-folder" key={path}>
-                <FolderIcon size={16} />
-                <span title={path}>{label}</span>
-                {index === 0 ? <small>主要</small> : <button type="button" className="secondary-pill-action-btn"
-                  aria-label={`将 ${label} 设为主要`} onClick={() => setRoots(previous => [path, ...previous.filter(root => root !== path)])}>设为主要</button>}
-                <button type="button" className="thread-icon-btn" aria-label={`移除 ${label}`}
-                  onClick={() => setRoots(previous => previous.filter(root => root !== path))}><CloseIcon size={14} /></button>
-              </div>;
-            })}
-            {missingRoots && (
-              <small style={{ color: "var(--text-tertiary)" }}>{project ? "请至少保留一个本地文件夹作为项目目录" : "请至少添加一个本地文件夹作为项目目录"}</small>
-            )}
-            <button type="button" className="secondary-pill-action-btn" onClick={() => void run(async () => {
-              const paths = await tauriInvoke<string[]>("pick_project_source_folders");
-              if (mounted.current) appendRoots(paths);
-              return false;
-            }, "选择文件夹失败")}>添加文件夹</button>
+        if (event.key === "Escape") {
+          if (deviceMenuOpen) {
+            event.preventDefault();
+            setDeviceMenuOpen(false);
+          } else if (pending.current) {
+            event.preventDefault();
+          }
+        }
+      }}
+      onMouseDown={event => {
+        if (event.target !== event.currentTarget) return;
+        const rect = event.currentTarget.getBoundingClientRect();
+        if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) {
+          dismiss();
+        }
+      }}
+    >
+      <form
+        onCompositionStart={() => { composing.current = true; }}
+        onCompositionEnd={() => { composing.current = false; }}
+        onSubmit={event => {
+          event.preventDefault();
+          if (composing.current) return;
+          const trimmed = name.trim();
+          if (!trimmed) {
+            setError("请输入项目名称");
+            return;
+          }
+          if (missingRoots) {
+            setError(isEdit ? "请至少保留一个源文件夹后再保存项目" : "请至少添加一个源文件夹后再创建项目");
+            return;
+          }
+          const patch: ProjectPatch = {};
+          if (!isEdit || !project || trimmed !== project.name) patch.name = trimmed;
+          if (
+            !isEdit ||
+            !project ||
+            roots.length !== project.roots.length ||
+            roots.some((path, index) => path !== project.roots[index]?.path)
+          ) {
+            patch.roots = roots.map(path => ({ path }));
+          }
+          void run(async () => {
+            if (patch.name !== undefined || patch.roots !== undefined) {
+              await onSave(patch);
+            }
+            if (isEdit && appearanceDirty.current && onAppearanceChange) {
+              await onAppearanceChange(draftAppearance);
+            }
+            return true;
+          }, isEdit ? "项目保存失败" : "创建项目失败");
+        }}
+      >
+        <div className="project-edit-header">
+          <h2 id="project-edit-title">{isEdit ? "编辑项目" : "创建项目"}</h2>
+          <button
+            type="button"
+            className="project-edit-close-btn"
+            aria-label="关闭对话框"
+            disabled={busy}
+            onClick={dismiss}
+          >
+            <XmarkMdIcon size={16} />
+          </button>
+        </div>
+
+        <fieldset disabled={busy}>
+          <div className="project-edit-name-field">
+            <label htmlFor="project-edit-name-input" className="sr-only">名称</label>
+            <div className="project-edit-name-segmented">
+              <ProjectAppearancePicker
+                projectName={name.trim() || project?.name || "项目"}
+                appearance={draftAppearance}
+                variant="inputSegment"
+                disabled={busy}
+                onChange={handleAppearanceSelect}
+              />
+              <input
+                id="project-edit-name-input"
+                type="text"
+                placeholder="项目名称"
+                aria-label="项目名称"
+                autoFocus
+                value={name}
+                onChange={event => setName(event.target.value)}
+              />
+            </div>
           </div>
-        </div>
-      </fieldset>
-      {error && <p className="project-edit-error" role="alert">{error}</p>}
-      <footer>
-        {project && <button type="button" className="secondary-pill-action-btn project-edit-remove" disabled={busy}
-          onClick={onRemove}>移除本地项目</button>}
-        <div>
-          <button type="button" className="secondary-pill-action-btn" disabled={busy} onClick={dismiss}>取消</button>
-          <button type="submit" className="primary-pill-action-btn" disabled={busy || !name.trim() || missingRoots}>{project ? "保存" : "创建项目"}</button>
-        </div>
-      </footer>
-    </form>
-  </dialog>;
+
+          <div ref={sourcesRef} className="project-edit-sources" aria-label="源文件夹" role="group">
+            <div className="project-edit-sources-header">
+              <span className="project-edit-sources-label">源文件夹</span>
+              {!isEdit && (
+                <div ref={deviceMenuRef} className="project-edit-device-wrap">
+                  <button
+                    type="button"
+                    className="project-edit-device-btn"
+                    aria-label="选择设备"
+                    aria-haspopup="menu"
+                    aria-expanded={deviceMenuOpen}
+                    disabled={busy}
+                    onClick={() => setDeviceMenuOpen(previous => !previous)}
+                  >
+                    <span>此电脑</span>
+                    <ChevronDownIcon size={12} />
+                  </button>
+                  {deviceMenuOpen && (
+                    <div className="project-edit-device-menu" role="menu" aria-label="项目所在设备">
+                      <button
+                        type="button"
+                        role="menuitemradio"
+                        aria-checked={true}
+                        className="project-edit-device-item is-selected"
+                        onClick={() => setDeviceMenuOpen(false)}
+                      >
+                        <span>此电脑</span>
+                        <CheckIcon size={14} />
+                      </button>
+                      <div className="project-edit-device-divider" role="separator" />
+                      <div className="project-edit-device-section">远程设备</div>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="project-edit-device-item is-disabled"
+                        disabled
+                        aria-disabled="true"
+                      >
+                        <span>{connectedRemoteHostsCount > 0 ? "远程主机目录选择暂不可用" : "未连接任何远程主机"}</span>
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+
+            <div className={`project-edit-folders ${dragOver ? "is-drag-over" : ""}`}>
+              {roots.length === 0 ? (
+                <button
+                  type="button"
+                  className="project-edit-folders-empty"
+                  aria-label="选择源文件夹"
+                  disabled={busy}
+                  onClick={pickFolders}
+                >
+                  <FolderPlusIcon size={20} />
+                  <span>添加 Codex 可读取和编辑的文件夹</span>
+                </button>
+              ) : (
+                <>
+                  {roots.map((path, index) => {
+                    const label = baseNameFsPath(path) || path;
+                    const showPrimaryBadge = roots.length > 1 && index === 0;
+                    return (
+                      <div className="project-edit-folder" key={path}>
+                        <FolderIcon size={16} />
+                        <span className="project-edit-folder-name" title={path}>{label}</span>
+                        {showPrimaryBadge && (
+                          <span
+                            className="project-edit-primary-badge"
+                            title="Codex 会在主文件夹中查找 AGENTS.md、config.toml 和技能文件"
+                          >
+                            主要
+                          </span>
+                        )}
+                        {index > 0 && (
+                          <button
+                            type="button"
+                            className="project-edit-make-primary-btn"
+                            aria-label={`将 ${label} 设为主要`}
+                            onClick={() => setRoots(previous => [path, ...previous.filter(root => root !== path)])}
+                          >
+                            设为主要
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          className="project-edit-folder-remove-btn"
+                          aria-label={`移除 ${label}`}
+                          onClick={() => setRoots(previous => previous.filter(root => root !== path))}
+                        >
+                          <XmarkMdIcon size={16} />
+                        </button>
+                      </div>
+                    );
+                  })}
+                  <button
+                    type="button"
+                    className="project-edit-add-folder-row"
+                    disabled={busy}
+                    onClick={pickFolders}
+                  >
+                    <PlusIcon size={16} />
+                    <span>添加文件夹</span>
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+        </fieldset>
+
+        {error && <p className="project-edit-error" role="alert">{error}</p>}
+
+        <footer className={isEdit && onRemove ? "has-leading-action" : ""}>
+          {isEdit && onRemove && (
+            <button
+              type="button"
+              className="project-dialog-btn project-dialog-btn-danger-soft project-edit-remove"
+              disabled={busy}
+              onClick={onRemove}
+            >
+              移除本地项目
+            </button>
+          )}
+          <div className="project-edit-footer-actions">
+            <button
+              type="button"
+              className="project-dialog-btn project-dialog-btn-ghost"
+              disabled={busy}
+              onClick={dismiss}
+            >
+              取消
+            </button>
+            <button
+              type="submit"
+              className="project-dialog-btn project-dialog-btn-primary"
+              disabled={busy || !name.trim() || missingRoots}
+            >
+              {isEdit ? (busy ? "保存中…" : "保存") : (busy ? "创建中…" : "创建项目")}
+            </button>
+          </div>
+        </footer>
+      </form>
+    </dialog>
+  );
 }
 
 function ProjectConfirmDialog({ title, description, confirmLabel, pendingLabel, failure, onConfirm, onClose, fallbackRef }: {
@@ -185,42 +447,78 @@ function ProjectConfirmDialog({ title, description, confirmLabel, pendingLabel, 
     };
   }, [fallbackRef]);
   const dismiss = () => { if (!pending.current) onClose(); };
-  return <dialog ref={dialogRef} className="project-edit-dialog project-remove-dialog"
-    aria-labelledby="project-confirm-title" aria-describedby="project-confirm-description" aria-busy={busy}
-    onCancel={event => { event.preventDefault(); event.stopPropagation(); dismiss(); }}
-    onKeyDown={event => {
-      event.stopPropagation();
-      if (event.key === "Escape" && (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229)) event.preventDefault();
-    }}
-    onMouseDown={event => {
-      if (event.target !== event.currentTarget) return;
-      const rect = event.currentTarget.getBoundingClientRect();
-      if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) dismiss();
-    }}>
-    <form onSubmit={async event => {
-      event.preventDefault();
-      if (pending.current) return;
-      pending.current = true;
-      setBusy(true);
-      setError(false);
-      try {
-        await onConfirm();
-      } catch {
-        setError(true);
-      } finally {
-        pending.current = false;
-        setBusy(false);
-      }
-    }}>
-      <h2 id="project-confirm-title">{title}</h2>
-      <p id="project-confirm-description">{description}</p>
-      {error && <p role="alert" className="project-edit-error">{failure}</p>}
-      <footer>
-        <button ref={cancelRef} type="button" className="secondary-pill-action-btn" disabled={busy} onClick={dismiss}>取消</button>
-        <button type="submit" className="secondary-pill-action-btn project-edit-remove" disabled={busy}>{busy ? pendingLabel : confirmLabel}</button>
-      </footer>
-    </form>
-  </dialog>;
+  return (
+    <dialog
+      ref={dialogRef}
+      className="project-edit-dialog project-remove-dialog"
+      aria-labelledby="project-confirm-title"
+      aria-describedby="project-confirm-description"
+      aria-busy={busy}
+      onCancel={event => { event.preventDefault(); event.stopPropagation(); dismiss(); }}
+      onKeyDown={event => {
+        event.stopPropagation();
+        if (event.key === "Escape" && (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229)) event.preventDefault();
+      }}
+      onMouseDown={event => {
+        if (event.target !== event.currentTarget) return;
+        const rect = event.currentTarget.getBoundingClientRect();
+        if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) dismiss();
+      }}
+    >
+      <form
+        onSubmit={async event => {
+          event.preventDefault();
+          if (pending.current) return;
+          pending.current = true;
+          setBusy(true);
+          setError(false);
+          try {
+            await onConfirm();
+          } catch {
+            setError(true);
+          } finally {
+            pending.current = false;
+            setBusy(false);
+          }
+        }}
+      >
+        <div className="project-edit-header">
+          <h2 id="project-confirm-title">{title}</h2>
+          <button
+            type="button"
+            className="project-edit-close-btn"
+            aria-label="关闭对话框"
+            disabled={busy}
+            onClick={dismiss}
+          >
+            <XmarkMdIcon size={16} />
+          </button>
+        </div>
+        <p id="project-confirm-description">{description}</p>
+        {error && <p role="alert" className="project-edit-error">{failure}</p>}
+        <footer>
+          <div className="project-edit-footer-actions">
+            <button
+              ref={cancelRef}
+              type="button"
+              className="project-dialog-btn project-dialog-btn-ghost"
+              disabled={busy}
+              onClick={dismiss}
+            >
+              取消
+            </button>
+            <button
+              type="submit"
+              className="project-dialog-btn project-dialog-btn-danger-soft project-edit-remove"
+              disabled={busy}
+            >
+              {busy ? pendingLabel : confirmLabel}
+            </button>
+          </div>
+        </footer>
+      </form>
+    </dialog>
+  );
 }
 
 export function ProjectRemoveDialog({ name, onRemove, onClose, fallbackRef }: {

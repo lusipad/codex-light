@@ -43,8 +43,10 @@ async function rpc(method, params) {
     assert.equal(fs.realpathSync(home), home); assert.equal(options.env.CODEX_HOME, home);
     assert.equal(fs.lstatSync(home).isSymbolicLink(), false);
     assert.equal(params.filePath, configFile, "never mutate any outside config file");
-    assert.ok(params.edits.every(edit => edit.keyPath === "desktop.appshotDestination"
-      && ["automatic", "last-chat", "new-chat"].includes(edit.value) && edit.mergeStrategy === "replace"));
+    assert.ok(params.edits.every(edit => edit.mergeStrategy === "replace" && (
+      (edit.keyPath === "desktop.appshotDestination" && ["automatic", "last-chat", "new-chat"].includes(edit.value))
+      || (edit.keyPath === "desktop.appshotSoundEnabled" && typeof edit.value === "boolean")
+    )));
   }
   const id = ++nextId; let timer;
   try {
@@ -69,16 +71,25 @@ const write = (value, snapshot) => rpc("config/batchWrite", {
   edits: [{ keyPath: "desktop.appshotDestination", value, mergeStrategy: "replace" }],
   filePath: configFile, expectedVersion: user(snapshot).version, reloadUserConfig: true,
 });
-function check(snapshot, destination) {
+const writeSound = (value, snapshot) => rpc("config/batchWrite", {
+  edits: [{ keyPath: "desktop.appshotSoundEnabled", value, mergeStrategy: "replace" }],
+  filePath: configFile, expectedVersion: user(snapshot).version, reloadUserConfig: true,
+});
+function check(snapshot, destination, soundEnabled) {
   const layer = user(snapshot), toml = fs.readFileSync(configFile, "utf8");
   assert.equal(snapshot.config.desktop.appshotDestination, destination, "effective config consumes actual destination");
   assert.equal(layer.config.desktop.appshotDestination, destination, "user layer persists destination");
+  if (soundEnabled !== undefined) {
+    assert.equal(snapshot.config.desktop.appshotSoundEnabled, soundEnabled, "effective config consumes actual soundEnabled");
+    assert.equal(layer.config.desktop.appshotSoundEnabled, soundEnabled, "user layer persists soundEnabled");
+    assert.match(toml, new RegExp(`appshotSoundEnabled\\s*=\\s*${soundEnabled}`));
+  }
   assert.equal(layer.config.developer_instructions, "isolated appshots sentinel");
   assert.equal(snapshot.config.developer_instructions, "isolated appshots sentinel");
   assert.match(toml, /# Appshots probe: preserve this comment/);
   assert.match(toml, /\[desktop\]/);
   assert.match(toml, new RegExp(`appshotDestination\\s*=\\s*"${destination}"`));
-  observations.push({ destination, userFile: layer.name.file, userVersion: layer.version, toml });
+  observations.push({ destination, soundEnabled, userFile: layer.name.file, userVersion: layer.version, toml });
 }
 async function stop() {
   if (!child || exit.observed) return;
@@ -111,6 +122,15 @@ try {
   const afterConflict = await read(); check(afterConflict, "new-chat");
   assert.equal(fs.readFileSync(configFile, "utf8"), beforeConflict, "stale version cannot mutate disk");
   assert.deepEqual(user(afterConflict).config, user(current).config, "stale write preserves all user fields");
+  const beforeSound = current;
+  for (const sound of [false, true]) {
+    assert.equal((await writeSound(sound, current)).status, "ok");
+    current = await read(); check(current, "new-chat", sound);
+  }
+  const beforeSoundConflict = fs.readFileSync(configFile, "utf8");
+  await assert.rejects(() => writeSound(false, beforeSound), /version|conflict|changed/i);
+  const afterSoundConflict = await read(); check(afterSoundConflict, "new-chat", true);
+  assert.equal(fs.readFileSync(configFile, "utf8"), beforeSoundConflict, "stale sound version cannot mutate disk");
   passed = true;
 } catch (error) { failure = String(error?.stack || error); process.exitCode = 1; console.error(error); }
 finally {
@@ -122,4 +142,4 @@ finally {
     versionExitCode: version.status, isolatedHome: home, passed, failure, exit, observations, calls, stderr,
     modelTurns: 0, scope: "isolated real CLI config/layer/version/disk only; not official settingsStore filtering, native registration, UI or account service" }, null, 2));
 }
-if (passed) console.log(`PASS ${version.stdout.trim()}: real isolated Appshots destination automatic/last-chat/new-chat, same-value write, effective/user layer + TOML, stale CAS rejection, sentinel preservation, child exit; zero model turns.`);
+if (passed) console.log(`PASS ${version.stdout.trim()}: real isolated Appshots destination automatic/last-chat/new-chat & soundEnabled false/true, same-value write, effective/user layer + TOML, stale CAS rejection, sentinel preservation, child exit; zero model turns.`);

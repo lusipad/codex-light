@@ -81,7 +81,7 @@ function fixture({ kind = "work", historyFailure = false, restoreFailure = false
       return { data: [] };
     },
   };
-  for (const name of ["LoadingEarlierTurns", "IsStreaming", "ThreadUsage", "ServerGoal", "ActiveThreadId", "ActiveTurnId", "ActiveThreadStatus", "PlanSteps", "TurnDiffFiles", "TurnsCursor", "HasMoreTurns"]) context[`set${name}`] = () => {};
+  for (const name of ["LoadingEarlierTurns", "IsStreaming", "ThreadUsage", "ServerGoal", "ActiveThreadId", "ActiveTurnId", "ActiveThreadStatus", "PlanSteps", "TurnDiffFiles", "TurnsCursor", "HasMoreTurns", "WorkbenchChatSession"]) context[`set${name}`] = () => {};
   vm.createContext(context);
   context.captureThreadExecutionPolicy = vm.runInContext(callback("captureThreadExecutionPolicy"), context);
   context.resolveExecutionContext = vm.runInContext(callback("resolveExecutionContext"), context);

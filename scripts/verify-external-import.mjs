@@ -174,7 +174,11 @@ assert.match(text(reportTree), /已从\s+Claude Code\s+导入/);
 assert.match(text(reportTree), /已读取目标文件（55 字节）/);
 const app = fs.readFileSync("src/App.tsx", "utf8"), parent = fs.readFileSync("src/components/SettingsView.tsx", "utf8");
 assert.ok(app.includes("const externalImportsState = useExternalImports("));
-assert.ok(parent.includes("<ImportSettings state={externalImportsState} cwd={activeWorkspaceRoot} />"));
+assert.match(
+  parent,
+  /<ImportSettings[\s\S]*?state=\{externalImportsState\}[\s\S]*?cwd=\{activeWorkspaceRoot\}[\s\S]*?onOpenHooksSettings=\{[\s\S]*?\}[\s\S]*?\/>/,
+  "SettingsView must wire ImportSettings with state, cwd, and onOpenHooksSettings",
+);
 assert.ok(!parent.includes('[Cursor Rules (${res.path})]'));
 assert.ok(!parent.includes('value: { customPersonaPrompt: merged }'));
 console.log("PASS IM02/IM07 UI: cancelled confirmation/selection never writes; 26.1120 official grouping/labels/empty/retry/history aligned without fake autosync");

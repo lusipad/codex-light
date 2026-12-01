@@ -66,14 +66,18 @@ const models = [
   { id: "b-id", model: "b-wire", displayName: "Model B", defaultReasoningEffort: "medium", supportedReasoningEfforts: ["medium"] },
 ];
 const chosen = [];
-const picker = mount("ModelSelector", { models, selectedModelId: "a-wire", reasoningEffort: "high", serviceTier: "swift", serviceTierAccess: { fast: true, ultrafast: false },
-  fastMode: true, defaultModelSelected: false, open: true, recentOpen: false, onOpenChange(value) { picker.props.open = value; },
+const picker = mount("ModelSelector", { models, selectedModelId: "a-wire", reasoningEffort: "high", serviceTier: null, serviceTierAccess: { fast: true, ultrafast: false },
+  fastMode: false, defaultModelSelected: false, open: true, recentOpen: false, onOpenChange(value) { picker.props.open = value; },
   onSelectModel() {}, onSelectReasoningEffort() {}, onToggleFastMode() {}, onSelectConfiguration: config => chosen.push(config),
 });
 const swift = picker.find(n => n.props.role === "menuitemradio" && text(n).includes("fast"));
-assert.ok(swift); assert.equal(swift.props["aria-checked"], true); swift.props.onClick();
+assert.ok(swift); assert.equal(swift.props["aria-checked"], false); swift.props.onClick();
 assert.equal(chosen.at(-1).serviceTier, "swift", "real tier id must survive selection");
-picker.props.serviceTierAccess = null; picker.render();
+picker.props.serviceTier = "swift"; picker.props.fastMode = true; picker.render();
+const swiftOn = picker.find(n => n.props.role === "menuitemradio" && text(n).includes("fast"));
+assert.equal(swiftOn.props["aria-checked"], true); swiftOn.props.onClick();
+assert.equal(chosen.at(-1).serviceTier, null, "official 26.1120 fast bolt toggles off when clicked again");
+picker.props.serviceTier = "swift"; picker.props.serviceTierAccess = null; picker.render();
 assert.equal(picker.find(n => n.props.role === "menuitemradio" && text(n).includes("fast")).props.disabled, true);
 picker.props.selectionPending = true; picker.props.selectionError = "write rejected"; picker.render();
 assert.ok(picker.find(n => n.props.role === "alert" && text(n).includes("write rejected")));

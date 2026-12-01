@@ -25,6 +25,7 @@ interface UsageDetail {
   outputTokens: number | null;
   reasoningOutputTokens: number | null;
   totalTokens: number | null;
+  cumulativeTotalTokens: number | null;
   contextWindow: number | null;
   remainingPercent: number | null;
   usedPercent: number | null;
@@ -131,28 +132,43 @@ function readUsage(usage: TokenUsageSnapshot | null): UsageDetail {
     outputTokens: null,
     reasoningOutputTokens: null,
     totalTokens: null,
+    cumulativeTotalTokens: null,
     contextWindow: null,
     remainingPercent: null,
     usedPercent: null,
   };
   if (!usage || typeof usage !== "object") return empty;
 
-  // Server snapshots may arrive flat or nested under total/lastTurn objects.
-  const nested = [usage.total, usage.lastTurn, usage.totalTokenUsage, usage.lastTurnTokenUsage].find(
+  // Context window occupancy MUST use `last` (latest API turn/request snapshot),
+  // matching official Codex 26.1120 (`usage.last.totalTokens / modelContextWindow`).
+  // `usage.total` is cumulative across all tool-call roundtrips and only falls back
+  // when no `last` snapshot exists.
+  const lastObj = [usage.last, usage.lastTurn, usage.lastTurnTokenUsage].find(
     (candidate) => candidate && typeof candidate === "object"
   ) as Record<string, any> | undefined;
+  const totalObj = [usage.total, usage.totalTokenUsage].find(
+    (candidate) => candidate && typeof candidate === "object"
+  ) as Record<string, any> | undefined;
+  const nested = lastObj ?? totalObj;
 
-  const inputTokens = firstNumber(usage.inputTokens, nested?.inputTokens);
-  const cachedInputTokens = firstNumber(usage.cachedInputTokens, nested?.cachedInputTokens);
-  const outputTokens = firstNumber(usage.outputTokens, nested?.outputTokens);
-  const reasoningOutputTokens = firstNumber(
-    usage.reasoningOutputTokens,
-    nested?.reasoningOutputTokens
+  const inputTokens = firstNumber(lastObj?.inputTokens, usage.inputTokens, totalObj?.inputTokens);
+  const cachedInputTokens = firstNumber(
+    lastObj?.cachedInputTokens,
+    usage.cachedInputTokens,
+    totalObj?.cachedInputTokens
   );
-  let totalTokens = firstNumber(usage.totalTokens, nested?.totalTokens);
+  const outputTokens = firstNumber(lastObj?.outputTokens, usage.outputTokens, totalObj?.outputTokens);
+  const reasoningOutputTokens = firstNumber(
+    lastObj?.reasoningOutputTokens,
+    usage.reasoningOutputTokens,
+    totalObj?.reasoningOutputTokens
+  );
+  let totalTokens = firstNumber(lastObj?.totalTokens, usage.totalTokens, totalObj?.totalTokens);
   if (totalTokens === null && (inputTokens !== null || outputTokens !== null)) {
     totalTokens = (inputTokens ?? 0) + (outputTokens ?? 0);
   }
+  const cumulativeTotalTokens =
+    lastObj && totalObj ? firstNumber(totalObj.totalTokens) : null;
   const contextWindow = firstNumber(
     usage.modelContextWindow,
     usage.contextWindow,
@@ -160,13 +176,17 @@ function readUsage(usage: TokenUsageSnapshot | null): UsageDetail {
     nested?.contextWindow
   );
 
-  const percentRemaining = firstNumber(usage.percentRemaining, nested?.percentRemaining);
+  const percentRemaining = firstNumber(
+    lastObj?.percentRemaining,
+    usage.percentRemaining,
+    totalObj?.percentRemaining
+  );
   let remainingPercent: number | null =
     percentRemaining === null ? null : clampPercent(percentRemaining);
   let usedPercent: number | null =
     remainingPercent === null ? null : clampPercent(100 - remainingPercent);
 
-  // Fallback: derive the ratio from totalTokens / contextWindow.
+  // Fallback: derive the ratio from current context totalTokens / contextWindow.
   if (usedPercent === null && totalTokens !== null && contextWindow !== null && contextWindow > 0) {
     usedPercent = clampPercent((totalTokens / contextWindow) * 100);
     remainingPercent = clampPercent(100 - usedPercent);
@@ -178,6 +198,7 @@ function readUsage(usage: TokenUsageSnapshot | null): UsageDetail {
     outputTokens,
     reasoningOutputTokens,
     totalTokens,
+    cumulativeTotalTokens,
     contextWindow,
     remainingPercent,
     usedPercent,
@@ -372,10 +393,16 @@ export const TokenUsageMeter: React.FC<TokenUsageMeterProps> = ({
       { label: "缓存输入", value: formatTokenCount(detail.cachedInputTokens) },
       { label: "输出", value: formatTokenCount(detail.outputTokens) },
       { label: "推理输出", value: formatTokenCount(detail.reasoningOutputTokens) },
-      { label: "总计", value: formatTokenCount(detail.totalTokens), emphasis: true },
+      { label: "当前上下文", value: formatTokenCount(detail.totalTokens), emphasis: true },
       { label: "上下文窗口", value: formatTokenCount(detail.contextWindow) },
       { label: "剩余", value: buildRemainingValue(detail) },
     ];
+    if (
+      detail.cumulativeTotalTokens !== null &&
+      detail.cumulativeTotalTokens !== detail.totalTokens
+    ) {
+      rows.push({ label: "会话累计消耗", value: formatTokenCount(detail.cumulativeTotalTokens) });
+    }
 
     return (
       <div className="token-usage-popover" role="group" aria-label="上下文用量">

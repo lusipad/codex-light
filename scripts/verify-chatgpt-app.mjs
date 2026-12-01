@@ -62,6 +62,7 @@ function fixture() {
     chatListScope: "owner-host", chatListScopeRef: { current: "owner-host" },
     setChatHistoryLocation: value => { state.historyLocation = value; },
     activeRoute: "home", activeRouteRef: { current: "home" }, activeThreadId: null, activeThreadIdRef: { current: null },
+    productMode: "codex", voicePreferencesState: { preferences: {}, recordDictation: () => {} },
     threadRequestRef: { current: 2 }, navigationRequestRef: { current: 4 }, homePromptRevisionRef: { current: 5 },
     chatStart: { current: null }, chatSubmission: { current: new Map() }, chatDrafts: state.drafts,
     chatDraftValues: { current: state.drafts }, chatDraftRevisions: { current: new Map() },

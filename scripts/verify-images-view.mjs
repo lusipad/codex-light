@@ -9,8 +9,8 @@ const flush = async () => { for (let i = 0; i < 40; i++) await Promise.resolve()
 const deferred = () => { let resolve, reject; const promise = new Promise((a,b) => { resolve=a; reject=b; }); return { promise, resolve, reject }; };
 class ImagesHistoryRetryError extends Error {}
 export function imagesHarness(listenerError = null) {
-  const contexts = new Map(), effects = [], accesses = [], catalogs = [], histories = [], assets = [], observers = [], saves = [];
-  let context, used, listener, writes = 0, onCommit;
+  const contexts = new Map(), effects = [], accesses = [], catalogs = [], histories = [], assets = [], observers = [], saves = [], generations = [], stops = [], timers = [];
+  let context, used, listener, writes = 0, onCommit, nextTimerId = 1;
   const events = new Map();
   const renderComponent = (type, props) => {
     const before = context, key = `${type.name}:${props?.key ?? "single"}`;
@@ -38,7 +38,7 @@ export function imagesHarness(listenerError = null) {
       ResizeObserver:class {observe(){} disconnect(){}}, getComputedStyle:()=>({getPropertyValue:()=>"1",rowGap:"12px"}),
       requestAnimationFrame:()=>0,cancelAnimationFrame(){},
       document:{body:{},getElementById:()=>null,addEventListener(name,callback){events.set(name,callback);},removeEventListener(name,callback){if(events.get(name)===callback)events.delete(name);}},
-      window:{addEventListener(name,callback){events.set(name,callback);},removeEventListener(name,callback){if(events.get(name)===callback)events.delete(name);},setInterval:()=>1,clearInterval(){},},
+      window:{addEventListener(name,callback){events.set(name,callback);},removeEventListener(name,callback){if(events.get(name)===callback)events.delete(name);},setInterval:()=>1,clearInterval(){},setTimeout:(callback,delay)=>{const id=nextTimerId++;timers.push({id,callback,delay,cleared:false});return id;},clearTimeout:id=>{const item=timers.find(t=>t.id===id);if(item)item.cleared=true;}},
       require:name=>{
         if(name==="react")return React; if(name==="react-dom")return {createPortal:node=>node};
         if(name==="lucide-react")return new Proxy({},{get:(_,key)=>String(key)});
@@ -48,6 +48,10 @@ export function imagesHarness(listenerError = null) {
         if(name==="../imagesData"||name==="./imagesData")return load("src/imagesData.ts");
         if(name==="../imagesAssets")return load("src/imagesAssets.ts");
         if(name==="../imageSave")return {saveDecodedImage:(src,title)=>{const d=deferred();saves.push({src,title,...d});return d.promise;}};
+        if(name==="../imagesGenerate")return {
+          generateImageFromPrompt:input=>{const d=deferred();generations.push({...input,...d});return d.promise;},
+          stopImageGeneration:(access,conversationId,signal)=>{const d=deferred();stops.push({access,conversationId,signal,...d});return d.promise;},
+        };
         if(name==="../imagesClient")return {
           ImagesHistoryRetryError,
           readImagesAccess:signal=>{const d=deferred();accesses.push({signal,...d});return d.promise;},
@@ -61,7 +65,7 @@ export function imagesHarness(listenerError = null) {
       }});return exports;
   };
   const view=load("src/components/ImagesView.tsx");
-  return {accesses,catalogs,histories,assets,observers,events,saves,setCommit(callback){onCommit=callback;},render(){used=new Set();const tree=renderComponent(view.ImagesView,{}); for(const[key,owner]of contexts)if(!used.has(key)){owner.hooks.forEach(h=>h?.cleanup?.());contexts.delete(key);}onCommit?.(tree);while(effects.length)effects.shift()();return tree;},invalidate(){listener();},unmount(){for(const owner of contexts.values())owner.hooks.forEach(h=>h?.cleanup?.());},get writes(){return writes;}};
+  return {accesses,catalogs,histories,assets,observers,events,saves,generations,stops,timers,setCommit(callback){onCommit=callback;},render(){used=new Set();const tree=renderComponent(view.ImagesView,{}); for(const[key,owner]of contexts)if(!used.has(key)){owner.hooks.forEach(h=>h?.cleanup?.());contexts.delete(key);}onCommit?.(tree);while(effects.length)effects.shift()();return tree;},invalidate(){listener();},unmount(){for(const owner of contexts.values())owner.hooks.forEach(h=>h?.cleanup?.());},get writes(){return writes;}};
 }
 const button = (h,label) => { const found=walk(h.render()).find(node=>node.type==="button"&&(node.props["aria-label"]===label||text(node)===label));assert.ok(found,label);return found; };
 const access={available:true,identity:{accountId:"a",userId:"u",generation:1}};
@@ -84,8 +88,9 @@ async function ready(options={}) {const h=imagesHarness();h.render();await flush
 }
 {
   const h=await ready();assert.match(text(h.render()),/真实模板|我的图像/);assert.equal(h.histories[0].cursor,null);
+  assert.equal(button(h,"生成图像").props.disabled,true,"empty draft disables generate button");
   button(h,"真实模板").props.onClick();assert.equal(walk(h.render()).find(node=>node.type==="textarea").props.value,"草稿内容");
-  assert.equal(button(h,"生成图像尚未连接").props.disabled,true);
+  assert.equal(button(h,"生成图像").props.disabled,false,"filled prompt enables generate button");
   const observer=h.observers.find(o=>!o.disconnected);assert.ok(observer);observer.callback([{isIntersecting:true}]);h.render();await flush();assert.equal(h.histories.length,2);assert.equal(h.histories[1].cursor,"next");
   h.histories[1].reject(Error("page unavailable"));await flush();assert.match(text(h.render()),/page unavailable/);assert.ok(walk(h.render()).some(node=>node.props["data-image-history"]==="image"));
   button(h,"重试加载图像").props.onClick();h.render();await flush();h.accesses.at(-1).resolve(access);await flush();h.catalogs.at(-1).resolve(catalog);h.histories.at(-1).resolve(page([{id:"image",output_blocked:true}],"next"));await flush();h.render();
@@ -282,4 +287,137 @@ async function ready(options={}) {const h=imagesHarness();h.render();await flush
   children[0].offsetHeight=20;children[1].offsetHeight=150;observer.callback();assert.equal(children[2].style.gridColumn,"2","prefix assignments remain stable after card resize");assert.equal(children[2].style.transform,"translateY(162px)");
   columns=3;observer.callback();assert.equal(children[2].style.gridColumn,"3");assert.equal(children[2].style.transform,"translateY(0px)");cleanup();assert.equal(observer.disconnected,true);
 }
-console.log("PASS 19E production Images JSX + selectors: independent pending queries, listener gate, readonly draft, layout branches, pagination/error/deny, asset revoke/decode recovery, limited preview/Escape, late results; actual masonry measured shortest column/prefix/resize/cleanup (offline hooks geometry; browser/native separate)");
+{
+  // Real picture_v2 image generation flow: Enter / IME / Shift+Enter, live progress, history sync, tab switch, stop, error draft restore, invalidation abort.
+  const h=await ready({myImagesTabEnabled:true});
+  const textarea=()=>walk(h.render()).find(node=>node.type==="textarea");
+  textarea().props.onChange({target:{value:"鸣人大战佐助"}});
+  // IME composing & Shift+Enter must NOT submit.
+  textarea().props.onKeyDown({key:"Enter",shiftKey:false,nativeEvent:{isComposing:true},preventDefault(){}});
+  textarea().props.onKeyDown({key:"Enter",shiftKey:true,nativeEvent:{isComposing:false},preventDefault(){}});
+  assert.equal(h.generations.length,0,"IME composing and Shift+Enter must not submit generation");
+  // Plain Enter submits.
+  let prevented=false;
+  textarea().props.onKeyDown({key:"Enter",shiftKey:false,nativeEvent:{isComposing:false},preventDefault(){prevented=true;}});
+  assert.equal(prevented,true);
+  assert.equal(h.generations.length,1);
+  assert.equal(h.generations[0].prompt,"鸣人大战佐助");
+  assert.ok(button(h,"停止生成图像"),"active generation switches composer action to Stop");
+  // Server accepts -> clears draft and switches to my_images tab.
+  h.generations[0].onAccepted();
+  h.generations[0].onConversationId("conv-img-1");
+  h.generations[0].onProgress({phase:"generating",label:"正在生成「鸣人大战佐助」…",imageTitle:"鸣人大战佐助"});
+  const activeTree=h.render();
+  assert.equal(walk(activeTree).find(node=>node.type==="textarea").props.value,"","accepted request clears draft");
+  assert.equal(walk(activeTree).filter(node=>node.type==="h2"&&text(node)==="我的图像").length,1,"accepted generation switches to my_images tab");
+  assert.match(text(activeTree),/正在生成「鸣人大战佐助」/);
+  // Complete -> reloads history without blanking view and renders newly indexed image.
+  const historiesBefore=h.histories.length;
+  h.generations[0].resolve({conversationId:"conv-img-1",generatedImageCount:1,imageTitle:"鸣人大战佐助",assistantText:null});
+  await flush();
+  assert.equal(h.histories.length,historiesBefore+1,"completion refreshes images_recent first page");
+  assert.equal(h.histories.at(-1).cursor,null);
+  h.histories.at(-1).resolve(page([{id:"new-gen-1",title:"鸣人大战佐助",url:"https://example.invalid/naruto"},{id:"image",title:"真实图像",url:"https://example.invalid/1"}]));
+  await flush();
+  const doneTree=h.render();
+  assert.ok(walk(doneTree).some(node=>node.props["data-image-history"]==="new-gen-1"),"newly generated image appears in history");
+  assert.match(text(doneTree),/已生成「鸣人大战佐助」/);
+  h.unmount();
+}
+{
+  // Stop button calls real stopImageGeneration once conversationId is known.
+  const h=await ready();
+  walk(h.render()).find(node=>node.type==="textarea").props.onChange({target:{value:"水墨山水画"}});
+  button(h,"生成图像").props.onClick();
+  h.generations[0].onAccepted();
+  h.generations[0].onConversationId("conv-stop-1");
+  h.render();
+  button(h,"停止生成图像").props.onClick();
+  assert.equal(h.stops.length,1);
+  assert.equal(h.stops[0].conversationId,"conv-stop-1");
+  h.stops[0].resolve();
+  await flush();
+  assert.equal(h.generations[0].signal.aborted,true,"confirmed stop aborts stream");
+  assert.match(text(h.render()),/已停止图像生成/);
+  h.unmount();
+}
+{
+  // Non-dispatched error (e.g. challenge unsupported) restores draft and displays honest error without faking an image.
+  const h=await ready();
+  walk(h.render()).find(node=>node.type==="textarea").props.onChange({target:{value:"赛博朋克猫"}});
+  button(h,"生成图像").props.onClick();
+  h.generations[0].reject({code:"requirements_challenge_unsupported",message:"需要环境校验",completionDispatched:false});
+  await flush();
+  const tree=h.render();
+  assert.equal(walk(tree).find(node=>node.type==="textarea").props.value,"赛博朋克猫","non-dispatched failure restores draft");
+  assert.match(text(tree),/需要环境校验/);
+  // Account invalidation aborts in-flight generation cleanly.
+  button(h,"生成图像").props.onClick();
+  const inFlight=h.generations[1];
+  h.invalidate();
+  assert.equal(inFlight.signal.aborted,true,"invalidation aborts active generation");
+  h.unmount();
+}
+{
+  // Text-only / refusal response (0 images created) surfaces honest server text instead of claiming success.
+  const h=await ready();
+  walk(h.render()).find(node=>node.type==="textarea").props.onChange({target:{value:"测试文本回复"}});
+  button(h,"生成图像").props.onClick();
+  h.generations[0].onAccepted();
+  h.generations[0].resolve({conversationId:"conv-refusal",generatedImageCount:0,imageTitle:null,assistantText:"无法按此要求生成图像，请修改描述。"});
+  await flush();
+  h.histories.at(-1).resolve(page([{id:"image",title:"真实图像",url:"https://example.invalid/1"}]));
+  await flush();
+  assert.match(text(h.render()),/无法按此要求生成图像/);
+  h.unmount();
+}
+{
+  // Direct unit test of production src/imagesGenerate.ts: verifies system_hints:["picture_v2"], non-work model selection, SSE delta/image_asset_pointer inspection, and stop forwarding.
+  const submitted=[], stopped=[];
+  const genModules=new Map();
+  const loadGen=file=>{
+    if(genModules.has(file))return genModules.get(file);
+    const exports={};genModules.set(file,exports);
+    vm.runInNewContext(compile(file),{exports,AbortController,Map,Set,JSON,Number,Error,Date,Intl,crypto:{randomUUID:()=>"uuid-img-1"},
+      require:name=>{
+        if(name==="./chatgptMessages")return loadGen("src/chatgptMessages.ts");
+        if(name==="./chatgptStreamState")return loadGen("src/chatgptStreamState.ts");
+        if(name==="./workModelCatalog")return {
+          readWorkModelCatalog:async()=>({defaultModelSlug:"gpt-5-work",modelConfigBySlug:{"gpt-5-work":{isWorkModeModel:true},"gpt-4o":{isWorkModeModel:false}},options:[{slug:"gpt-4o",thinkingEffort:null,isAvailable:true}],internalOptions:[],chatAlphaOptions:[],categories:[],versionOptions:[],sliderSettings:[],defaultThinkingEffortByModelSlug:{},disabledVersionSlugs:[]}),
+          selectWorkHomeModel:()=>({selection:{slug:"gpt-5-work",thinkingEffort:null},isWorkModel:true,hasExplicitSelection:false}),
+        };
+        if(name==="./chatgptTextClient")return {
+          submitChatgptText:async req=>{
+            submitted.push(req);
+            req.onResponseAccepted?.(200);
+            req.onFrame({event:"message",data:JSON.stringify({conversation_id:"conv-live-1",message:{id:"m-tool",author:{role:"assistant"},recipient:"image_gen.text2im",metadata:{image_gen_title:"鸣人大战佐助"},content:{content_type:"text",parts:["{}" ]}}})});
+            req.onFrame({event:"message",data:JSON.stringify({conversation_id:"conv-live-1",message:{id:"m-img",author:{role:"tool",name:"image_gen.text2im"},recipient:"all",metadata:{image_gen_title:"鸣人大战佐助"},content:{content_type:"multimodal_text",parts:[{content_type:"image_asset_pointer",asset_pointer:"sediment://file_123"}]}}})});
+            req.onFrame({event:"",data:"[DONE]"});
+            return {requestId:"req-1",identity:req.identity,status:"transport-complete",eventCount:3,completionDispatched:true};
+          },
+          stopChatgptText:async(identity,conversationId,signal)=>{stopped.push({identity,conversationId,signal});},
+        };
+        throw Error(`unexpected require ${name}`);
+      }});
+    return exports;
+  };
+  const mod=loadGen("src/imagesGenerate.ts");
+  const phases=[]; let convId=null, acceptedCount=0;
+  const result=await mod.generateImageFromPrompt({
+    access, prompt:"生成一个鸣人大战佐助的图", signal:new AbortController().signal,
+    onAccepted:()=>{acceptedCount++;}, onConversationId:id=>{convId=id;}, onProgress:p=>phases.push(p.phase),
+  });
+  assert.equal(submitted.length,1);
+  assert.deepEqual([...submitted[0].body.system_hints],["picture_v2"],"must submit official picture_v2 hint");
+  assert.equal(submitted[0].body.model,"gpt-4o","must pick non-work ChatGPT model instead of work-only model");
+  assert.equal(submitted[0].body.parent_message_id,"client-created-root");
+  assert.equal(acceptedCount,1);
+  assert.equal(convId,"conv-live-1");
+  assert.deepEqual(phases,["preparing","accepted","generating","finalizing"]);
+  assert.equal(result.conversationId,"conv-live-1");
+  assert.equal(result.generatedImageCount,1);
+  assert.equal(result.imageTitle,"鸣人大战佐助");
+  await mod.stopImageGeneration(access,"conv-live-1",new AbortController().signal);
+  assert.equal(stopped.length,1);assert.equal(stopped[0].conversationId,"conv-live-1");
+}
+console.log("PASS 19E production Images JSX + picture_v2 generation + selectors: independent pending queries, listener gate, real picture_v2 submit/progress/stop/history-sync/draft-restore, layout branches, pagination/error/deny, asset revoke/decode recovery, limited preview/Escape, late results; actual masonry measured shortest column/prefix/resize/cleanup (offline hooks geometry; browser/native separate)");

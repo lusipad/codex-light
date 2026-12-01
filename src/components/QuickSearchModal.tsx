@@ -47,6 +47,7 @@ export interface QuickSearchModalProps {
   onNavigateSettings: (slug: SettingsSectionSlug) => void;
   onNavigateRoute: (route: MainViewRoute) => void;
   onStartNewChat: () => void;
+  onOpenFolder?: () => void;
   onTriggerCommand: (cmd: string) => void;
   onSelectSlashCommand: (command: SlashCommand) => void;
 }
@@ -326,9 +327,11 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
   onNavigateSettings,
   onNavigateRoute,
   onStartNewChat,
+  onOpenFolder,
   onTriggerCommand,
   onSelectSlashCommand,
 }) => {
+  const [rootSubTab, setRootSubTab] = useState<"all" | "actions" | "space">("all");
   const [modeOverride, setModeOverride] = useState<{
     open: boolean;
     modeProp: "root" | "chats" | "files";
@@ -985,9 +988,9 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
       },
       {
         slug: "worktrees",
-        title: "工作树策略 (Worktrees Strategy)",
-        subtitle: "独立实验工作区保留天数与依赖缓存共享软链",
-        keywords: "工作树 隔离 worktree retention cache",
+        title: "Worktrees",
+        subtitle: "管理项目的独立工作副本",
+        keywords: "工作树 隔离 worktrees retention cache 根目录 快照 远程更新 自动删除 代码仓库规则 托管 保留",
       },
       {
         slug: "appshots",
@@ -1021,9 +1024,15 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
       },
       {
         slug: "connections",
-        title: "连接与 MCP 服务 (Connections & MCP)",
+        title: "连接 (Connections)",
+        subtitle: "管理 SSH、WSL 远程连接与本机远程控制",
+        keywords: "connections remote ssh wsl control keep awake 连接 远程 设备 电脑 唤醒",
+      },
+      {
+        slug: "mcp-settings",
+        title: "MCP 服务器 (MCP Servers)",
         subtitle: "管理 MCP 服务器连接、运行状态与作用域配置",
-        keywords: "connections mcp servers 连接 服务器 工具",
+        keywords: "mcp servers plugins tools 服务器 工具 集成",
       },
       {
         slug: "plugins-settings",
@@ -1293,15 +1302,62 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
   };
 
   if (!open) return null;
+  const displayItems: SearchResultItem[] = (() => {
+    if (mode !== "root") return items;
+    const withFolder = (() => {
+      if (!onOpenFolder) return items;
+      const lowerQ = trimmedQuery.toLowerCase();
+      if (lowerQ && !"打开文件夹 open folder".includes(lowerQ)) return items;
+      const openFolderItem: SearchResultItem = {
+        id: "act-open-folder",
+        category: "action",
+        section: "快捷操作",
+        title: "打开文件夹",
+        subtitle: "选择或添加本地工作区目录",
+        shortcut: "Ctrl+O",
+        icon: <Folder size={14} />,
+        onSelect: () => {
+          onOpenFolder();
+          onClose();
+        },
+      };
+      const newChatIdx = items.findIndex((entry) => entry.id === "act-new-chat");
+      if (newChatIdx >= 0) {
+        return [...items.slice(0, newChatIdx + 1), openFolderItem, ...items.slice(newChatIdx + 1)];
+      }
+      return [openFolderItem, ...items];
+    })();
+    if (rootSubTab === "actions") {
+      return withFolder.filter((entry) => entry.category === "action" || entry.category === "setting" || entry.category === "skill");
+    }
+    if (rootSubTab === "space") {
+      const spaceLink: SearchResultItem = {
+        id: "act-open-space",
+        category: "action",
+        section: "空间",
+        title: "打开空间（资料库）",
+        subtitle: "浏览工作区文件、文档与生成资产",
+        icon: <BookOpen size={14} />,
+        onSelect: () => {
+          onNavigateRoute("library");
+          onClose();
+        },
+      };
+      const fileHits = withFolder.filter((entry) => entry.category === "file");
+      return [spaceLink, ...fileHits];
+    }
+    return withFolder;
+  })();
+  const effectiveSelectedIndex = displayItems.length === 0 ? -1 : Math.min(Math.max(selectedIndex, 0), displayItems.length - 1);
   const recentLoading = !!recentRequest && isTauriRuntime() && !recentLookup;
-  const loading = recentRequest ? recentLoading && items.length === 0
+  const loading = recentRequest ? recentLoading && displayItems.length === 0
     : pathQuery ? !!pathRequest && isTauriRuntime() && !pathLookup
     : mode === "chats" ? chatLoading
     : mode === "files" ? fileRoots.length > 0 && remoteLoading
     : remoteLoading;
   const defaultScopeLabel = workspaceLabel || (projectRoots.length === 1
     ? `文件夹：${baseNameFsPath(projectRoots[0]) || projectRoots[0]}` : "文件夹");
-  const activeOptionId = selectedIndex >= 0 && items[selectedIndex] ? `quick-search-option-${selectedIndex}` : undefined;
+  const activeOptionId = effectiveSelectedIndex >= 0 && displayItems[effectiveSelectedIndex] ? `quick-search-option-${effectiveSelectedIndex}` : undefined;
 
   return (<>
     <div className="quick-search-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) dismiss(); }}>
@@ -1312,7 +1368,14 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
         aria-label="命令菜单"
         aria-description="搜索命令和过往对话记录。"
         onClick={(e) => e.stopPropagation()}
-        onKeyDown={handleKeyDown}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" && !e.nativeEvent.isComposing && e.keyCode !== 229 && mode === "root" && displayItems[effectiveSelectedIndex]) {
+            e.preventDefault();
+            displayItems[effectiveSelectedIndex].onSelect();
+            return;
+          }
+          handleKeyDown(e);
+        }}
       >
         <div className="quick-search-input-wrap">
           <Search size={16} className="quick-search-icon" />
@@ -1321,7 +1384,7 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
             type="text"
             role="combobox"
             aria-autocomplete="list"
-            aria-expanded={items.length > 0}
+            aria-expanded={displayItems.length > 0}
             aria-controls="quick-search-results"
             aria-activedescendant={activeOptionId}
             className="quick-search-input"
@@ -1400,61 +1463,6 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
         </div>
 
         <div
-          role="tablist"
-          aria-label="搜索模式"
-          style={{
-            display: "flex",
-            alignItems: "center",
-            gap: "4px",
-            padding: "6px 12px",
-            borderBottom: "1px solid var(--border-subtle)",
-            background: "var(--bg-secondary)",
-          }}
-        >
-          {([
-            { id: "root", label: "全部", title: "命令与全局搜索 (Ctrl+K)" },
-            { id: "chats", label: "聊天", title: "搜索聊天" },
-            { id: "files", label: "文件", title: "搜索文件 (Ctrl+P)" },
-          ] as const).map((tab) => {
-            const active = mode === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                role="tab"
-                tabIndex={-1}
-                aria-selected={active}
-                title={tab.title}
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={() => {
-                  setScopeMenuOpen(false);
-                  if (tab.id === "root") {
-                    switchToRoot();
-                  } else if (tab.id === "chats") {
-                    onSearchChats();
-                  } else {
-                    onSearchFiles();
-                  }
-                  inputRef.current?.focus();
-                }}
-                style={{
-                  border: 0,
-                  borderRadius: "6px",
-                  padding: "3px 10px",
-                  fontSize: "calc(12px * var(--font-ui-scale, 1))",
-                  fontWeight: active ? 600 : 400,
-                  background: active ? "var(--bg-hover)" : "transparent",
-                  color: active ? "var(--text-primary)" : "var(--text-secondary)",
-                  cursor: "pointer",
-                }}
-              >
-                {tab.label}
-              </button>
-            );
-          })}
-        </div>
-
-        <div
           id="quick-search-results"
           role="listbox"
           aria-label={mode === "files" ? "文件搜索结果" : mode === "chats" ? "聊天搜索结果" : "命令菜单结果"}
@@ -1469,7 +1477,7 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
               {recentLoading ? "正在加载最近文件…" : pathQuery ? "正在检查文件…" : mode === "files" ? "正在搜索文件…" : "正在搜索会话…"}
             </div>
           )}
-          {items.length === 0 ? (
+          {displayItems.length === 0 ? (
             emptyChat ? (
               <div className="quick-search-empty-chat">
                 <span>创建聊天即可开始！</span>
@@ -1489,10 +1497,10 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
               </div>
             )
           ) : (
-            items.map((item, index) => {
+            displayItems.map((item, index) => {
               const chatRow = mode === "chats" && item.category === "thread";
               const showSectionHeader =
-                index === 0 || items[index - 1].section !== item.section;
+                index === 0 || displayItems[index - 1].section !== item.section;
               return (
                 <React.Fragment key={item.id}>
                   {showSectionHeader && (
@@ -1503,9 +1511,9 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
                   <div
                     id={`quick-search-option-${index}`}
                     role="option"
-                    aria-selected={index === selectedIndex}
+                    aria-selected={index === effectiveSelectedIndex}
                     className={`quick-search-row${chatRow ? " quick-search-chat-row" : ""} ${
-                      index === selectedIndex ? "active" : ""
+                      index === effectiveSelectedIndex ? "active" : ""
                     }`}
                     data-search-index={index}
                     onClick={item.onSelect}
@@ -1532,6 +1540,53 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
               );
             })
           )}
+        </div>
+
+        <div
+          role="tablist"
+          aria-label="搜索模式"
+          className="quick-search-footer-tabs"
+        >
+          {([
+            { id: "all", label: "全部", title: "命令与全局搜索 (Ctrl+K)" },
+            { id: "actions", label: "操作", title: "快捷操作与命令" },
+            { id: "chats", label: "聊天", title: "搜索聊天" },
+            { id: "space", label: "空间", title: "搜索空间与资料库" },
+            { id: "files", label: "文件", title: "搜索文件 (Ctrl+P)" },
+          ] as const).map((tab) => {
+            const active = tab.id === "chats"
+              ? mode === "chats"
+              : tab.id === "files"
+                ? mode === "files"
+                : mode === "root" && rootSubTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                tabIndex={-1}
+                aria-selected={active}
+                title={tab.title}
+                className={`quick-search-footer-tab ${active ? "active" : ""}`}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => {
+                  setScopeMenuOpen(false);
+                  if (tab.id === "all" || tab.id === "actions" || tab.id === "space") {
+                    setRootSubTab(tab.id);
+                    switchToRoot();
+                  } else if (tab.id === "chats") {
+                    onSearchChats();
+                  } else {
+                    onSearchFiles();
+                  }
+                  setSelectedIndex(0);
+                  inputRef.current?.focus();
+                }}
+              >
+                {tab.label}
+              </button>
+            );
+          })}
         </div>
       </div>
     </div>

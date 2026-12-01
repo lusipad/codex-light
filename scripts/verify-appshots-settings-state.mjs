@@ -11,12 +11,13 @@ const source = ts.transpileModule(fs.readFileSync("src/useAppshotsSettings.ts", 
 }).outputText;
 
 function fixture(options = {}) {
-  let active, unmounted = false, unmountStateWrites = 0;
+  let active, unmounted = false, unmountStateWrites = 0, cacheInvalidations = 0, entryRetries = 0;
   const calls = [], errors = [], listeners = new Map(), plans = new Map();
   const backend = { enabled: true, miniFeature: null, identity: clone(identity),
     snapshot: { identity: clone(identity), configuredHotkey: "DoubleAlt", configuredHotkeyDefaulted: false,
       eligible: true, ownerState: "active", supported: true, registration: "ready",
-      destination: "automatic", destinationDefaulted: true }, ...options };
+      destination: "automatic", destinationDefaulted: true,
+      soundEnabled: true, soundEnabledDefaulted: true }, ...options };
   const react = {
     useRef(value) { const run = active, index = run.cursor++; return run.slots[index] ??= { current: value }; },
     useState(value) {
@@ -53,8 +54,11 @@ function fixture(options = {}) {
           return () => set.delete(callback);
         },
       };
-      if (name === "./appshotsAccess") return { readLocalAppshotsAccess: signal => invoke("access", [], signal,
-        () => ({ identity: clone(backend.identity), enabled: backend.enabled, miniFeature: backend.miniFeature })) };
+      if (name === "./appshotsAccess") return {
+        invalidateLocalAppshotsAccessCache: () => { cacheInvalidations++; },
+        readLocalAppshotsAccess: (signal, platform, opts) => invoke("access", [platform, opts ?? null], signal,
+          () => ({ identity: clone(backend.identity), enabled: backend.enabled, miniFeature: backend.miniFeature })),
+      };
       if (name === "./appshotsSettings") return {
         readAppshotsDestination: (id, signal) => invoke("readDestination", [id], signal, () => clone(backend.snapshot)),
         readAppshotsSettings: (id, signal) => invoke("readSettings", [id], signal, () => clone(backend.snapshot)),
@@ -65,12 +69,17 @@ function fixture(options = {}) {
           backend.snapshot.destination = value;
           return { effective: clone(backend.snapshot), overridden: false };
         }),
+        writeAppshotsSoundEnabled: (id, value, signal) => invoke("writeSound", [id, value], signal, () => {
+          backend.snapshot.soundEnabled = value;
+          backend.snapshot.soundEnabledDefaulted = false;
+          return { effective: clone(backend.snapshot), overridden: false };
+        }),
       };
       throw Error(`Unexpected settings controller import ${name}`);
     },
   });
   const run = { cursor: 0, slots: [], effects: [], dirty: true, result: null,
-    props: { scope: "account:7", connected: true, onError: message => errors.push(message) } };
+    props: { scope: "account:7", connected: true, onError: message => errors.push(message), onRetryEntry: () => { entryRetries++; } } };
   function render() {
     if (unmounted) return run.result;
     for (let guard = 0; run.dirty; guard++) {
@@ -87,6 +96,8 @@ function fixture(options = {}) {
     backend, calls, errors, flush,
     get view() { return render(); },
     get unmountStateWrites() { return unmountStateWrites; },
+    get cacheInvalidations() { return cacheInvalidations; },
+    get entryRetries() { return entryRetries; },
     plan(name, callback) { const queue = plans.get(name) ?? []; queue.push(callback); plans.set(name, queue); },
     count: name => calls.filter(call => call.name === name).length,
     values: name => calls.filter(call => call.name === name).map(call => call.args[1]),
@@ -119,7 +130,9 @@ for (const enabled of [null, false]) {
   await f.flush();
   assert.equal(f.view.available, true);
   assert.equal(f.count("access"), 2);
-  assert.equal(f.count("setHotkey") + f.count("writeDestination"), 0, "read retry never writes settings");
+  assert.equal(f.cacheInvalidations, 1, "retry invalidates cached bootstrap before reloading");
+  assert.equal(f.entryRetries, 1, "retry also notifies entry owner recovery callback");
+  assert.equal(f.count("setHotkey") + f.count("writeDestination") + f.count("writeSound"), 0, "read retry never writes settings");
   f.unmount();
 }
 const ready = fixture(); await ready.flush(); assert.equal(ready.view.available, true);
@@ -348,4 +361,122 @@ for (const replacement of ["scope", "unmount"]) {
   assert.equal(original.unmountStateWrites, 0); assert.equal(current.unmountStateWrites, 0);
 }
 console.log("PASS host destination-change notification refreshes replacement scope and remounted controller read-only");
+
+{
+  const s = fixture(); await s.flush();
+  assert.equal(s.view.soundEnabled, true);
+  assert.equal(s.view.soundPending, false);
+  assert.equal(s.view.soundError, null);
+  const pendingWrite = deferred();
+  s.plan("writeSound", () => pendingWrite.promise);
+  s.view.onSoundEnabledChange(false); await s.flush();
+  assert.equal(s.view.soundPending, true);
+  assert.equal(s.view.soundEnabled, false);
+  // Single-flight while pending: second click is ignored.
+  s.view.onSoundEnabledChange(true); await s.flush();
+  assert.equal(s.count("writeSound"), 1);
+  s.backend.snapshot.soundEnabled = false;
+  pendingWrite.resolve({ effective: clone(s.backend.snapshot), overridden: false });
+  await s.flush();
+  assert.equal(s.view.soundPending, false);
+  assert.equal(s.view.soundEnabled, false);
+  assert.equal(s.view.soundError, null);
+
+  // Write failure rolls back to last confirmed soundEnabled and surfaces inline error + toast without replaying.
+  s.plan("writeSound", async () => { throw Error("sound CAS failed"); });
+  s.view.onSoundEnabledChange(true); await s.flush();
+  assert.equal(s.count("writeSound"), 2);
+  assert.equal(s.view.soundEnabled, false);
+  assert.equal(s.view.soundPending, false);
+  assert.match(s.view.soundError, /无法保存应用快照音效设置/);
+  assert.ok(s.errors.some(msg => /无法保存应用快照音效设置/.test(msg)));
+
+  // Subsequent successful write clears inline error.
+  s.view.onSoundEnabledChange(true); await s.flush();
+  assert.equal(s.view.soundEnabled, true);
+  assert.equal(s.view.soundError, null);
+  s.unmount();
+
+  // Destination + sound writes share CAS queue and preserve independent state.
+  const queued = fixture(); await queued.flush();
+  const destWait = deferred(), soundWait = deferred();
+  queued.plan("writeDestination", () => destWait.promise);
+  queued.plan("writeSound", () => soundWait.promise);
+  queued.view.onDestinationChange("new-chat");
+  queued.view.onSoundEnabledChange(false);
+  await queued.flush();
+  assert.equal(queued.count("writeDestination"), 1);
+  assert.equal(queued.count("writeSound"), 0, "sound CAS write waits behind in-flight destination write");
+  queued.backend.snapshot.destination = "new-chat";
+  destWait.resolve({ effective: clone(queued.backend.snapshot), overridden: false });
+  await queued.flush();
+  assert.equal(queued.count("writeSound"), 1);
+  queued.backend.snapshot.soundEnabled = false;
+  soundWait.resolve({ effective: clone(queued.backend.snapshot), overridden: false });
+  await queued.flush();
+  assert.equal(queued.view.destination, "new-chat");
+  assert.equal(queued.view.soundEnabled, false);
+  queued.unmount();
+
+  // Unmount during pending sound write aborts cleanly with zero post-unmount state writes.
+  const aborted = fixture(); await aborted.flush();
+  const inFlight = deferred();
+  aborted.plan("writeSound", () => inFlight.promise);
+  aborted.view.onSoundEnabledChange(false); await aborted.flush();
+  const req = aborted.calls.findLast(call => call.name === "writeSound");
+  assert.ok(req);
+  aborted.unmount();
+  assert.equal(req.signal.aborted, true);
+  inFlight.resolve({ effective: clone(aborted.backend.snapshot), overridden: false });
+  await aborted.flush();
+  assert.equal(aborted.unmountStateWrites, 0);
+
+  // chatgpt-service:invalidated clears access cache; unavailable ownerState/eligible exposes onRetry -> onRetryEntry.
+  const inv = fixture(); await inv.flush();
+  inv.emit("chatgpt-service:invalidated", 9);
+  assert.ok(inv.cacheInvalidations >= 1);
+  inv.unmount();
+
+  for (const patch of [{ ownerState: "unavailable" }, { eligible: false }]) {
+    const blocked = fixture();
+    Object.assign(blocked.backend.snapshot, patch);
+    await blocked.flush();
+    assert.equal(blocked.view.available, false);
+    assert.equal(typeof blocked.view.onRetry, "function");
+    blocked.backend.snapshot.ownerState = "active";
+    blocked.backend.snapshot.eligible = true;
+    blocked.view.onRetry();
+    await blocked.flush();
+    assert.equal(blocked.cacheInvalidations, 1);
+    assert.equal(blocked.entryRetries, 1);
+    assert.equal(blocked.view.available, true);
+    blocked.unmount();
+  }
+
+  // Startup race: initial read observes unavailable owner ("原生应用快照功能尚未就绪。"),
+  // then host emits appshots:entry state -> reload transitions cleanly to available=true using preferCachedBootstrap.
+  const startup = fixture();
+  startup.backend.snapshot.ownerState = "unavailable";
+  startup.backend.snapshot.eligible = null;
+  startup.backend.snapshot.supported = null;
+  startup.backend.snapshot.registration = "none";
+  await startup.flush();
+  assert.equal(startup.view.available, false);
+  assert.equal(startup.view.unavailableMessage, "原生应用快照功能尚未就绪。");
+  assert.deepEqual(startup.calls.find(c => c.name === "access").args[1], { preferCachedBootstrap: true },
+    "settings reload uses preferCachedBootstrap so settings open instantly once entry cached bootstrap");
+  startup.backend.snapshot.ownerState = "active";
+  startup.backend.snapshot.eligible = true;
+  startup.backend.snapshot.supported = true;
+  startup.backend.snapshot.registration = "ready";
+  startup.emit("appshots:entry", { type: "state", supported: true, registration: "ready" });
+  await startup.flush();
+  assert.equal(startup.view.available, true, "appshots:entry state event recovers settings from unavailable owner");
+  assert.equal(startup.view.configuredHotkey, "DoubleAlt");
+  assert.equal(startup.view.soundEnabled, true);
+  assert.equal(startup.count("setHotkey") + startup.count("writeDestination") + startup.count("writeSound"), 0,
+    "startup state recovery is read-only");
+  startup.unmount();
+}
+console.log("PASS sound toggle CAS serialization/rollback/abort + retry cache invalidation & entry recovery + startup state race recovery");
 console.log("Appshots settings state checks passed (production hook with isolated mocked controller dependencies; no native/service/IME verification).");

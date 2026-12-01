@@ -1,0 +1,102 @@
+/* ── ThreadHeaderToolbar (Official Codex 26.1120 46px bar, uniform 28x28px circular ghost controls) ── */
+
+.thread-header-toolbar {
+  --thread-header-toolbar-height: 46px;
+  --thread-header-btn-size: 28px;
+  --thread-header-icon-size: 16px;
+  --thread-header-action-gap: 6px;
+
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--thread-header-action-gap);
+  height: var(--thread-header-btn-size);
+  min-height: var(--thread-header-btn-size);
+  flex: 0 0 auto;
+  -webkit-app-region: no-drag;
+}
+
+.thread-header-tool-slot {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  -webkit-app-region: no-drag;
+}
+
+.thread-header-toolbar .thread-header-tool-btn,
+.thread-header-toolbar .thread-actions-trigger.thread-header-tool-btn,
+.thread-header-toolbar .window-chrome-icon-btn.thread-header-tool-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--thread-header-btn-size);
+  min-width: var(--thread-header-btn-size);
+  height: var(--thread-header-btn-size);
+  padding: 0;
+  border: 0;
+  border-radius: 9999px;
+  background: transparent;
+  color: var(--text-secondary);
+  line-height: 1;
+  cursor: pointer;
+  flex: 0 0 auto;
+  user-select: none;
+  -webkit-app-region: no-drag;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.thread-header-toolbar .thread-header-tool-btn > svg,
+.thread-header-toolbar .thread-header-tool-btn .thread-actions-trigger-content > svg {
+  width: var(--thread-header-icon-size);
+  height: var(--thread-header-icon-size);
+  flex: 0 0 auto;
+  display: block;
+}
+
+.thread-header-toolbar .thread-header-tool-btn:hover:not(:disabled),
+.thread-header-toolbar .thread-actions-trigger.thread-header-tool-btn:hover:not(:disabled),
+.thread-header-toolbar .window-chrome-icon-btn.thread-header-tool-btn:hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.thread-header-toolbar .thread-header-tool-btn.is-active,
+.thread-header-toolbar .thread-header-tool-btn.active,
+.thread-header-toolbar .thread-header-tool-btn[aria-pressed="true"],
+.thread-header-toolbar .thread-header-tool-btn[aria-expanded="true"],
+.thread-header-toolbar .thread-actions-trigger.thread-header-tool-btn.is-open,
+.thread-header-toolbar .window-chrome-icon-btn.thread-header-tool-btn.active {
+  background: rgba(255, 255, 255, 0.09);
+  color: var(--text-primary);
+}
+
+[data-theme="light"] .thread-header-toolbar .thread-header-tool-btn.is-active,
+[data-theme="light"] .thread-header-toolbar .thread-header-tool-btn.active,
+[data-theme="light"] .thread-header-toolbar .thread-header-tool-btn[aria-pressed="true"],
+[data-theme="light"] .thread-header-toolbar .thread-header-tool-btn[aria-expanded="true"],
+[data-theme="light"] .thread-header-toolbar .thread-actions-trigger.thread-header-tool-btn.is-open,
+[data-theme="light"] .thread-header-toolbar .window-chrome-icon-btn.thread-header-tool-btn.active {
+  background: rgba(26, 28, 31, 0.08);
+  color: var(--text-primary);
+}
+
+.thread-header-toolbar .thread-header-tool-btn:focus:not(:focus-visible),
+.thread-header-toolbar .thread-actions-trigger.thread-header-tool-btn:focus:not(:focus-visible),
+.thread-header-toolbar .window-chrome-icon-btn.thread-header-tool-btn:focus:not(:focus-visible) {
+  outline: none;
+}
+
+.thread-header-toolbar .thread-header-tool-btn:focus-visible,
+.thread-header-toolbar .thread-actions-trigger.thread-header-tool-btn:focus-visible,
+.thread-header-toolbar .window-chrome-icon-btn.thread-header-tool-btn:focus-visible {
+  outline: 2px solid var(--accent-blue);
+  outline-offset: 1px;
+}
+
+.thread-header-toolbar .thread-header-tool-btn:disabled,
+.thread-header-toolbar .thread-actions-trigger.thread-header-tool-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}

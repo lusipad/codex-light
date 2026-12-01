@@ -103,16 +103,22 @@ pub(crate) fn read_destination(response: &Value) -> Result<Destination, String> 
     read_destination_setting(response).map(|(destination, _)| destination)
 }
 
-pub(crate) fn read_destination_setting(response: &Value) -> Result<(Destination, bool), String> {
+fn read_desktop_object(
+    response: &Value,
+) -> Result<Option<&serde_json::Map<String, Value>>, String> {
     let config = response
         .get("config")
         .and_then(Value::as_object)
         .ok_or("尚未读取应用快照宿主配置。")?;
-    let desktop = match config.get("desktop") {
-        None | Some(Value::Null) => None,
-        Some(Value::Object(value)) => Some(value),
-        _ => return Err("应用快照桌面配置格式无效。".into()),
-    };
+    match config.get("desktop") {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::Object(value)) => Ok(Some(value)),
+        _ => Err("应用快照桌面配置格式无效。".into()),
+    }
+}
+
+pub(crate) fn read_destination_setting(response: &Value) -> Result<(Destination, bool), String> {
+    let desktop = read_desktop_object(response)?;
     match desktop.and_then(|values| values.get("appshotDestination")) {
         Some(Value::String(value)) if value == "automatic" => Ok((Destination::Automatic, false)),
         Some(Value::String(value)) if value == "last-chat" => Ok((Destination::LastChat, false)),
@@ -120,6 +126,16 @@ pub(crate) fn read_destination_setting(response: &Value) -> Result<(Destination,
         // The official settings store drops enum-invalid fields, then reads
         // the registry default. This projection never rewrites the raw config.
         _ => Ok((Destination::Automatic, true)),
+    }
+}
+
+pub(crate) fn read_sound_enabled_setting(response: &Value) -> Result<(bool, bool), String> {
+    let desktop = read_desktop_object(response)?;
+    match desktop.and_then(|values| values.get("appshotSoundEnabled")) {
+        Some(Value::Bool(value)) => Ok((*value, false)),
+        // Missing or non-boolean fields project to the official schema default
+        // (`true`) without ever mutating the raw config on disk.
+        _ => Ok((true, true)),
     }
 }
 
@@ -408,5 +424,61 @@ mod tests {
             assert!(read_destination_setting(&json!({"config":{"desktop":bad_parent}})).is_err());
         }
         assert!(read_destination_setting(&json!({"config":null})).is_err());
+    }
+
+    #[test]
+    fn appshots_sound_enabled_setting_defaults_and_preserves_invalid_values() {
+        assert_eq!(
+            read_sound_enabled_setting(&json!({"config":{}})).unwrap(),
+            (true, true)
+        );
+        assert_eq!(
+            read_sound_enabled_setting(&json!({"config":{"desktop":null}})).unwrap(),
+            (true, true)
+        );
+        assert_eq!(
+            read_sound_enabled_setting(&json!({"config":{"desktop":{}}})).unwrap(),
+            (true, true)
+        );
+        assert_eq!(
+            read_sound_enabled_setting(&json!({"config":{"desktop":{"appshotSoundEnabled":true}}}))
+                .unwrap(),
+            (true, false)
+        );
+        assert_eq!(
+            read_sound_enabled_setting(
+                &json!({"config":{"desktop":{"appshotSoundEnabled":false}}})
+            )
+            .unwrap(),
+            (false, false)
+        );
+
+        let path = std::env::temp_dir().join(format!(
+            "appshots-sound-enabled-{}.json",
+            uuid::Uuid::new_v4()
+        ));
+        for raw in [
+            json!(null),
+            json!("false"),
+            json!(0),
+            json!([]),
+            json!({"enabled":false}),
+        ] {
+            let response =
+                json!({"config":{"desktop":{"appshotSoundEnabled":raw,"unrelated":7}}});
+            let original = response.clone();
+            let bytes = serde_json::to_vec(&response).unwrap();
+            fs::write(&path, &bytes).unwrap();
+            assert_eq!(read_sound_enabled_setting(&response).unwrap(), (true, true));
+            assert_eq!(response, original);
+            assert_eq!(fs::read(&path).unwrap(), bytes);
+        }
+        fs::remove_file(path).unwrap();
+
+        for bad_parent in [json!(false), json!("unknown"), json!([])] {
+            assert!(read_sound_enabled_setting(&json!({"config":{"desktop":bad_parent}})).is_err());
+        }
+        assert!(read_sound_enabled_setting(&json!({"config":null})).is_err());
+        assert!(read_sound_enabled_setting(&json!({"appshotSoundEnabled":false})).is_err());
     }
 }

@@ -39,7 +39,7 @@ async function readPets() {
 
 export function usePetPreferences() {
   const [preferences, setPreferences] = useState<PetPreferences>({
-    selectedAvatarId: null, petSize: 112, petVisibility: "always-visible",
+    selectedAvatarId: null, petSize: 112, petVisibility: "on-demand",
   });
   const [pets, setPets] = useState<InstalledPetItem[]>([]);
   const [ready, setReady] = useState(false);

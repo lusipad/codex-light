@@ -11,10 +11,20 @@ const deferred = () => { let resolve, reject; const promise = new Promise((yes, 
 const flush = async () => { for (let i = 0; i < 16; i++) await Promise.resolve(); };
 const defaults = () => ({ hostId: "local", preferences: { creationPreference: "ask", autoCleanupEnabled: true, keepCount: 15, upstreamRefreshMode: "never", confirmBeforeDelete: true }, expected: {} });
 function mount(options = {}) {
-  const hooks = [], effects = [], calls = [], frames = [], dispatched = [];
+  const hooks = [], effects = [], calls = [], frames = [], dispatched = [], notifications = [];
   const listeners = new Map(), winListeners = new Map(), timers = new Map();
   let cursor = 0, tree, changes = 0, focused = "", root = "", data = defaults(), read = options.read ?? (async () => structuredClone(data));
   let write = async args => (data = { hostId: "local", preferences: structuredClone(args.preferences), expected: { revision: calls.length } });
+  let repoRulesState = options.repoRules ?? { version: null, items: [] };
+  let repoRuleSet = options.repoRuleSet ?? (async args => {
+    repoRulesState = {
+      version: `rev-${calls.length}`,
+      items: repoRulesState.items.map(item =>
+        item.commonDir === args.commonDir ? { ...item, preference: args.preference } : item
+      ),
+    };
+    return structuredClone(repoRulesState);
+  });
   const modal = { open: false, showModal() { this.open = true; }, close() { this.open = false; } };
   const react = {
     createElement: (type, props, ...children) => ({ type, props: props ?? {}, children: children.flat(Infinity) }),
@@ -27,6 +37,7 @@ function mount(options = {}) {
     exports: module.exports,
     CustomEvent: class CustomEvent { constructor(type, init) { this.type = type; this.detail = init?.detail; } },
     window: {
+      innerWidth: options.innerWidth ?? 1280,
       addEventListener: (name, callback) => winListeners.set(name, callback),
       removeEventListener: name => winListeners.delete(name),
       dispatchEvent: event => { dispatched.push(event); winListeners.get(event.type)?.(event); },
@@ -44,27 +55,41 @@ function mount(options = {}) {
         calls.push({ command, args: structuredClone(args) });
         if (command === "desktop_state_get") return root;
         if (command === "desktop_state_set") { root = args.value; return; }
+        if (command === "worktree_default_root") return options.defaultRoot ?? "C:/Users/demo/.codex/worktrees";
         if (command === "worktree_preferences_read") return read(args);
         if (command === "worktree_preferences_write") return write(args);
+        if (command === "worktree_repository_rules_list") return structuredClone(repoRulesState);
+        if (command === "worktree_repository_rule_set") return repoRuleSet(args);
         throw Error(command);
       } };
       throw Error(name);
     }
   });
+  const props = {
+    workspaceRoots: options.workspaceRoots,
+    hostId: options.hostId ?? "local",
+    onNotify: (msg, type) => notifications.push({ msg, type }),
+  };
   const walk = node => node && typeof node === "object" ? [node, ...node.children.flatMap(walk)] : [];
   const text = node => typeof node === "string" ? node : node && typeof node === "object" ? node.children.map(text).join("") : "";
   function render() {
-    cursor = 0; tree = module.exports.WorktreeSettings();
-    for (const node of walk(tree)) if (node.props.ref) node.props.ref.current = node.type === "dialog" ? modal : { focus() { focused = node.props.id || text(node); }, contains: target => target === "inside" };
+    cursor = 0; tree = module.exports.WorktreeSettings(props);
+    for (const node of walk(tree)) if (node.props.ref) node.props.ref.current = node.type === "dialog" ? modal : {
+      focus() { focused = node.props.id || text(node); },
+      contains: target => target === "inside",
+      getBoundingClientRect: () => ({ left: 560, right: 576, top: 460, bottom: 476 }),
+    };
     frames.splice(0).forEach(callback => callback()); return tree;
   }
   render(); const cleanup = effects[0]();
-  return { calls, modal, render, listeners, winListeners, dispatched, timers, exports: module.exports, text: () => text(render()), get changes() { return changes; }, get focused() { return focused; },
+  return { calls, modal, render, listeners, winListeners, dispatched, notifications, timers, exports: module.exports, text: () => text(render()), get changes() { return changes; }, get focused() { return focused; },
     walk: () => walk(render()),
     find: id => walk(render()).find(node => node.props.id === id),
     button: label => walk(render()).find(node => node.type === "button" && text(node) === label),
     writes: () => calls.filter(call => call.command === "worktree_preferences_write"),
+    repoWrites: () => calls.filter(call => call.command === "worktree_repository_rule_set"),
     setRead: callback => read = callback, setWrite: callback => write = callback,
+    setRepoRuleSet: callback => repoRuleSet = callback,
     unmount: () => cleanup(),
   };
 }
@@ -80,6 +105,7 @@ assert.deepEqual(structuredClone(creationSelect.props.options), [
   { value: "dirty", label: "检出目录存在未提交的更改或未跟踪文件时允许" },
   { value: "never", label: "从不创建" },
 ]);
+assert.equal(page.find("worktree-repository-rules"), undefined, "empty repository list hides repository rules disclosure");
 const controlOrder = page.walk().map(n => n.props?.id).filter(id => [
   "worktree-creation-preference",
   "worktree-root",
@@ -130,6 +156,7 @@ const edit = value => page.find("worktree-keep-count").props.onChange({ target: 
 edit("21"); page.find("worktree-auto-cleanup").props.onClick();
 assert.equal(page.modal.open, true); assert.equal(page.focused, "取消");
 assert.match(page.text(), /关闭工作树自动删除功能？.*旧工作树会一直保留在磁盘上/);
+assert.equal(page.button("关闭").props.className, "worktree-dialog-btn is-primary", "disable confirm uses Official monochrome primary button");
 assert.equal(page.writes().length, 0, "opening confirmation must not disable cleanup");
 page.button("取消").props.onClick(); page.render();
 assert.equal(page.modal.open, false); assert.equal(page.focused, "worktree-auto-cleanup");
@@ -139,6 +166,7 @@ assert.equal(page.writes().at(-1).args.preferences.autoCleanupEnabled, false);
 assert.equal(page.find("worktree-auto-cleanup").props["aria-checked"], false);
 assert.equal(page.find("worktree-keep-count").props.disabled, true); assert.equal(page.find("worktree-keep-count").props.value, "15");
 assert.match(page.text(), /自动删除功能已禁用/);
+assert.ok(page.notifications.some(n => n.msg === "自动删除功能已禁用" && n.type === "success"));
 page.find("worktree-auto-cleanup").props.onClick(); await flush();
 assert.equal(page.find("worktree-auto-cleanup").props["aria-checked"], true, "enable writes directly without dialog");
 for (const [input, normalized] of [[" -3.9 ", 1], ["19.9", 19]]) {
@@ -186,6 +214,56 @@ assert.equal(page.timers.size, 0);
 assert.equal(page.listeners.size, 0, "snapshot info outside-interaction listener must be released");
 assert.equal(page.winListeners.size, 0, "window preference sync listener must be released");
 
+// Collapsible Repository Rules (`代码仓库规则` / `代码仓库规则 · 已保存 N 条`, override & Reset)
+{
+  const repoPage = mount({
+    workspaceRoots: ["D:/repos/alpha", "D:/other/alpha"],
+    repoRules: {
+      version: "v1",
+      items: [
+        { hostId: "local", commonDir: "D:/repos/alpha/.git", root: "D:/repos/alpha", name: "alpha", preference: null },
+        { hostId: "local", commonDir: "D:/other/alpha/.git", root: "D:/other/alpha", name: "alpha", preference: "always" },
+      ],
+    },
+  });
+  await flush(); repoPage.render();
+  const toggle = repoPage.find("worktree-repository-rules");
+  assert.ok(toggle, "repository rules toggle rendered when repos exist");
+  assert.equal(toggle.props["aria-expanded"], false, "repository rules collapsed by default");
+  assert.match(repoPage.text(), /代码仓库规则 · 已保存 1 条/);
+  toggle.props.onClick(); repoPage.render();
+  assert.equal(repoPage.find("worktree-repository-rules").props["aria-expanded"], true);
+  assert.match(repoPage.text(), /D:\/repos\/alpha.*D:\/other\/alpha/, "duplicate repo basenames show full root path descriptions");
+  const firstSelect = repoPage.find("worktree-repo-rule-D:/repos/alpha/.git");
+  assert.equal(firstSelect.props.value, "inherit");
+  assert.equal(firstSelect.props.options[0].label, "使用默认设置");
+  firstSelect.props.onChange("never"); await flush(); repoPage.render();
+  assert.equal(repoPage.repoWrites().at(-1).args.preference, "never");
+  assert.equal(repoPage.repoWrites().at(-1).args.expectedVersion, "v1");
+  assert.match(repoPage.text(), /代码仓库规则 · 已保存 2 条/);
+  const resetBtn = repoPage.walk().find(n => n.type === "button" && n.props["aria-label"] === "将 D:/other/alpha 重置为默认设置");
+  assert.ok(resetBtn, "saved repository rule displays Reset button");
+  resetBtn.props.onClick(); await flush(); repoPage.render();
+  assert.equal(repoPage.repoWrites().at(-1).args.preference, null);
+  assert.match(repoPage.text(), /代码仓库规则 · 已保存 1 条/);
+  repoPage.setRepoRuleSet(async () => { throw Error("disk locked"); });
+  repoPage.find("worktree-repo-rule-D:/repos/alpha/.git").props.onChange("dirty"); await flush(); repoPage.render();
+  assert.match(repoPage.text(), /无法加载或保存此代码仓库的工作树偏好设置/);
+  repoPage.unmount();
+}
+
+// Remote host honest disabled/greyed-out state
+{
+  const remote = mount({ hostId: "ssh:prod" });
+  await flush(); remote.render();
+  assert.match(remote.text(), /暂不支持管理远程主机工作树/);
+  assert.equal(remote.find("worktree-root").props.disabled, true);
+  assert.equal(remote.find("worktree-auto-cleanup").props.disabled, true);
+  assert.equal(remote.find("worktree-creation-preference").props.disabled, true);
+  assert.equal(remote.calls.length, 0, "remote host must not invoke local-only worktree commands");
+  remote.unmount();
+}
+
 const busy = mount(); await flush();
 const pending = deferred(); busy.setWrite(() => pending.promise);
 busy.find("worktree-keep-count").props.onChange({ target: { value: "32" } });
@@ -212,4 +290,4 @@ denied.unmount();
 const lateRead = deferred(), loading = mount({ read: () => lateRead.promise });
 loading.unmount(); const loadingBefore = loading.changes; lateRead.resolve(defaults()); await flush();
 assert.equal(loading.changes, loadingBefore, "late initial read must not update unmounted state");
-console.log("PASS worktree preferences production React callbacks: confirmation/cancel, normalization/IME, native CAS/reread, failure drafts, singleflight and unmount isolation");
+console.log("PASS worktree preferences production React callbacks: repo rules, remote disabled, confirmation/cancel, normalization/IME, native CAS/reread, failure drafts, singleflight and unmount isolation");

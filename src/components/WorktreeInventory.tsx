@@ -1,9 +1,9 @@
 import React, { useEffect, useRef, useState } from "react";
-import { tauriInvoke } from "../bridge";
+import { tauriInvoke, tauriListen } from "../bridge";
 import { baseNameFsPath } from "../fsClient";
 import type { GitStatusInfo } from "../types";
 import { cwdInWorktree, loadWorktreeConversations, removeWorktreeWithConversations, type WorktreeConversation } from "../worktreeRemoval";
-import { WORKTREE_PREFERENCES_EVENT, type WorktreePreferenceSnapshot } from "./WorktreeSettings";
+import { WORKTREE_PREFERENCES_EVENT, WORKTREE_ROOT_UPDATED_EVENT, type WorktreePreferenceSnapshot } from "./WorktreeSettings";
 import "./WorktreeSettings.css";
 
 interface InventoryRecord {
@@ -27,6 +27,15 @@ function formatWorktreeLabel(worktreePath: string, repoName: string): string {
     if (last === repoName) return parent;
   }
   return last || worktreePath;
+}
+
+function SpinnerIcon() {
+  return (
+    <svg className="worktree-inline-spinner" width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <circle cx="8" cy="8" r="6" stroke="currentColor" strokeOpacity="0.24" strokeWidth="1.5" />
+      <path d="M14 8a6 6 0 0 0-6-6" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+    </svg>
+  );
 }
 
 function RefreshIcon() {
@@ -119,18 +128,23 @@ function NewChatIcon() {
 
 export function WorktreeInventory({
   workspaceRoots,
+  hostId = "local",
   onOpenThread,
   onNewChatInWorktree,
+  onNotify,
 }: {
   workspaceRoots?: string[];
+  hostId?: string;
   onOpenThread: (threadId: string) => void;
   onNewChatInWorktree?: (worktreePath: string) => void;
+  onNotify?: (message: string, type?: "success" | "error") => void;
 }) {
+  const isLocalHost = hostId === "local";
   const [inventory, setInventory] = useState<Inventory | null>(null);
   const [conversations, setConversations] = useState<WorktreeConversation[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [chatsFailed, setChatsFailed] = useState(false);
-  const [busy, setBusy] = useState(true);
+  const [busy, setBusy] = useState(isLocalHost);
   const [collapsedRepos, setCollapsedRepos] = useState<Record<string, boolean>>({});
   const [openMenuPath, setOpenMenuPath] = useState<string | null>(null);
   const [confirmBeforeDelete, setConfirmBeforeDelete] = useState(true);
@@ -145,6 +159,8 @@ export function WorktreeInventory({
   const statusCheckController = useRef<AbortController | null>(null);
   const mounted = useRef(true);
   const preferenceSnapshot = useRef<WorktreePreferenceSnapshot | null>(null);
+  const latestOnNotify = useRef(onNotify);
+  latestOnNotify.current = onNotify;
   const sectionRef = useRef<HTMLElement>(null);
   const deleteDialogRef = useRef<HTMLDialogElement>(null);
   const cancelDeleteRef = useRef<HTMLButtonElement>(null);
@@ -155,6 +171,7 @@ export function WorktreeInventory({
   const moreMenuInitialFocus = useRef<"first" | "last">("first");
 
   const loadPreference = async () => {
+    if (!isLocalHost) return;
     try {
       const result = await tauriInvoke<WorktreePreferenceSnapshot>("worktree_preferences_read", { hostId: "local" });
       if (!mounted.current || result?.hostId !== "local") return;
@@ -166,7 +183,7 @@ export function WorktreeInventory({
   };
 
   const refresh = async () => {
-    if (pending.current) return;
+    if (!isLocalHost || pending.current) return;
     const controller = new AbortController();
     pending.current = controller;
     setBusy(true);
@@ -192,7 +209,7 @@ export function WorktreeInventory({
         setError(`无法读取关联聊天：${String(err)}`);
       }
     } catch (err) {
-      if (!controller.signal.aborted && mounted.current) setError(`无法加载工作树：${String(err)}`);
+      if (!controller.signal.aborted && mounted.current) setError(String(err));
     } finally {
       if (pending.current === controller) {
         pending.current = null;
@@ -203,22 +220,43 @@ export function WorktreeInventory({
 
   useEffect(() => {
     mounted.current = true;
-    void loadPreference();
-    void refresh();
+    let unlistenReload: (() => void) | null = null;
+    if (isLocalHost) {
+      void loadPreference();
+      void refresh();
+    } else {
+      setBusy(false);
+    }
     const closeMenusOnPointerDown = (event: PointerEvent) => {
       const target = event.target as HTMLElement | null;
       if (!target?.closest?.(".worktree-more-chats")) setOpenMenuPath(null);
     };
     const syncPreferences = (event: Event) => {
-      if (!mounted.current) return;
+      if (!mounted.current || !isLocalHost) return;
       const detail = (event as CustomEvent<WorktreePreferenceSnapshot>).detail;
       if (!detail || detail.hostId !== "local") return;
       preferenceSnapshot.current = detail;
       setConfirmBeforeDelete(detail.preferences.confirmBeforeDelete);
     };
+    const handleReloadSignal = () => {
+      if (!mounted.current || !isLocalHost || deletionController.current) return;
+      void refresh();
+    };
     if (typeof document !== "undefined") document.addEventListener("pointerdown", closeMenusOnPointerDown);
     if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
       window.addEventListener(WORKTREE_PREFERENCES_EVENT, syncPreferences);
+      window.addEventListener(WORKTREE_ROOT_UPDATED_EVENT, handleReloadSignal);
+    }
+    if (isLocalHost && typeof tauriListen === "function") {
+      void Promise.resolve(tauriListen("worktrees-reload-requested", handleReloadSignal))
+        .then(unlisten => {
+          if (!mounted.current) {
+            unlisten?.();
+          } else {
+            unlistenReload = unlisten;
+          }
+        })
+        .catch(() => {});
     }
     return () => {
       mounted.current = false;
@@ -230,12 +268,15 @@ export function WorktreeInventory({
       deletionController.current = null;
       deleteComposingRef.current = false;
       deleteDialogRef.current?.close();
+      unlistenReload?.();
+      unlistenReload = null;
       if (typeof document !== "undefined") document.removeEventListener("pointerdown", closeMenusOnPointerDown);
       if (typeof window !== "undefined" && typeof window.removeEventListener === "function") {
         window.removeEventListener(WORKTREE_PREFERENCES_EVENT, syncPreferences);
+        window.removeEventListener(WORKTREE_ROOT_UPDATED_EVENT, handleReloadSignal);
       }
     };
-  }, []);
+  }, [hostId]);
 
   useEffect(() => {
     if (!openMenuPath) return;
@@ -300,12 +341,15 @@ export function WorktreeInventory({
         window.dispatchEvent(new CustomEvent(WORKTREE_PREFERENCES_EVENT, { detail: readback }));
       }
     } catch (err) {
-      if (mounted.current) setDeleteError(`未能保存工作树删除偏好设置：${String(err)}`);
+      if (mounted.current) {
+        setDeleteError(`未能保存工作树删除偏好设置：${String(err)}`);
+        latestOnNotify.current?.("未能保存工作树删除偏好设置", "error");
+      }
     }
   };
 
   const executeDelete = async (record: InventoryRecord, focusTargetAfter: HTMLElement | null) => {
-    if (deletionController.current || deletingPath) return;
+    if (!isLocalHost || deletionController.current || deletingPath) return;
     const controller = new AbortController();
     deletionController.current = controller;
     setDeletingPath(record.path);
@@ -339,9 +383,12 @@ export function WorktreeInventory({
       if (mounted.current) {
         const message = String(err);
         if (message.includes("请先取消置顶")) {
-          setDeleteError("请先取消置顶此工作树中的聊天，再删除工作树");
+          const pinnedMsg = "请先取消置顶此工作树中的聊天，再删除工作树";
+          setDeleteError(pinnedMsg);
+          latestOnNotify.current?.(pinnedMsg, "error");
         } else {
           setDeleteError(`无法删除工作树：${message}`);
+          latestOnNotify.current?.("无法删除工作树", "error");
         }
         await refresh();
       }
@@ -351,8 +398,8 @@ export function WorktreeInventory({
     }
   };
 
-  const handleDeleteClick = (record: InventoryRecord, trigger: HTMLButtonElement | null) => {
-    if (busy || chatsFailed || deletingPath) return;
+  const handleDeleteClick = (record: InventoryRecord, isPinned: boolean, trigger: HTMLButtonElement | null) => {
+    if (!isLocalHost || busy || chatsFailed || isPinned || deletingPath) return;
     setDeleteError(null);
     if (!confirmBeforeDelete) {
       const targetAfter = nextFocusTarget(trigger);
@@ -402,18 +449,24 @@ export function WorktreeInventory({
       .filter(chat => cwdInWorktree(chat.cwd, record.path))
       .sort((a, b) => b.recency - a.recency || a.id.localeCompare(b.id));
     const recency = chats.reduce((latest, chat) => Math.max(latest, chat.recency), 0);
-    const group = groups.get(record.repoPath) ?? { rows: [], recency: 0 };
+    const repoKey = record.repoPath?.trim() ?? "";
+    const group = groups.get(repoKey) ?? { rows: [], recency: 0 };
     group.rows.push({ record, chats, recency });
     group.recency = Math.max(group.recency, recency);
-    groups.set(record.repoPath, group);
+    groups.set(repoKey, group);
   }
-  const sortedGroups = [...groups].sort(([aPath, a], [bPath, b]) => b.recency - a.recency || aPath.localeCompare(bPath));
+  const sortedGroups = [...groups].sort(
+    ([aPath, a], [bPath, b]) =>
+      Number(!aPath) - Number(!bPath) ||
+      b.recency - a.recency ||
+      aPath.localeCompare(bPath)
+  );
 
   return (
     <section
       id="worktree-inventory"
       ref={sectionRef}
-      className="worktree-inventory card-section settings-scroll-container"
+      className={`worktree-inventory card-section settings-scroll-container${!isLocalHost ? " is-remote-disabled" : ""}`}
       aria-labelledby="worktree-inventory-title"
       aria-busy={busy}
     >
@@ -426,245 +479,271 @@ export function WorktreeInventory({
           className="worktree-icon-btn"
           aria-label="刷新"
           title="刷新"
-          disabled={busy || !!deletingPath}
+          data-tooltip="刷新"
+          disabled={!isLocalHost || busy || !!deletingPath}
           onClick={() => {
-            if (deletionController.current || deletingPath) return;
+            if (!isLocalHost || deletionController.current || deletingPath) return;
             void refresh();
           }}
         >
-          <span className={busy ? "worktree-refresh-spin" : undefined}>
-            <RefreshIcon />
-          </span>
+          {busy ? <SpinnerIcon /> : <RefreshIcon />}
         </button>
       </div>
 
-      {busy && !inventory && <p role="status" className="worktree-loading-inline">正在获取工作树详细信息…</p>}
-      {error && <p role="alert" className="error-banner">{error}</p>}
-      {deleteError && <p role="alert" className="error-banner">{deleteError}</p>}
+      {!isLocalHost ? (
+        <p className="worktree-inventory-empty">暂不支持管理远程主机工作树</p>
+      ) : (
+        <>
+          {busy && !inventory && (
+            <div role="status" className="worktree-loading-inline">
+              <SpinnerIcon />
+              <span>正在获取工作树详细信息…</span>
+            </div>
+          )}
 
-      {!!inventory?.errors.length && (
-        <details className="worktree-inventory-warnings">
-          <summary>部分工作树无法读取（{inventory.errors.length}）</summary>
-          <ul>
-            {inventory.errors.map(({ path, message }, index) => (
-              <li key={index}>{path} · {message}</li>
-            ))}
-          </ul>
-        </details>
-      )}
+          {error && (
+            <div role="alert" className="worktree-inventory-error-row">
+              <span className="worktree-inventory-error-title">无法加载工作树</span>
+              <p className="worktree-inventory-error-desc">{error}</p>
+            </div>
+          )}
 
-      {!busy && !error && !inventory?.errors.length && !groups.size && (
-        <p className="worktree-inventory-empty">尚无工作树</p>
-      )}
+          {deleteError && (
+            <div role="alert" className="worktree-inventory-error-row">
+              <span className="worktree-inventory-error-title">无法删除工作树</span>
+              <p className="worktree-inventory-error-desc">{deleteError}</p>
+            </div>
+          )}
 
-      {sortedGroups.map(([repoPath, group], groupIndex) => {
-        const repoName = baseNameFsPath(repoPath) || "未知代码仓库";
-        const expanded = !collapsedRepos[repoPath];
-        const panelId = `worktree-repo-group-${groupIndex}`;
-        const sortedRows = [...group.rows].sort(
-          (a, b) => b.recency - a.recency || a.record.path.localeCompare(b.record.path)
-        );
-        return (
-          <div className="worktree-inventory-group" key={repoPath} data-open={expanded ? "true" : "false"}>
-            <button
-              type="button"
-              className="worktree-inventory-group-toggle"
-              aria-expanded={expanded}
-              aria-controls={panelId}
-              onClick={() =>
-                setCollapsedRepos(current => ({ ...current, [repoPath]: expanded }))
-              }
-            >
-              <strong title={repoPath}>{repoName}</strong>
-              <span className="worktree-inventory-group-count">{group.rows.length} 个工作树</span>
-              <span className="worktree-inventory-group-chevron">
-                {expanded ? <ChevronDownIcon size={16} /> : <ChevronRightIcon size={16} />}
-              </span>
-            </button>
-            {expanded && (
-              <ul id={panelId} className="worktree-inventory-rows">
-                {sortedRows.map(({ record, chats }) => {
-                  const [primary, ...otherChats] = chats;
-                  const isPinned = chats.some(chat => chat.isPinned);
-                  const isDeleting = deletingPath === record.path;
-                  const menuOpen = openMenuPath === record.path;
-                  const menuLabel = primary
-                    ? `另有 ${otherChats.length} 个聊天`
-                    : `${otherChats.length} 个关联聊天`;
-                  const deleteTooltip = isPinned
-                    ? "关联的聊天已置顶，因此无法删除此工作树。"
-                    : busy
-                      ? "正在等待关联的聊天加载完成"
-                      : "删除工作树";
-                  return (
-                    <li
-                      key={record.path}
-                      className="worktree-inventory-row"
-                      role="group"
-                      aria-busy={busy || undefined}
-                      aria-label={record.path}
-                      data-worktree-row="true"
-                      tabIndex={-1}
-                    >
-                      <div className="worktree-inventory-row-main">
-                        <div className="worktree-inventory-chat">
-                          {primary ? (
-                            <button
-                              type="button"
-                              className="worktree-chat-link"
-                              title="打开聊天"
-                              onClick={() => onOpenThread(primary.id)}
-                            >
-                              {primary.title || "无标题对话"}
-                            </button>
-                          ) : (
-                            <span className="worktree-row-fallback">{formatWorktreeLabel(record.path, repoName)}</span>
-                          )}
-                          {!!otherChats.length && (
-                            <div
-                              className="worktree-more-chats"
-                              onKeyDown={event => {
-                                if (event.nativeEvent?.isComposing || event.keyCode === 229) return;
-                                if (event.key === "Escape" && menuOpen) {
-                                  event.preventDefault();
-                                  event.stopPropagation();
-                                  setOpenMenuPath(null);
-                                  activeMoreTriggerRef.current?.focus();
-                                }
-                              }}
-                            >
-                              <button
-                                ref={menuOpen ? activeMoreTriggerRef : undefined}
-                                type="button"
-                                className="worktree-more-chats-btn"
-                                aria-label={menuLabel}
-                                title={menuLabel}
-                                aria-haspopup="menu"
-                                aria-expanded={menuOpen}
-                                onClick={() => {
-                                  moreMenuInitialFocus.current = "first";
-                                  setOpenMenuPath(menuOpen ? null : record.path);
-                                }}
-                                onKeyDown={event => {
-                                  if (event.nativeEvent?.isComposing || event.keyCode === 229) return;
-                                  if (!menuOpen && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
-                                    event.preventDefault();
-                                    event.stopPropagation();
-                                    moreMenuInitialFocus.current = event.key === "ArrowUp" ? "last" : "first";
-                                    setOpenMenuPath(record.path);
-                                  }
-                                }}
-                              >
-                                <span>{menuLabel}</span>
-                                <ChevronDownIcon size={14} />
-                              </button>
-                              {menuOpen && (
+          {!!inventory?.errors.length && (
+            <details className="worktree-inventory-warnings">
+              <summary>部分工作树无法读取（{inventory.errors.length}）</summary>
+              <ul>
+                {inventory.errors.map(({ path, message }, index) => (
+                  <li key={index}>{path} · {message}</li>
+                ))}
+              </ul>
+            </details>
+          )}
+
+          {!busy && !error && !inventory?.errors.length && !groups.size && (
+            <p className="worktree-inventory-empty">尚无工作树</p>
+          )}
+
+          {sortedGroups.map(([repoPath, group], groupIndex) => {
+            const repoName = repoPath ? baseNameFsPath(repoPath) || repoPath : "未知代码仓库";
+            const expanded = !collapsedRepos[repoPath];
+            const panelId = `worktree-repo-group-${groupIndex}`;
+            const sortedRows = [...group.rows].sort(
+              (a, b) => b.recency - a.recency || a.record.path.localeCompare(b.record.path)
+            );
+            return (
+              <div className="worktree-inventory-group" key={repoPath || "unknown"} data-open={expanded ? "true" : "false"}>
+                <button
+                  type="button"
+                  className="worktree-inventory-group-toggle"
+                  aria-expanded={expanded}
+                  aria-controls={panelId}
+                  onClick={() =>
+                    setCollapsedRepos(current => ({ ...current, [repoPath]: expanded }))
+                  }
+                >
+                  <strong dir="ltr" title={repoPath || undefined}>{repoName}</strong>
+                  <span className="worktree-inventory-group-count">{group.rows.length} 个工作树</span>
+                  <span className="worktree-inventory-group-chevron">
+                    {expanded ? <ChevronDownIcon size={16} /> : <ChevronRightIcon size={16} />}
+                  </span>
+                </button>
+                {expanded && (
+                  <ul id={panelId} className="worktree-inventory-rows">
+                    {sortedRows.map(({ record, chats }) => {
+                      const [primary, ...otherChats] = chats;
+                      const isPinned = chats.some(chat => chat.isPinned);
+                      const isDeleting = deletingPath === record.path;
+                      const menuOpen = openMenuPath === record.path;
+                      const menuLabel = primary
+                        ? `另有 ${otherChats.length} 个聊天`
+                        : `${otherChats.length} 个关联聊天`;
+                      const shortMenuLabel = primary ? `+${otherChats.length}` : `${otherChats.length}`;
+                      const deleteDisabled = busy || chatsFailed || isPinned || Boolean(deletingPath);
+                      const deleteTooltip = isPinned
+                        ? "关联的聊天已置顶，因此无法删除此工作树。"
+                        : busy || chatsFailed
+                          ? "正在等待关联的聊天加载完成"
+                          : "删除工作树";
+                      return (
+                        <li
+                          key={record.path}
+                          className="worktree-inventory-row"
+                          role="group"
+                          aria-busy={busy || undefined}
+                          aria-label={record.path}
+                          data-worktree-row="true"
+                          tabIndex={-1}
+                        >
+                          <div className="worktree-inventory-row-main">
+                            <div className="worktree-inventory-chat">
+                              {primary ? (
+                                <button
+                                  type="button"
+                                  className="worktree-chat-link"
+                                  title="打开聊天"
+                                  onClick={() => onOpenThread(primary.id)}
+                                >
+                                  <span title={primary.title || "无标题对话"}>{primary.title || "无标题对话"}</span>
+                                </button>
+                              ) : (
+                                <span className="worktree-row-fallback">{formatWorktreeLabel(record.path, repoName)}</span>
+                              )}
+                              {!!otherChats.length && (
                                 <div
-                                  ref={moreMenuRef}
-                                  role="menu"
-                                  className="worktree-more-chats-menu"
+                                  className="worktree-more-chats"
                                   onKeyDown={event => {
                                     if (event.nativeEvent?.isComposing || event.keyCode === 229) return;
-                                    if (event.key === "Tab") {
-                                      setOpenMenuPath(null);
-                                      activeMoreTriggerRef.current?.focus();
-                                      return;
-                                    }
-                                    if (event.key === "Escape") {
+                                    if (event.key === "Escape" && menuOpen) {
                                       event.preventDefault();
                                       event.stopPropagation();
                                       setOpenMenuPath(null);
                                       activeMoreTriggerRef.current?.focus();
-                                      return;
                                     }
-                                    if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
-                                    event.preventDefault();
-                                    event.stopPropagation();
-                                    const items = Array.from(event.currentTarget.querySelectorAll?.<HTMLButtonElement>('[role="menuitem"]') ?? []);
-                                    if (!items.length) return;
-                                    const currentIndex = items.indexOf(event.target as HTMLButtonElement);
-                                    const nextIndex = event.key === "Home" ? 0
-                                      : event.key === "End" ? items.length - 1
-                                      : currentIndex < 0 ? 0
-                                      : (currentIndex + (event.key === "ArrowDown" ? 1 : -1) + items.length) % items.length;
-                                    items[nextIndex]?.focus();
                                   }}
                                 >
-                                  {otherChats.map(chat => (
-                                    <button
-                                      key={chat.id}
-                                      type="button"
-                                      role="menuitem"
-                                      tabIndex={-1}
-                                      className="worktree-chat-menu-item"
-                                      onClick={() => {
-                                        setOpenMenuPath(null);
-                                        onOpenThread(chat.id);
+                                  <button
+                                    ref={menuOpen ? activeMoreTriggerRef : undefined}
+                                    type="button"
+                                    className="worktree-more-chats-btn"
+                                    aria-label={menuLabel}
+                                    title={menuLabel}
+                                    aria-haspopup="menu"
+                                    aria-expanded={menuOpen}
+                                    onClick={() => {
+                                      moreMenuInitialFocus.current = "first";
+                                      setOpenMenuPath(menuOpen ? null : record.path);
+                                    }}
+                                    onKeyDown={event => {
+                                      if (event.nativeEvent?.isComposing || event.keyCode === 229) return;
+                                      if (!menuOpen && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
+                                        event.preventDefault();
+                                        event.stopPropagation();
+                                        moreMenuInitialFocus.current = event.key === "ArrowUp" ? "last" : "first";
+                                        setOpenMenuPath(record.path);
+                                      }
+                                    }}
+                                  >
+                                    <span className="worktree-more-chats-label-full">{menuLabel}</span>
+                                    <span className="worktree-more-chats-label-short" aria-hidden="true">{shortMenuLabel}</span>
+                                    <ChevronDownIcon size={14} />
+                                  </button>
+                                  {menuOpen && (
+                                    <div
+                                      ref={moreMenuRef}
+                                      role="menu"
+                                      className="worktree-more-chats-menu"
+                                      onKeyDown={event => {
+                                        if (event.nativeEvent?.isComposing || event.keyCode === 229) return;
+                                        if (event.key === "Tab") {
+                                          setOpenMenuPath(null);
+                                          activeMoreTriggerRef.current?.focus();
+                                          return;
+                                        }
+                                        if (event.key === "Escape") {
+                                          event.preventDefault();
+                                          event.stopPropagation();
+                                          setOpenMenuPath(null);
+                                          activeMoreTriggerRef.current?.focus();
+                                          return;
+                                        }
+                                        if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
+                                        event.preventDefault();
+                                        event.stopPropagation();
+                                        const items = Array.from(event.currentTarget.querySelectorAll?.<HTMLButtonElement>('[role="menuitem"]') ?? []);
+                                        if (!items.length) return;
+                                        const currentIndex = items.indexOf(event.target as HTMLButtonElement);
+                                        const nextIndex = event.key === "Home" ? 0
+                                          : event.key === "End" ? items.length - 1
+                                          : currentIndex < 0 ? 0
+                                          : (currentIndex + (event.key === "ArrowDown" ? 1 : -1) + items.length) % items.length;
+                                        items[nextIndex]?.focus();
                                       }}
                                     >
-                                      <span>{chat.title || "无标题对话"}</span>
-                                      {chat.isPinned && <small>已置顶</small>}
-                                    </button>
-                                  ))}
+                                      {otherChats.map(chat => (
+                                        <button
+                                          key={chat.id}
+                                          type="button"
+                                          role="menuitem"
+                                          tabIndex={-1}
+                                          className="worktree-chat-menu-item"
+                                          onClick={() => {
+                                            setOpenMenuPath(null);
+                                            onOpenThread(chat.id);
+                                          }}
+                                        >
+                                          <span>{chat.title || "无标题对话"}</span>
+                                          {chat.isPinned && <small>已置顶</small>}
+                                        </button>
+                                      ))}
+                                    </div>
+                                  )}
                                 </div>
                               )}
                             </div>
-                          )}
-                        </div>
-                        <div className="worktree-inventory-meta">
-                          <code dir="ltr" title={record.path}>
-                            {record.path}
-                          </code>
-                          {isPinned && (
-                            <>
-                              <span
-                                className="worktree-pin-indicator"
-                                aria-hidden="true"
-                                title="关联的聊天已置顶，因此无法删除此工作树。"
-                              >
-                                <PinIcon />
-                              </span>
-                              <span className="sr-only">关联的聊天已置顶，因此无法删除此工作树。</span>
-                            </>
-                          )}
-                        </div>
-                      </div>
+                            <div className="worktree-inventory-meta">
+                              <code dir="ltr" title={record.path}>
+                                {record.path}
+                              </code>
+                              {isPinned && (
+                                <>
+                                  <span
+                                    className="worktree-pin-indicator"
+                                    aria-hidden="true"
+                                    title="关联的聊天已置顶，因此无法删除此工作树。"
+                                  >
+                                    <PinIcon />
+                                  </span>
+                                  <span className="sr-only">关联的聊天已置顶，因此无法删除此工作树。</span>
+                                </>
+                              )}
+                            </div>
+                          </div>
 
-                      <div className="worktree-inventory-actions">
-                        {onNewChatInWorktree && (
-                          <button
-                            type="button"
-                            className="worktree-icon-btn"
-                            aria-label="在此工作树中新建聊天"
-                            title="在此工作树中新建聊天"
-                            disabled={busy || !!deletingPath}
-                            onClick={() => onNewChatInWorktree(record.path)}
-                          >
-                            <NewChatIcon />
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          className={`worktree-icon-btn worktree-delete-btn${isPinned || busy || chatsFailed ? " is-disabled-muted" : ""}`}
-                          aria-label="删除"
-                          title={deleteTooltip}
-                          aria-haspopup={confirmBeforeDelete ? "dialog" : undefined}
-                          aria-expanded={confirmBeforeDelete ? deleteTarget?.path === record.path : undefined}
-                          disabled={busy || chatsFailed || isPinned || !!deletingPath}
-                          aria-disabled={busy || chatsFailed || isPinned || !!deletingPath || undefined}
-                          onClick={event => handleDeleteClick(record, event.currentTarget)}
-                        >
-                          {isDeleting ? <span className="worktree-deleting-dot" aria-hidden="true" /> : <TrashIcon />}
-                        </button>
-                      </div>
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
-          </div>
-        );
-      })}
+                          <div className="worktree-inventory-actions">
+                            {onNewChatInWorktree && (
+                              <button
+                                type="button"
+                                className="worktree-icon-btn"
+                                aria-label="在此工作树中新建聊天"
+                                title="在此工作树中新建聊天"
+                                data-tooltip="在此工作树中新建聊天"
+                                disabled={busy || !!deletingPath}
+                                onClick={() => onNewChatInWorktree(record.path)}
+                              >
+                                <NewChatIcon />
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              className={`worktree-icon-btn worktree-delete-btn${deleteDisabled ? " is-disabled-muted" : ""}`}
+                              aria-label="删除"
+                              title={deleteTooltip}
+                              data-tooltip={deleteTooltip}
+                              aria-haspopup={confirmBeforeDelete ? "dialog" : undefined}
+                              aria-expanded={confirmBeforeDelete ? deleteTarget?.path === record.path : undefined}
+                              aria-disabled={deleteDisabled || undefined}
+                              onClick={event => handleDeleteClick(record, isPinned, event.currentTarget)}
+                            >
+                              {isDeleting ? <SpinnerIcon /> : <TrashIcon />}
+                            </button>
+                          </div>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </div>
+            );
+          })}
+        </>
+      )}
 
       <dialog
         ref={deleteDialogRef}
@@ -720,12 +799,12 @@ export function WorktreeInventory({
             <button
               ref={cancelDeleteRef}
               type="button"
-              className="secondary-btn"
+              className="worktree-dialog-btn is-secondary"
               onClick={() => closeDeleteDialog(true)}
             >
               取消
             </button>
-            <button type="submit" className="danger-btn" disabled={busy || !!deletingPath}>
+            <button type="submit" className="worktree-dialog-btn is-danger" disabled={busy || !!deletingPath}>
               删除工作树
             </button>
           </div>

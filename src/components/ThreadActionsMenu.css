@@ -1,4 +1,4 @@
-/* ── ThreadActionsMenu: 聊天操作触发按钮 + 下拉菜单 + 二级子菜单（portal 渲染） ── */
+/* ── ThreadActionsMenu: 聊天操作触发按钮 + 下拉菜单 + 二级子菜单（portal 渲染，支持深浅主题） ── */
 
 .thread-actions-anchor {
   position: relative;
@@ -37,8 +37,12 @@
   color: var(--text-primary);
 }
 
+.thread-actions-trigger:focus:not(:focus-visible) {
+  outline: none;
+}
+
 .thread-actions-trigger:focus-visible {
-  outline: 1px solid var(--accent-blue);
+  outline: 2px solid var(--accent-blue);
   outline-offset: 1px;
 }
 
@@ -61,11 +65,13 @@
   max-height: 70vh;
   overflow-y: auto;
   padding: 6px;
-  background: #212121;
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: var(--bg-primary);
+  border: 1px solid var(--border-default);
   border-radius: 12px;
-  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(255, 255, 255, 0.05);
+  box-shadow: var(--shadow-lg), 0 0 0 1px var(--border-subtle);
+  color: var(--text-primary);
   animation: threadActionsMenuIn 0.12s ease-out;
+  -webkit-app-region: no-drag;
 }
 
 @keyframes threadActionsMenuIn {
@@ -94,7 +100,7 @@
   border: none;
   border-radius: 6px;
   background: transparent;
-  color: #e5e5e5;
+  color: var(--text-primary);
   font-family: inherit;
   font-size: var(--text-sm);
   line-height: 1.35;
@@ -105,12 +111,16 @@
 
 .thread-actions-item:hover:not(:disabled),
 .thread-actions-item.is-active:not(:disabled) {
-  background: rgba(255, 255, 255, 0.08);
-  color: #ffffff;
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.thread-actions-item:focus:not(:focus-visible) {
+  outline: none;
 }
 
 .thread-actions-item:focus-visible {
-  outline: 1px solid var(--accent-blue);
+  outline: 2px solid var(--accent-blue);
   outline-offset: -1px;
 }
 
@@ -121,20 +131,25 @@
   width: 16px;
   height: 16px;
   flex: 0 0 auto;
-  color: #a3a3a3;
+  color: var(--text-secondary);
 }
 
-.thread-actions-item:hover:not(:disabled) .thread-actions-item-icon {
-  color: #ffffff;
+.thread-actions-item:hover:not(:disabled) .thread-actions-item-icon,
+.thread-actions-item.is-active:not(:disabled) .thread-actions-item-icon {
+  color: var(--text-primary);
 }
 
 .thread-actions-item.is-danger {
   color: var(--accent-red);
 }
 
+.thread-actions-item.is-danger .thread-actions-item-icon {
+  color: var(--accent-red);
+}
+
 .thread-actions-item.is-danger:hover:not(:disabled) {
   background: rgba(239, 68, 68, 0.12);
-  color: #ff6b6b;
+  color: var(--accent-red);
 }
 
 .thread-actions-item:disabled {
@@ -153,7 +168,7 @@
 .thread-actions-item-hint {
   flex: 0 0 auto;
   margin-left: auto;
-  color: #737373;
+  color: var(--text-tertiary);
   font-size: calc(11.5px * var(--font-ui-scale, 1));
   font-family: var(--font-mono);
   white-space: nowrap;
@@ -164,11 +179,12 @@
   align-items: center;
   justify-content: center;
   margin-left: auto;
-  color: #737373;
+  color: var(--text-tertiary);
 }
 
-.thread-actions-item:hover:not(:disabled) .thread-actions-item-arrow {
-  color: #d4d4d4;
+.thread-actions-item:hover:not(:disabled) .thread-actions-item-arrow,
+.thread-actions-item.is-active:not(:disabled) .thread-actions-item-arrow {
+  color: var(--text-primary);
 }
 
 /* Submenu flyout */
@@ -183,11 +199,13 @@
   max-height: calc(100vh - 16px);
   overflow-y: auto;
   padding: 5px;
-  background: #242424;
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: var(--bg-primary);
+  border: 1px solid var(--border-default);
   border-radius: 10px;
-  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+  box-shadow: var(--shadow-lg), 0 0 0 1px var(--border-subtle);
+  color: var(--text-primary);
   animation: threadActionsMenuIn 0.12s ease-out;
+  -webkit-app-region: no-drag;
 }
 
 .thread-actions-item-check {
@@ -206,7 +224,7 @@
 .thread-actions-separator {
   height: 1px;
   margin: 5px 6px;
-  background: rgba(255, 255, 255, 0.08);
+  background: var(--border-subtle);
   flex: 0 0 auto;
 }
 
@@ -218,15 +236,18 @@
 }
 
 /* Menu scrollbar */
-.thread-actions-menu::-webkit-scrollbar {
+.thread-actions-menu::-webkit-scrollbar,
+.thread-actions-submenu::-webkit-scrollbar {
   width: 6px;
 }
 
-.thread-actions-menu::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.2);
+.thread-actions-menu::-webkit-scrollbar-thumb,
+.thread-actions-submenu::-webkit-scrollbar-thumb {
+  background: var(--border-strong);
   border-radius: 3px;
 }
 
-.thread-actions-menu::-webkit-scrollbar-track {
+.thread-actions-menu::-webkit-scrollbar-track,
+.thread-actions-submenu::-webkit-scrollbar-track {
   background: transparent;
 }

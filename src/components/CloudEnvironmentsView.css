@@ -388,18 +388,22 @@
 .cloud-envs-controls { position: sticky; top: -24px; z-index: 2; padding: 20px 0 8px; background: var(--bg-main); }
 .cloud-envs-tabs { display: flex; gap: 24px; border-bottom: 1px solid var(--border-subtle); margin-bottom: 16px; }
 .cloud-envs-page button { font: inherit; }
-.cloud-envs-tabs button { border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: none; color: var(--text-secondary); padding: 8px 0 10px; }
-.cloud-envs-tabs button[aria-selected=true] { border-bottom-color: var(--text-primary); color: var(--text-primary); }
+.cloud-envs-tabs button { border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: none; color: var(--text-secondary); padding: 8px 0 10px; cursor: pointer; transition: color 120ms ease, border-color 120ms ease; }
+.cloud-envs-tabs button:hover:not(:disabled) { color: var(--text-primary); }
+.cloud-envs-tabs button[aria-selected=true] { border-bottom-color: var(--text-primary); color: var(--text-primary); font-weight: 500; }
 .cloud-envs-page button:disabled, .cloud-envs-menu button:disabled { cursor: default; opacity: .45; }
 .cloud-envs-toolbar { display: flex; gap: 12px; align-items: center; }
 .cloud-envs-search { min-width: 0; flex: 1; display: flex; gap: 8px; align-items: center; height: 36px; border: 1px solid var(--border-subtle); border-radius: 8px; padding-inline: 10px; color: var(--text-secondary); }
-.cloud-envs-search:focus-within { outline: 2px solid var(--text-secondary); outline-offset: 1px; }
+.cloud-envs-search:focus-within { border-color: var(--border-default, rgba(255, 255, 255, 0.24)); }
 .cloud-envs-search input { width: 0; flex: 1; min-width: 0; border: 0; outline: none; padding: 0; background: transparent; color: var(--text-primary); font: inherit; }
-.cloud-envs-create { display: flex; justify-content: center; align-items: center; flex-shrink: 0; gap: 6px; min-height: 36px; padding: 0 12px; border: 0; border-radius: 8px; color: var(--bg-main); background: var(--text-primary); }
+.cloud-envs-create { display: inline-flex; justify-content: center; align-items: center; flex-shrink: 0; gap: 6px; min-height: 36px; padding: 0 14px; border: 0; border-radius: 8px; color: var(--bg-main); background: var(--text-primary); font-weight: 500; cursor: pointer; transition: opacity 120ms ease; }
+.cloud-envs-create:hover:not(:disabled) { opacity: 0.88; }
 .cloud-envs-list { container: cloud-environments / inline-size; padding-top: 20px; }
 .cloud-envs-columns { display: grid; grid-template-columns: minmax(0,1fr) 32px; align-items: center; gap: 24px; min-height: 32px; padding-inline: 16px; font-size: 12px; color: var(--text-secondary); }
 .cloud-envs-columns > span:nth-child(2) { display: none; }
-.cloud-envs-row { display: flex; align-items: center; gap: 24px; min-height: 64px; padding: 12px 16px; border-bottom: 1px solid var(--border-subtle); box-sizing: border-box; }
+.cloud-envs-row { display: flex; align-items: center; gap: 24px; min-height: 64px; padding: 12px 16px; border-bottom: 1px solid var(--border-subtle); box-sizing: border-box; border-radius: 8px; transition: background-color 120ms ease; }
+.cloud-envs-row:hover { background: var(--bg-hover, rgba(255, 255, 255, 0.03)); }
+.cloud-envs-row-clickable { cursor: pointer; }
 .cloud-envs-row-label { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 4px; }
 .cloud-envs-row-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .cloud-envs-name { display: flex; flex-wrap: wrap; min-width: 0; align-items: center; column-gap: 8px; row-gap: 4px; font-weight: 500; line-height: 20px; }
@@ -436,6 +440,89 @@
 .cloud-envs-footer button { margin: 0; }
 .cloud-envs-embedded { padding: 0; height: auto; overflow: visible; }
 .cloud-envs-embedded .cloud-envs-controls { top: 0; }
+
+/* Direct config editor, delete modal, and Personal Vault (26.1120 parity) */
+.cloud-envs-menu button.cloud-envs-menu-danger:not(:disabled) { color: #f87171; }
+[data-theme="light"] .cloud-envs-menu button.cloud-envs-menu-danger:not(:disabled) { color: #dc2626; }
+.cloud-envs-section-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
+.cloud-envs-section-head h3 { margin: 0; }
+.cloud-envs-field-group { display: flex; flex-direction: column; gap: 16px; }
+.cloud-envs-field { display: flex; flex-direction: column; gap: 6px; }
+.cloud-envs-field > span { font-size: 13px; font-weight: 500; color: var(--text-primary); }
+.cloud-envs-field input,
+.cloud-envs-field select,
+.cloud-envs-config input[type="text"],
+.cloud-envs-code-input,
+.cloud-vault-filter,
+.cloud-vault-field input,
+.cloud-vault-field select {
+  width: 100%;
+  box-sizing: border-box;
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  background: var(--bg-surface-2, rgba(255, 255, 255, 0.04));
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 13.5px;
+  padding: 8px 10px;
+  outline: none;
+  transition: border-color 120ms ease;
+}
+.cloud-envs-field input:focus,
+.cloud-envs-field select:focus,
+.cloud-envs-config input[type="text"]:focus,
+.cloud-envs-code-input:focus,
+.cloud-vault-filter:focus,
+.cloud-vault-field input:focus,
+.cloud-vault-field select:focus {
+  border-color: var(--border-default, rgba(255, 255, 255, 0.28));
+}
+.cloud-envs-code-input { font-family: var(--font-mono, monospace); font-size: 12.5px; line-height: 19px; resize: vertical; min-height: 84px; }
+.cloud-envs-network-restricted { display: flex; flex-direction: column; gap: 10px; margin-top: 10px; }
+.cloud-envs-host-list { display: flex; flex-wrap: wrap; gap: 6px; }
+.cloud-envs-host-chip { display: inline-flex; align-items: center; gap: 6px; padding: 3px 8px; border: 1px solid var(--border-subtle); border-radius: 9999px; background: var(--bg-surface-2, rgba(255, 255, 255, 0.05)); font-size: 12px; font-family: var(--font-mono, monospace); }
+.cloud-envs-host-chip button { display: inline-flex; align-items: center; justify-content: center; border: 0; background: transparent; color: var(--text-secondary); padding: 0; cursor: pointer; }
+.cloud-envs-host-chip button:hover { color: var(--text-primary); }
+.cloud-envs-host-add { display: flex; gap: 8px; align-items: center; }
+.cloud-envs-host-add input { flex: 1; min-width: 0; }
+.cloud-envs-save-primary { border: 0 !important; background: var(--text-primary) !important; color: var(--bg-main) !important; font-weight: 500; cursor: pointer; }
+.cloud-envs-save-notice { margin: 12px 0 0; font-size: 13px; color: var(--text-secondary); }
+
+.cloud-vault-root { display: flex; flex-direction: column; gap: 8px; }
+.cloud-vault-toolbar { margin-top: 8px; }
+.cloud-vault-filter { width: auto; min-width: 124px; height: 36px; padding: 0 10px; flex-shrink: 0; cursor: pointer; }
+.cloud-vault-list { padding-top: 12px; }
+.cloud-vault-row { justify-content: space-between; gap: 16px; }
+.cloud-vault-key { font-family: var(--font-mono, monospace); font-size: 13.5px; font-weight: 500; color: var(--text-primary); user-select: text; word-break: break-all; }
+.cloud-vault-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12.5px; color: var(--text-secondary); }
+.cloud-vault-row-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+.cloud-vault-btn { display: inline-flex; align-items: center; justify-content: center; height: 30px; padding: 0 12px; border: 1px solid var(--border-subtle); border-radius: 8px; background: var(--bg-surface-2, rgba(255, 255, 255, 0.05)); color: var(--text-primary); font-size: 13px; cursor: pointer; white-space: nowrap; transition: background-color 120ms ease, border-color 120ms ease; }
+.cloud-vault-btn:hover:not(:disabled) { background: var(--bg-hover, rgba(255, 255, 255, 0.09)); border-color: var(--border-default); }
+.cloud-vault-btn-danger { color: #f87171; border-color: rgba(248, 113, 113, 0.28); }
+.cloud-vault-btn-danger:hover:not(:disabled) { background: rgba(248, 113, 113, 0.12); border-color: rgba(248, 113, 113, 0.45); }
+.cloud-vault-btn-danger-solid { border: 0; background: #dc2626; color: #ffffff; font-weight: 500; min-height: 36px; padding: 0 14px; }
+.cloud-vault-btn-danger-solid:hover:not(:disabled) { background: #b91c1c; }
+.cloud-vault-load-more { display: flex; justify-content: center; padding: 12px 0; }
+.cloud-vault-dialog { width: min(480px, calc(100vw - 32px)); padding: 20px 22px; border: 1px solid var(--border-default, var(--border-subtle)); border-radius: 14px; background: var(--bg-surface, #202023); color: var(--text-primary); box-shadow: 0 16px 40px rgba(0, 0, 0, 0.45); box-sizing: border-box; }
+.cloud-vault-dialog::backdrop { background: rgba(0, 0, 0, 0.55); }
+.cloud-vault-form { display: flex; flex-direction: column; gap: 16px; }
+.cloud-vault-form h3 { margin: 0; font-size: 16px; font-weight: 600; color: var(--text-primary); }
+.cloud-vault-dialog-desc { margin: 0; font-size: 13.5px; line-height: 20px; color: var(--text-secondary); }
+.cloud-vault-fields { display: flex; flex-direction: column; gap: 14px; }
+.cloud-vault-field { display: flex; flex-direction: column; gap: 6px; }
+.cloud-vault-field > span { font-size: 13px; font-weight: 500; color: var(--text-primary); }
+.cloud-vault-mono-input { font-family: var(--font-mono, monospace); }
+.cloud-vault-value-wrap { display: flex; align-items: center; gap: 6px; }
+.cloud-vault-value-wrap input { flex: 1; min-width: 0; }
+.cloud-vault-eye-btn { display: inline-flex; align-items: center; justify-content: center; width: 34px; height: 34px; flex: none; border: 1px solid var(--border-subtle); border-radius: 8px; background: transparent; color: var(--text-secondary); cursor: pointer; }
+.cloud-vault-eye-btn:hover:not(:disabled) { color: var(--text-primary); background: var(--bg-hover); }
+.cloud-vault-field-hint { font-size: 12px; color: var(--text-secondary); line-height: 18px; }
+.cloud-vault-field-error { margin: 0; font-size: 12.5px; line-height: 18px; color: #f87171; }
+[data-theme="light"] .cloud-vault-field-error { color: #dc2626; }
+.cloud-vault-env-checklist { display: flex; flex-direction: column; gap: 6px; max-height: 160px; overflow-y: auto; padding: 8px 10px; border: 1px solid var(--border-subtle); border-radius: 8px; background: var(--bg-surface-2, rgba(255, 255, 255, 0.03)); }
+.cloud-vault-check-row { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text-primary); cursor: pointer; }
+.cloud-vault-check-row input { width: auto; margin: 0; }
+.cloud-vault-dialog-footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
 @container cloud-environments (min-width: 512px) {
   .cloud-envs-columns { grid-template-columns: minmax(0,1fr) 128px 32px; }
   .cloud-envs-columns > span:nth-child(2) { display: block; }

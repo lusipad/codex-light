@@ -17,7 +17,7 @@ interface PluginDirectoryIncludedProps {
   loadSkillContents?: (skill: SkillSummary, installed: SkillMetadata | null) => Promise<string>;
   onOpenMcpSettings?: () => void;
   onOpenApp?: (appId: string) => void;
-  onOpenHooksSettings?: () => void;
+  onOpenHooksSettings?: (pluginId?: string) => void;
   onOpenSkillFile?: (path: string) => boolean | Promise<boolean>;
   onTrySkill?: (skill: SkillMetadata) => boolean | Promise<boolean>;
   onToggleSkill?: (skill: SkillMetadata) => void;
@@ -109,7 +109,7 @@ export function PluginDirectoryIncluded({ presentation = "directory", detail, in
     </section>}
     {detail.hooks.length > 0 && <section aria-label="钩子">
       <div className="pm-detail-included-heading">{sectionHeading("钩子", detail.hooks.length)}
-        {onOpenHooksSettings && <button type="button" className="pm-detail-included-settings" onClick={onOpenHooksSettings}>{presentation === "settings" ? "在设置中管理" : "设置"}</button>}</div>
+        {onOpenHooksSettings && <button type="button" className="pm-detail-included-settings" onClick={() => onOpenHooksSettings(detail.summary.id)}>{presentation === "settings" ? "在设置中管理" : "设置"}</button>}</div>
       <div className="pm-detail-included-list">{detail.hooks.map(hook => <div className="pm-detail-included-row" key={hook.key}>
         <span className="pm-detail-included-icon"><Workflow size={24} aria-hidden="true" /></span><span className="pm-detail-included-copy">{hook.eventName}</span>
       </div>)}</div>

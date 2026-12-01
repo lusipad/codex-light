@@ -98,6 +98,16 @@ card.setProps(props);
 const trigger = card.find(node => node.props.role === "button");
 assert.equal(trigger.props["aria-label"], "Window title");
 assert.equal(trigger.props.style.height, 148);
+const fallbackTransition = card.find(node => typeof node.props.className === "string" && node.props.className.includes("appshot-transition"));
+assert.ok(fallbackTransition, "completed hotkey card preserves .appshot-transition container");
+assert.ok(all(fallbackTransition).some(node => node.type === "img" && node.props.src === image && node.props.alt === "Window title"),
+  "completed composer card without transitionSnapshotDataUrl renders real screenshot thumbnail instead of blank span");
+assert.equal(text(card.find(node => node.props.className === "appshot-composer-title")), "Window title",
+  "completed composer fallback card renders single-line window title");
+card.setProps({ ...props, context: { ...context, windowTitle: null, appName: "Notepad" } });
+assert.equal(text(card.find(node => node.props.className === "appshot-composer-title")), "Notepad",
+  "composer fallback card falls back to appName when windowTitle is null");
+card.setProps(props);
 trigger.props.onClick(); card.render();
 const previewNode = card.find(node => typeof node.type === "function");
 assert.ok(previewNode, "a real completed screenshot opens the dedicated preview");

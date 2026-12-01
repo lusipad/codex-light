@@ -505,7 +505,7 @@ function mount(overrides = {}) {
     setQuickSearchMode: mode => entry.push(mode),
     setShowQuickSearch: open => entry.push(open),
   })();
-  assert.deepEqual(entry, ["", "chats", true], "sidebar opens the dedicated chat mode");
+  assert.deepEqual(entry, ["", "root", true], "sidebar search opens official 26.1120 All/Quick Actions search modal");
   results.at(-1).onSelect();
   assert.equal(view.context.pendingChatSelection.current.ids.size, 25);
   view.context.chatPaging = { limit: 50, threads: [{ id: "0", name: "same server hit" }, { id: "new", name: "new hit" }] };

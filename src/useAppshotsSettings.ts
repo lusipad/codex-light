@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { isTauriRuntime, tauriListen } from "./bridge";
-import { readLocalAppshotsAccess, type AppshotsAccess } from "./appshotsAccess";
+import { invalidateLocalAppshotsAccessCache, readLocalAppshotsAccess, type AppshotsAccess } from "./appshotsAccess";
 import { serviceErrorMessage } from "./chatgptService";
-import { readAppshotsSettings, readAppshotsDestination, setAppshotsHotkey, writeAppshotsDestination,
+import { readAppshotsSettings, readAppshotsDestination, setAppshotsHotkey, writeAppshotsDestination, writeAppshotsSoundEnabled,
   type AppshotsSettingsSnapshot, type AppshotsHotkey, type AppshotsDestination } from "./appshotsSettings";
 
 interface SettingsView {
@@ -12,6 +12,9 @@ interface SettingsView {
   destination: string;
   destinationPending: boolean;
   destinationError: string | null;
+  soundEnabled: boolean;
+  soundPending: boolean;
+  soundError: string | null;
   hotkeyPending: boolean;
   hotkeyError: string | null;
   readError: string | null;
@@ -20,10 +23,11 @@ interface Actions {
   token: object;
   hotkey: (value: AppshotsHotkey) => void;
   destination: (value: AppshotsDestination) => void;
+  sound: (value: boolean) => void;
 }
 
-export function useAppshotsSettings({ scope, connected, onError }: {
-  scope: string; connected: boolean; onError?: (message: string) => void;
+export function useAppshotsSettings({ scope, connected, onError, onRetryEntry }: {
+  scope: string; connected: boolean; onError?: (message: string) => void; onRetryEntry?: () => void;
 }) {
   const [revision, setRevision] = useState(0);
   const supportedHost = isTauriRuntime() && navigator.platform.startsWith("Win");
@@ -33,11 +37,12 @@ export function useAppshotsSettings({ scope, connected, onError }: {
   if (lifetime.current.key !== key) lifetime.current = { key };
   const token = lifetime.current;
   const notify = useRef(onError); notify.current = onError;
+  const retryEntry = useRef(onRetryEntry); retryEntry.current = onRetryEntry;
   const [view, setView] = useState<SettingsView | null>(null);
   const actions = useRef<Actions | null>(null);
-  // Keep old and new scopes' writes serialized; cancellation cannot undo a write
-  // already delivered to app-server. A new choice always gets a fresh version.
-  const destinationQueue = useRef<Promise<unknown>>(Promise.resolve());
+  // Keep old and new scopes' config writes serialized; cancellation cannot undo a write
+  // already delivered to app-server. A new choice always gets a fresh CAS version.
+  const configWriteQueue = useRef<Promise<unknown>>(Promise.resolve());
 
   useEffect(() => {
     if (!enabled) return;
@@ -45,8 +50,9 @@ export function useAppshotsSettings({ scope, connected, onError }: {
     let access: AppshotsAccess | null = null, snapshot: AppshotsSettingsSnapshot | null = null;
     let destination = "automatic", confirmedDestination = "automatic", hotkeyPending = false, hotkeyError: string | null = null;
     let destinationError: string | null = null;
+    let soundEnabled = true, confirmedSoundEnabled = true, soundError: string | null = null;
     let readError: string | null = null;
-    let destinationWrites = 0, destinationVersion = 0, readVersion = 0, stateVersion = 0;
+    let destinationWrites = 0, destinationVersion = 0, soundWrites = 0, soundVersion = 0, readVersion = 0, stateVersion = 0;
     const unlisten: (() => void)[] = [];
     const current = () => lifetime.current === token && !signal.aborted;
     const publish = () => {
@@ -54,6 +60,8 @@ export function useAppshotsSettings({ scope, connected, onError }: {
         setView({
           token, access, snapshot, destination,
           destinationPending: destinationWrites > 0, destinationError,
+          soundEnabled,
+          soundPending: soundWrites > 0, soundError,
           hotkeyPending, hotkeyError, readError,
         });
       }
@@ -66,22 +74,26 @@ export function useAppshotsSettings({ scope, connected, onError }: {
     };
     const reload = async () => {
       if (!current()) return;
-      if (hotkeyPending || destinationWrites) { return; }
+      if (hotkeyPending || destinationWrites || soundWrites) { return; }
       const request = ++readVersion;
       try {
-        const nextAccess = await readLocalAppshotsAccess(signal, "windows");
+        const nextAccess = await readLocalAppshotsAccess(signal, "windows", { preferCachedBootstrap: true });
         if (!current() || request !== readVersion) return;
         readError = null;
         access = nextAccess;
         if (access.enabled !== true) { snapshot = null; publish(); return; }
         const next = await readAppshotsDestination(access.identity, signal);
         if (!current() || request !== readVersion) return;
-        snapshot = next; confirmedDestination = next.destination; destination = next.destination; publish();
+        snapshot = next;
+        confirmedDestination = next.destination; destination = next.destination;
+        confirmedSoundEnabled = typeof next.soundEnabled === "boolean" ? next.soundEnabled : true;
+        soundEnabled = confirmedSoundEnabled;
+        publish();
       } catch (cause) { if (request === readVersion) report(cause); }
     };
     const afterWrite = () => {
       publish();
-      if (!hotkeyPending && !destinationWrites) { void reload(); }
+      if (!hotkeyPending && !destinationWrites && !soundWrites) { void reload(); }
     };
     const runtimeSince = (next: AppshotsSettingsSnapshot, started: number) => snapshot && stateVersion !== started
       ? { ...next, supported: snapshot.supported, registration: snapshot.registration } : next;
@@ -139,8 +151,38 @@ export function useAppshotsSettings({ scope, connected, onError }: {
             if (current()) afterWrite();
           }
         };
-        const queued = destinationQueue.current.then(write, write);
-        destinationQueue.current = queued.catch(() => {});
+        const queued = configWriteQueue.current.then(write, write);
+        configWriteQueue.current = queued.catch(() => {});
+      },
+      sound: value => {
+        if (!qualified() || soundWrites > 0 || !snapshot || !access) return;
+        const identity = access.identity, request = ++soundVersion, startedState = stateVersion;
+        soundEnabled = value; soundError = null; soundWrites++; readVersion++; publish();
+        const write = async () => {
+          if (!current()) return;
+          try {
+            const result = await writeAppshotsSoundEnabled(identity, value, signal);
+            if (!current()) return;
+            confirmedSoundEnabled = typeof result.effective.soundEnabled === "boolean" ? result.effective.soundEnabled : value;
+            if (request !== soundVersion) return;
+            const next = runtimeSince(result.effective, startedState);
+            // A sound result does not acknowledge a separate hotkey write.
+            snapshot = snapshot ? { ...next, configuredHotkey: snapshot.configuredHotkey,
+              configuredHotkeyDefaulted: snapshot.configuredHotkeyDefaulted } : next;
+            soundEnabled = confirmedSoundEnabled;
+            soundError = null;
+          } catch {
+            if (!current() || request !== soundVersion) return;
+            soundEnabled = confirmedSoundEnabled;
+            soundError = "无法保存应用快照音效设置，请重试。";
+            notify.current?.(soundError);
+          } finally {
+            soundWrites--;
+            if (current()) afterWrite();
+          }
+        };
+        const queued = configWriteQueue.current.then(write, write);
+        configWriteQueue.current = queued.catch(() => {});
       },
     };
     void (async () => {
@@ -152,11 +194,12 @@ export function useAppshotsSettings({ scope, connected, onError }: {
             if (snapshot) { snapshot = { ...snapshot, supported: event.supported,
               registration: event.registration as AppshotsSettingsSnapshot["registration"] }; publish(); }
           }
-          if (!hotkeyPending && !destinationWrites) void reload();
+          if (!hotkeyPending && !destinationWrites && !soundWrites) void reload();
         });
         if (!current()) { entry(); return; } unlisten.push(entry);
         const identity = await tauriListen("chatgpt-service:invalidated", () => {
           if (!current()) return;
+          invalidateLocalAppshotsAccessCache();
           controller.abort(); setView(null); setRevision(value => value + 1);
         });
         if (!current()) { identity(); return; } unlisten.push(identity);
@@ -169,6 +212,8 @@ export function useAppshotsSettings({ scope, connected, onError }: {
   }, [key]);
 
   const current = view?.token === token && enabled ? view : null;
+  const available = current?.access?.enabled === true && current.snapshot?.eligible === true
+    && current.snapshot.ownerState === "active" && current.snapshot.supported === true;
   const unavailableMessage = !supportedHost ? "当前平台不支持原生应用快照。"
     : !connected ? "连接已断开，重新连接后即可读取设置。"
     : current?.readError ?? (!current ? "正在读取应用快照设置…"
@@ -176,19 +221,14 @@ export function useAppshotsSettings({ scope, connected, onError }: {
       : current.access?.enabled !== true ? "无法确认应用快照使用资格。"
       : "原生应用快照功能尚未就绪。");
   return {
-    available: current?.access?.enabled === true && current.snapshot?.eligible === true
-      && current.snapshot.ownerState === "active" && current.snapshot.supported === true,
+    available,
     unavailableMessage,
-    onRetry: enabled && current && (
-      current.readError !== null
-      || current.access?.enabled === null
-      || (current.access?.enabled === true && (
-        current.snapshot?.ownerState === "unavailable"
-        || current.snapshot?.supported === false
-        || current.snapshot?.supported === null
-      ))
-    )
-      ? () => setRevision(value => value + 1) : undefined,
+    onRetry: enabled && current && !available
+      ? () => {
+        invalidateLocalAppshotsAccessCache();
+        setRevision(value => value + 1);
+        retryEntry.current?.();
+      } : undefined,
     configuredHotkey: current?.snapshot?.configuredHotkey ?? null,
     supported: current?.snapshot?.supported ?? null,
     hotkeyPending: current?.hotkeyPending ?? false,
@@ -196,8 +236,12 @@ export function useAppshotsSettings({ scope, connected, onError }: {
     destination: current?.destination ?? "automatic",
     destinationPending: current?.destinationPending ?? false,
     destinationError: current?.destinationError ?? null,
+    soundEnabled: current?.soundEnabled ?? true,
+    soundPending: current?.soundPending ?? false,
+    soundError: current?.soundError ?? null,
     miniFeature: current?.access?.miniFeature ?? null,
     onHotkeyChange: (value: AppshotsHotkey) => { if (actions.current?.token === token) actions.current.hotkey(value); },
     onDestinationChange: (value: AppshotsDestination) => { if (actions.current?.token === token) actions.current.destination(value); },
+    onSoundEnabledChange: (value: boolean) => { if (actions.current?.token === token) actions.current.sound(value); },
   };
 }

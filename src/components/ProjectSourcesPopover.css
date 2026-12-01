@@ -1,18 +1,21 @@
-/* ── Project & Sources Popover (1:1 with Codex Desktop App) ── */
+/* ── Project & Sources Summary Popover (1:1 with Official Codex 26.1120) ── */
 
 .project-sources-popover {
   position: absolute;
   top: calc(100% + 8px);
   right: 0;
   z-index: 1200;
-  width: 250px;
-  background: #212121;
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  width: 264px;
+  max-width: calc(100vw - 24px);
+  background: var(--bg-primary);
+  border: 1px solid var(--border-default);
   border-radius: 14px;
   padding: 8px 6px;
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(255, 255, 255, 0.04);
+  box-shadow: var(--shadow-lg), 0 0 0 1px var(--border-subtle);
+  color: var(--text-primary);
   animation: projectPopoverIn 0.12s ease-out;
   user-select: none;
+  -webkit-app-region: no-drag;
 }
 
 @keyframes projectPopoverIn {
@@ -26,18 +29,28 @@
   }
 }
 
+.project-sources-popover button:focus:not(:focus-visible) {
+  outline: none;
+}
+
+.project-sources-popover button:focus-visible {
+  outline: 2px solid var(--accent-blue);
+  outline-offset: 1px;
+}
+
 .project-sources-header {
   position: relative;
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
   padding: 6px 10px 8px 10px;
 }
 
 .project-sources-title {
   font-size: calc(14.5px * var(--font-ui-scale, 1));
   font-weight: 500;
-  color: #ffffff;
+  color: var(--text-primary);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -49,17 +62,23 @@
   justify-content: center;
   width: 26px;
   height: 26px;
+  flex: 0 0 auto;
   border-radius: 6px;
   border: none;
   background: transparent;
-  color: #a3a3a3;
+  color: var(--text-secondary);
   cursor: pointer;
-  transition: all 0.12s ease;
+  transition: background-color 0.12s ease, color 0.12s ease;
 }
 
-.project-sources-icon-btn:hover {
-  background: rgba(255, 255, 255, 0.08);
-  color: #ffffff;
+.project-sources-icon-btn:hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.project-sources-icon-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
 }
 
 .project-actions-flyout {
@@ -67,12 +86,12 @@
   top: 100%;
   right: 4px;
   z-index: 1210;
-  width: 180px;
-  background: #262626;
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  width: 184px;
+  background: var(--bg-card);
+  border: 1px solid var(--border-default);
   border-radius: 10px;
   padding: 4px;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+  box-shadow: var(--shadow-md);
 }
 
 .project-action-row {
@@ -84,37 +103,45 @@
   border: none;
   border-radius: 6px;
   background: transparent;
-  color: #e5e5e5;
+  color: var(--text-primary);
   font-size: calc(12.5px * var(--font-ui-scale, 1));
+  font-family: inherit;
   cursor: pointer;
   text-align: left;
+  transition: background-color 0.12s ease, color 0.12s ease;
 }
 
 .project-action-row:hover {
-  background: rgba(255, 255, 255, 0.08);
-  color: #ffffff;
+  background: var(--bg-hover);
+  color: var(--text-primary);
 }
 
 .project-sources-item {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
   width: 100%;
+  min-width: 0;
   padding: 8px 10px;
   border: none;
   border-radius: 8px;
   background: transparent;
-  color: #e5e5e5;
+  color: var(--text-primary);
   font-size: calc(13.5px * var(--font-ui-scale, 1));
   font-family: inherit;
   cursor: pointer;
   text-align: left;
-  transition: background 0.12s ease, color 0.12s ease;
+  transition: background-color 0.12s ease, color 0.12s ease;
 }
 
-.project-sources-item:hover {
-  background: rgba(255, 255, 255, 0.08);
-  color: #ffffff;
+.project-sources-item--static {
+  cursor: default;
+}
+
+.project-sources-item:hover:not(.project-sources-item--static),
+.project-sources-item.is-active {
+  background: var(--bg-hover);
+  color: var(--text-primary);
 }
 
 .project-sources-item-icon {
@@ -123,16 +150,21 @@
   justify-content: center;
   width: 20px;
   height: 20px;
-  color: #a3a3a3;
+  color: var(--text-secondary);
   flex: 0 0 auto;
 }
 
-.project-sources-item:hover .project-sources-item-icon {
-  color: #ffffff;
+.project-sources-item:hover:not(.project-sources-item--static) .project-sources-item-icon,
+.project-sources-item.is-active .project-sources-item-icon {
+  color: var(--text-primary);
 }
 
 .project-sources-item-label {
   flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .project-source-status-dot {
@@ -140,13 +172,13 @@
   height: 7px;
   border-radius: 50%;
   background: #22c55e;
-  box-shadow: 0 0 6px rgba(34, 197, 94, 0.6);
+  box-shadow: 0 0 6px rgba(34, 197, 94, 0.55);
   flex: 0 0 auto;
 }
 
 .project-sources-divider {
   height: 1px;
-  background: rgba(255, 255, 255, 0.08);
+  background: var(--border-subtle);
   margin: 6px 4px;
 }
 
@@ -160,5 +192,75 @@
 .project-sources-section-title {
   font-size: var(--text-sm);
   font-weight: 500;
-  color: #a3a3a3;
+  color: var(--text-secondary);
+}
+
+/* ── Embedded Local Environment Actions (Official 26.1120 728869 @595473) ── */
+.project-sources-environment-section {
+  width: 100%;
+  margin-top: 2px;
+}
+
+.project-sources-popover .environment-actions--embedded {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 2px;
+  width: 100%;
+}
+
+.project-sources-popover .environment-actions-embedded-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  min-width: 0;
+}
+
+.project-sources-popover .environment-actions-embedded-trigger {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.project-sources-popover .environment-actions-embedded-meta {
+  flex: 0 1 auto;
+  max-width: 92px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-xs);
+  color: var(--text-tertiary);
+}
+
+.project-sources-popover .environment-actions-embedded-run {
+  margin-right: 4px;
+}
+
+.project-sources-popover .environment-actions-menu--embedded {
+  position: static;
+  top: auto;
+  right: auto;
+  width: 100%;
+  margin: 2px 0 4px;
+  padding: 4px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  background: var(--bg-secondary);
+  box-shadow: none;
+}
+
+.project-sources-popover .environment-actions-menu--embedded button {
+  padding: 6px 8px;
+  font-size: var(--text-sm);
+}
+
+.project-sources-popover .environment-actions-feedback--embedded {
+  position: static;
+  right: auto;
+  top: auto;
+  width: 100%;
+  max-width: none;
+  margin: 2px 0;
+  padding: 5px 8px;
+  box-shadow: none;
 }

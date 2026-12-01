@@ -1,7 +1,7 @@
 use base64::Engine;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -12,12 +12,188 @@ const DESKTOP_WORKSPACE_LABELS_KEY: &str = "electron-workspace-root-labels";
 const ACTIVE_WORKSPACE_ROOTS_KEY: &str = "active-workspace-roots";
 const PINNED_THREAD_IDS_KEY: &str = "pinned-thread-ids";
 const PINNED_PROJECT_IDS_KEY: &str = "pinned-project-ids";
+const PROJECT_APPEARANCES_KEY: &str = "project-appearances";
 const ARCHIVED_THREADS_KEY: &str = "archivedThreads";
 const THREAD_WORKSPACE_HINTS_KEY: &str = "thread-workspace-root-hints";
 const PERSISTED_ATOM_STATE_KEY: &str = "electron-persisted-atom-state";
 const LOCAL_PROJECTS_ATOM_KEY: &str = "local-projects";
 const PROJECT_ORDER_ATOM_KEY: &str = "project-order";
 const SELECTED_PROJECT_ATOM_KEY: &str = "selected-project";
+
+pub const OFFICIAL_PROJECT_APPEARANCE_ICONS: [&str; 30] = [
+    "folder",
+    "currency-dollar",
+    "book",
+    "graduation-cap",
+    "edit",
+    "writing",
+    "function",
+    "terminal",
+    "music",
+    "popcorn",
+    "customize",
+    "palette",
+    "stethoscope",
+    "health",
+    "lotus",
+    "suitcase",
+    "bar-chart",
+    "kettlebell",
+    "dumbbell",
+    "logs",
+    "scale",
+    "desk-globe",
+    "plane",
+    "globe",
+    "wrench",
+    "paw",
+    "flask",
+    "brain",
+    "heart",
+    "plant",
+];
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum ProjectAppearanceColor {
+    Black,
+    Blue,
+    Green,
+    Orange,
+    Pink,
+    Purple,
+    Red,
+    Yellow,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+pub enum ProjectAppearanceMarker {
+    Icon { icon: String },
+    Emoji { emoji: String },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProjectAppearance {
+    pub color: ProjectAppearanceColor,
+    pub marker: ProjectAppearanceMarker,
+}
+
+fn normalize_project_appearance_icon_for_read(raw: &str) -> Option<&'static str> {
+    let trimmed = raw.trim();
+    if let Some(&official) = OFFICIAL_PROJECT_APPEARANCE_ICONS
+        .iter()
+        .find(|&&id| id == trimmed)
+    {
+        return Some(official);
+    }
+    // Official WHqL legacy icon aliases for reading existing .codex-global-state.json files.
+    match trimmed {
+        "balancing-scale" => Some("scale"),
+        "building" | "bug" | "cube" | "gift" | "lightning" | "openai" | "pointer" | "star"
+        | "target" => Some("folder"),
+        "cat" => Some("paw"),
+        "code" | "code-brackets" => Some("function"),
+        "globe-spin" => Some("desk-globe"),
+        "graduation" => Some("graduation-cap"),
+        "lightbulb" | "network" => Some("brain"),
+        "lite" => Some("lotus"),
+        "notebook" => Some("logs"),
+        "pencil" => Some("edit"),
+        "pens" | "puzzle" => Some("customize"),
+        "presentation" => Some("bar-chart"),
+        "search" => Some("globe"),
+        "waveform" => Some("music"),
+        _ => None,
+    }
+}
+
+fn validate_project_appearance(appearance: ProjectAppearance) -> Result<ProjectAppearance, String> {
+    let marker = match appearance.marker {
+        ProjectAppearanceMarker::Icon { icon } => {
+            let trimmed = icon.trim();
+            if !OFFICIAL_PROJECT_APPEARANCE_ICONS.contains(&trimmed) {
+                return Err(format!("不支持的项目图标：{trimmed}"));
+            }
+            ProjectAppearanceMarker::Icon {
+                icon: trimmed.to_string(),
+            }
+        }
+        ProjectAppearanceMarker::Emoji { emoji } => {
+            let trimmed = emoji.trim();
+            if trimmed.is_empty()
+                || trimmed.chars().count() > 32
+                || trimmed.chars().any(char::is_control)
+            {
+                return Err("项目表情符号无效。".to_string());
+            }
+            ProjectAppearanceMarker::Emoji {
+                emoji: trimmed.to_string(),
+            }
+        }
+    };
+    Ok(ProjectAppearance {
+        color: appearance.color,
+        marker,
+    })
+}
+
+fn parse_project_appearances(value: &Value) -> BTreeMap<String, ProjectAppearance> {
+    let mut parsed = BTreeMap::new();
+    let Some(entries) = value.as_object() else {
+        return parsed;
+    };
+    for (project_id, raw) in entries {
+        let project_id = project_id.trim();
+        if project_id.is_empty() {
+            continue;
+        }
+        let Some(obj) = raw.as_object() else {
+            continue;
+        };
+        let Some(color_val) = obj.get("color") else {
+            continue;
+        };
+        let Ok(color) = serde_json::from_value::<ProjectAppearanceColor>(color_val.clone()) else {
+            continue;
+        };
+        let Some(marker_obj) = obj.get("marker").and_then(Value::as_object) else {
+            continue;
+        };
+        let marker = match marker_obj.get("kind").and_then(Value::as_str) {
+            Some("icon") => {
+                let Some(icon_raw) = marker_obj.get("icon").and_then(Value::as_str) else {
+                    continue;
+                };
+                let Some(icon) = normalize_project_appearance_icon_for_read(icon_raw) else {
+                    continue;
+                };
+                ProjectAppearanceMarker::Icon {
+                    icon: icon.to_string(),
+                }
+            }
+            Some("emoji") => {
+                let Some(emoji_raw) = marker_obj.get("emoji").and_then(Value::as_str) else {
+                    continue;
+                };
+                let trimmed = emoji_raw.trim();
+                if trimmed.is_empty()
+                    || trimmed.chars().count() > 32
+                    || trimmed.chars().any(char::is_control)
+                {
+                    continue;
+                }
+                ProjectAppearanceMarker::Emoji {
+                    emoji: trimmed.to_string(),
+                }
+            }
+            _ => continue,
+        };
+        parsed.insert(project_id.to_string(), ProjectAppearance { color, marker });
+    }
+    parsed
+}
 
 pub const VOICE_MICROPHONE_ID_KEY: &str = "voice-microphone-id";
 pub const VOICE_LANGUAGE_KEY: &str = "voice-language";
@@ -199,6 +375,88 @@ fn is_project_assignment(value: &Value) -> bool {
     ) && value.get("projectId").and_then(Value::as_str).is_some()
 }
 
+const OWNER_VALUE_PREFIX: &str = "electron-owner-value:";
+
+fn owner_scoped_values<'a>(state: &'a Map<String, Value>, base_key: &str) -> Vec<&'a Value> {
+    let prefix = format!("{OWNER_VALUE_PREFIX}{base_key}:");
+    let mut matched: Vec<(&String, &Value)> = state
+        .iter()
+        .filter(|(key, _)| key.strip_prefix(&prefix).is_some_and(|suffix| !suffix.is_empty()))
+        .collect();
+    matched.sort_by(|(a, _), (b, _)| a.cmp(b));
+    matched.into_iter().map(|(_, value)| value).collect()
+}
+
+fn parse_selected_local_project_id(
+    value: Option<&Value>,
+    project_ids: &std::collections::HashSet<String>,
+) -> Option<String> {
+    value
+        .and_then(Value::as_object)
+        .filter(|project| project.get("type").and_then(Value::as_str) == Some("local"))
+        .and_then(|project| project.get("projectId"))
+        .and_then(Value::as_str)
+        .filter(|id| project_ids.contains(*id))
+        .map(str::to_owned)
+}
+
+fn collect_local_projects_from_map(
+    projects: &Map<String, Value>,
+    state: &Map<String, Value>,
+    project_identity: &str,
+    seen_ids: &mut std::collections::HashSet<String>,
+    parsed_projects: &mut Vec<(String, Value)>,
+) {
+    for (map_id, value) in projects {
+        let Some(project) = value.as_object() else {
+            continue;
+        };
+        let Some(id) = project
+            .get("id")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|id| !id.is_empty() && *id == map_id)
+        else {
+            continue;
+        };
+        if seen_ids.contains(id) {
+            continue;
+        }
+        let name = project
+            .get("name")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|name| !name.is_empty());
+        let created_at = project.get("createdAt").filter(|value| value.is_number());
+        let Some(name) = name else { continue };
+        let Some(created_at) = created_at else {
+            continue;
+        };
+        let Some(root_paths) = project.get("rootPaths").and_then(Value::as_array) else {
+            continue;
+        };
+        let roots: Vec<String> = root_paths
+            .iter()
+            .filter_map(Value::as_str)
+            .map(normalize_fs_path)
+            .filter(|path| !path.is_empty())
+            .collect();
+        if id.is_empty() || roots.is_empty() || roots.len() != root_paths.len() {
+            continue;
+        }
+        let mut item = Map::new();
+        item.insert("id".to_string(), Value::String(id.to_string()));
+        item.insert("name".to_string(), Value::String(name.to_string()));
+        item.insert("rootPaths".to_string(), json!(roots));
+        item.insert("createdAt".to_string(), created_at.clone());
+        if let Some(server_id) = workspace_server_project_id(state, project_identity, id) {
+            item.insert("serverProjectId".to_string(), Value::String(server_id));
+        }
+        seen_ids.insert(id.to_string());
+        parsed_projects.push((id.to_string(), Value::Object(item)));
+    }
+}
+
 fn read_sidebar_project_membership(state: &Map<String, Value>) -> Value {
     let assignments: Map<String, Value> = state
         .get("thread-project-assignments")
@@ -223,11 +481,10 @@ fn read_sidebar_project_membership(state: &Map<String, Value>) -> Value {
         .unwrap_or_default();
     let mut workspace_assignments = Map::new();
     let mut local_projects = Vec::new();
-    let mut selected_project_id = Value::Null;
-    if let Some(atoms) = state
+    let atoms = state
         .get(PERSISTED_ATOM_STATE_KEY)
-        .and_then(Value::as_object)
-    {
+        .and_then(Value::as_object);
+    if let Some(atoms) = atoms {
         for (key, value) in atoms {
             let Some(id) = key
                 .strip_prefix("thread-workspace-state-v1:")
@@ -245,95 +502,73 @@ fn read_sidebar_project_membership(state: &Map<String, Value>) -> Value {
                 workspace_assignments.insert(id.to_owned(), assignment.clone());
             }
         }
-
-        let project_identity = format!("local:{}", codex_home_dir().to_string_lossy());
-        let mut parsed_projects: Vec<(String, Value)> = Vec::new();
-        if let Some(projects) = atoms
-            .get(LOCAL_PROJECTS_ATOM_KEY)
-            .and_then(Value::as_object)
-        {
-            for (map_id, value) in projects {
-                let Some(project) = value.as_object() else {
-                    continue;
-                };
-                let Some(id) = project
-                    .get("id")
-                    .and_then(Value::as_str)
-                    .map(str::trim)
-                    .filter(|id| !id.is_empty() && *id == map_id)
-                else {
-                    continue;
-                };
-                let name = project
-                    .get("name")
-                    .and_then(Value::as_str)
-                    .map(str::trim)
-                    .filter(|name| !name.is_empty());
-                let created_at = project.get("createdAt").filter(|value| value.is_number());
-                let Some(name) = name else { continue };
-                let Some(created_at) = created_at else {
-                    continue;
-                };
-                let Some(root_paths) = project.get("rootPaths").and_then(Value::as_array) else {
-                    continue;
-                };
-                let roots: Vec<String> = root_paths
-                    .iter()
-                    .filter_map(Value::as_str)
-                    .map(normalize_fs_path)
-                    .filter(|path| !path.is_empty())
-                    .collect();
-                if id.is_empty() || roots.is_empty() || roots.len() != root_paths.len() {
-                    continue;
-                }
-                let mut item = Map::new();
-                item.insert("id".to_string(), Value::String(id.to_string()));
-                item.insert("name".to_string(), Value::String(name.to_string()));
-                item.insert("rootPaths".to_string(), json!(roots));
-                item.insert("createdAt".to_string(), created_at.clone());
-                if let Some(server_id) = workspace_server_project_id(state, &project_identity, id) {
-                    item.insert("serverProjectId".to_string(), Value::String(server_id));
-                }
-                parsed_projects.push((id.to_string(), Value::Object(item)));
-            }
-        }
-
-        let project_ids: std::collections::HashSet<String> =
-            parsed_projects.iter().map(|(id, _)| id.clone()).collect();
-        let mut ordered_ids = std::collections::HashSet::new();
-        if let Some(order) = atoms.get(PROJECT_ORDER_ATOM_KEY).and_then(Value::as_array) {
-            for id in order.iter().filter_map(Value::as_str) {
-                if let Some(value) = parsed_projects
-                    .iter()
-                    .find(|(project_id, _)| project_id == id)
-                    .map(|(_, value)| value)
-                {
-                    if ordered_ids.insert(id.to_string()) {
-                        local_projects.push(value.clone());
-                    }
-                }
-            }
-        }
-        local_projects.extend(
-            parsed_projects
-                .into_iter()
-                .filter(|(id, _)| !ordered_ids.contains(id))
-                .map(|(_, value)| value),
-        );
-
-        selected_project_id = atoms
-            .get(SELECTED_PROJECT_ATOM_KEY)
-            .and_then(|value| {
-                value
-                    .as_object()
-                    .filter(|project| project.get("type").and_then(Value::as_str) == Some("local"))
-                    .and_then(|project| project.get("projectId"))
-                    .and_then(Value::as_str)
-                    .filter(|id| project_ids.contains(*id))
-                    .map(|id| Value::String(id.to_string()))
-            })
-            .unwrap_or(Value::Null);
     }
+
+    let project_identity = format!("local:{}", codex_home_dir().to_string_lossy());
+    let mut parsed_projects: Vec<(String, Value)> = Vec::new();
+    let mut seen_ids = std::collections::HashSet::new();
+    if let Some(projects) = atoms
+        .and_then(|map| map.get(LOCAL_PROJECTS_ATOM_KEY))
+        .and_then(Value::as_object)
+    {
+        collect_local_projects_from_map(
+            projects,
+            state,
+            &project_identity,
+            &mut seen_ids,
+            &mut parsed_projects,
+        );
+    }
+    if let Some(projects) = state
+        .get(LOCAL_PROJECTS_ATOM_KEY)
+        .and_then(Value::as_object)
+    {
+        collect_local_projects_from_map(
+            projects,
+            state,
+            &project_identity,
+            &mut seen_ids,
+            &mut parsed_projects,
+        );
+    }
+
+    let project_ids: std::collections::HashSet<String> =
+        parsed_projects.iter().map(|(id, _)| id.clone()).collect();
+    let mut ordered_ids = std::collections::HashSet::new();
+    let order_source = atoms
+        .and_then(|map| map.get(PROJECT_ORDER_ATOM_KEY))
+        .and_then(Value::as_array)
+        .or_else(|| state.get(PROJECT_ORDER_ATOM_KEY).and_then(Value::as_array));
+    if let Some(order) = order_source {
+        for id in order.iter().filter_map(Value::as_str) {
+            if let Some(value) = parsed_projects
+                .iter()
+                .find(|(project_id, _)| project_id == id)
+                .map(|(_, value)| value)
+            {
+                if ordered_ids.insert(id.to_string()) {
+                    local_projects.push(value.clone());
+                }
+            }
+        }
+    }
+    local_projects.extend(
+        parsed_projects
+            .into_iter()
+            .filter(|(id, _)| !ordered_ids.contains(id))
+            .map(|(_, value)| value),
+    );
+
+    let selected_project_id =
+        parse_selected_local_project_id(atoms.and_then(|map| map.get(SELECTED_PROJECT_ATOM_KEY)), &project_ids)
+            .or_else(|| parse_selected_local_project_id(state.get(SELECTED_PROJECT_ATOM_KEY), &project_ids))
+            .or_else(|| {
+                owner_scoped_values(state, SELECTED_PROJECT_ATOM_KEY)
+                    .into_iter()
+                    .find_map(|value| parse_selected_local_project_id(Some(value), &project_ids))
+            })
+            .map(Value::String)
+            .unwrap_or(Value::Null);
     json!({
         "threadProjectAssignments": assignments,
         "projectlessThreadIds": projectless,
@@ -469,14 +704,24 @@ fn select_local_project_in_state(
         })
         .ok_or_else(|| format!("Unknown local project: {requested_id}"))?;
     let first_root = project["rootPaths"][0].as_str().unwrap().to_string();
+    if !matches!(
+        state.get(PERSISTED_ATOM_STATE_KEY),
+        None | Some(Value::Null) | Some(Value::Object(_))
+    ) {
+        return Err("项目原子状态存储格式无效。".to_string());
+    }
+    let selected_value = json!({ "type": "local", "projectId": requested_id });
+    if state.get(PERSISTED_ATOM_STATE_KEY).is_none_or(Value::is_null) {
+        state.insert(PERSISTED_ATOM_STATE_KEY.to_string(), json!({}));
+    }
     state
         .get_mut(PERSISTED_ATOM_STATE_KEY)
         .and_then(Value::as_object_mut)
         .unwrap()
-        .insert(
-            SELECTED_PROJECT_ATOM_KEY.to_string(),
-            json!({ "type": "local", "projectId": requested_id }),
-        );
+        .insert(SELECTED_PROJECT_ATOM_KEY.to_string(), selected_value.clone());
+    if state.contains_key(SELECTED_PROJECT_ATOM_KEY) || state.contains_key(LOCAL_PROJECTS_ATOM_KEY) {
+        state.insert(SELECTED_PROJECT_ATOM_KEY.to_string(), selected_value);
+    }
     let mut saved_roots: Vec<String> = state
         .get(DESKTOP_PROJECT_ROOTS_KEY)
         .and_then(Value::as_array)
@@ -656,20 +901,20 @@ mod workspace_transition_tests {
     fn pet_preferences_preserve_atomic_patches_and_reject_invalid_storage() {
         let (manager, directory) = fixture();
         let path = directory.join("pets.json");
-        assert_eq!(manager.pet_preferences().unwrap(), json!({"selectedAvatarId":null,"petSize":112,"petVisibility":"always-visible"}));
+        assert_eq!(manager.pet_preferences().unwrap(), json!({"selectedAvatarId":null,"petSize":112,"petVisibility":"on-demand"}));
         manager.update_pet_preferences_at_path(json!({"selectedAvatarId":"custom-one"}), &path).unwrap();
         std::thread::scope(|scope| {
             scope.spawn(|| manager.update_pet_preferences_at_path(json!({"petSize":224}), &path).unwrap());
-            scope.spawn(|| manager.update_pet_preferences_at_path(json!({"petVisibility":"on-demand"}), &path).unwrap());
+            scope.spawn(|| manager.update_pet_preferences_at_path(json!({"petVisibility":"always-visible"}), &path).unwrap());
         });
-        let expected = json!({"selectedAvatarId":"custom-one","petSize":224,"petVisibility":"on-demand"});
+        let expected = json!({"selectedAvatarId":"custom-one","petSize":224,"petVisibility":"always-visible"});
         assert_eq!(manager.pet_preferences().unwrap(), expected);
         let bytes = fs::read(&path).unwrap();
         let disk: Value = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(disk["unrelated"], "keep");
         assert_eq!(disk[PERSISTED_ATOM_STATE_KEY]["selected-avatar-id"], "custom-one");
         assert_eq!(disk[PERSISTED_ATOM_STATE_KEY]["avatar-overlay-mascot-width-px"], 224);
-        assert_eq!(disk[PERSISTED_ATOM_STATE_KEY]["pet-visibility"], "on-demand");
+        assert_eq!(disk[PERSISTED_ATOM_STATE_KEY]["pet-visibility"], "always-visible");
         assert_eq!(disk[PERSISTED_ATOM_STATE_KEY]["thread-workspace-state-v1:t"]["revision"], "r1");
         for invalid in [json!({"unknown":true}),json!({"petSize":79}),json!({"petSize":225}),json!({"petSize":112.5}),json!({"petSize":"112"}),json!({"selectedAvatarId":" "}),json!({"selectedAvatarId":false}),json!({"petVisibility":"hidden"}),json!([])] {
             assert!(manager.update_pet_preferences_at_path(invalid, &path).is_err());
@@ -2183,7 +2428,7 @@ impl DesktopStateManager {
         if atoms.is_some_and(|value| !value.is_object()) { return Err("偏好存储格式无效。".into()); }
         let selected = atoms.and_then(|value| value.get("selected-avatar-id")).cloned().unwrap_or(Value::Null);
         let size = atoms.and_then(|value| value.get("avatar-overlay-mascot-width-px")).cloned().unwrap_or(json!(112));
-        let visibility = atoms.and_then(|value| value.get("pet-visibility")).cloned().unwrap_or(json!("always-visible"));
+        let visibility = atoms.and_then(|value| value.get("pet-visibility")).cloned().unwrap_or(json!("on-demand"));
         if !(selected.is_null() || selected.as_str().is_some_and(|value| !value.trim().is_empty()))
             || !size.as_u64().is_some_and(|value| (80..=224).contains(&value))
             || !visibility.as_str().is_some_and(|value| matches!(value, "always-visible" | "on-demand")) {
@@ -2318,7 +2563,7 @@ impl DesktopStateManager {
         self.update_value_persisted_at_path(key, update, &desktop_global_state_path())
     }
 
-    fn update_value_persisted_at_path<F>(&self, key: &str, update: F, state_path: &Path) -> Result<Value, String>
+    pub(crate) fn update_value_persisted_at_path<F>(&self, key: &str, update: F, state_path: &Path) -> Result<Value, String>
     where F: FnOnce(Value) -> Result<Value, String> {
         let mut guard = self.state_map.lock().unwrap();
         let value = update(guard.get(key).cloned().unwrap_or(Value::Null))?;
@@ -2327,6 +2572,62 @@ impl DesktopStateManager {
         persist_state_map(&next, state_path)?;
         *guard = next;
         Ok(value)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn from_state_map_for_test(map: Map<String, Value>) -> Self {
+        Self {
+            state_map: Arc::new(Mutex::new(map)),
+            workspace_turn_owners: Arc::new(Mutex::new(HashMap::new())),
+        }
+    }
+
+    pub(crate) fn persisted_workspace_dirs(&self) -> Vec<String> {
+        let guard = self.state_map.lock().unwrap();
+        let mut roots: Vec<String> = Vec::new();
+        let push_unique = |target: &mut Vec<String>, raw: &str| {
+            let normalized = normalize_fs_path(raw);
+            if !normalized.is_empty()
+                && !target.iter().any(|existing| existing.eq_ignore_ascii_case(&normalized))
+            {
+                target.push(normalized);
+            }
+        };
+        if let Some(arr) = guard.get(DESKTOP_PROJECT_ROOTS_KEY).and_then(Value::as_array) {
+            for item in arr.iter().filter_map(Value::as_str) {
+                push_unique(&mut roots, item);
+            }
+        }
+        for value in owner_scoped_values(&guard, DESKTOP_PROJECT_ROOTS_KEY) {
+            if let Some(arr) = value.as_array() {
+                for item in arr.iter().filter_map(Value::as_str) {
+                    push_unique(&mut roots, item);
+                }
+            }
+        }
+        if let Some(arr) = guard.get(ACTIVE_WORKSPACE_ROOTS_KEY).and_then(Value::as_array) {
+            for item in arr.iter().filter_map(Value::as_str) {
+                push_unique(&mut roots, item);
+            }
+        }
+        for value in owner_scoped_values(&guard, ACTIVE_WORKSPACE_ROOTS_KEY) {
+            if let Some(arr) = value.as_array() {
+                for item in arr.iter().filter_map(Value::as_str) {
+                    push_unique(&mut roots, item);
+                }
+            }
+        }
+        let membership = read_sidebar_project_membership(&guard);
+        if let Some(local_projects) = membership["localProjects"].as_array() {
+            for project in local_projects {
+                if let Some(root_paths) = project["rootPaths"].as_array() {
+                    for item in root_paths.iter().filter_map(Value::as_str) {
+                        push_unique(&mut roots, item);
+                    }
+                }
+            }
+        }
+        roots
     }
 
     fn set_value_persisted_at_path(
@@ -2351,21 +2652,80 @@ impl DesktopStateManager {
     }
 
     fn workspace_roots_in_state(guard: &Map<String, Value>) -> Vec<WorkspaceRootItem> {
-        let mut roots: Vec<String> = guard
-            .get(DESKTOP_PROJECT_ROOTS_KEY)
-            .and_then(|v| v.as_array())
-            .map(|arr| {
-                arr.iter()
-                    .filter_map(|item| item.as_str())
+        let mut roots: Vec<String> = Vec::new();
+        let push_unique = |target: &mut Vec<String>, raw: &str| {
+            let normalized = normalize_fs_path(raw);
+            if !normalized.is_empty()
+                && !target.iter().any(|existing| existing.eq_ignore_ascii_case(&normalized))
+            {
+                target.push(normalized);
+            }
+        };
+
+        if let Some(arr) = guard.get(DESKTOP_PROJECT_ROOTS_KEY).and_then(Value::as_array) {
+            for item in arr.iter().filter_map(Value::as_str) {
+                push_unique(&mut roots, item);
+            }
+        }
+        for value in owner_scoped_values(guard, DESKTOP_PROJECT_ROOTS_KEY) {
+            if let Some(arr) = value.as_array() {
+                for item in arr.iter().filter_map(Value::as_str) {
+                    push_unique(&mut roots, item);
+                }
+            }
+        }
+
+        let mut active_roots: Vec<String> = Vec::new();
+        if let Some(arr) = guard.get(ACTIVE_WORKSPACE_ROOTS_KEY).and_then(Value::as_array) {
+            for item in arr.iter().filter_map(Value::as_str) {
+                push_unique(&mut active_roots, item);
+            }
+        }
+        for value in owner_scoped_values(guard, ACTIVE_WORKSPACE_ROOTS_KEY) {
+            if let Some(arr) = value.as_array() {
+                for item in arr.iter().filter_map(Value::as_str) {
+                    push_unique(&mut active_roots, item);
+                }
+            }
+        }
+        for active_path in &active_roots {
+            push_unique(&mut roots, active_path);
+        }
+
+        let membership = read_sidebar_project_membership(guard);
+        let mut project_labels: HashMap<String, String> = HashMap::new();
+        let mut selected_project_root: Option<String> = None;
+        let selected_project_id = membership["selectedProjectId"].as_str();
+        if let Some(local_projects) = membership["localProjects"].as_array() {
+            for project in local_projects {
+                let name = project["name"].as_str().unwrap_or_default().trim();
+                let first_root = project["rootPaths"]
+                    .as_array()
+                    .and_then(|arr| arr.first())
+                    .and_then(Value::as_str)
                     .map(normalize_fs_path)
-                    .filter(|s| !s.is_empty())
-                    .collect()
-            })
-            .unwrap_or_default();
+                    .unwrap_or_default();
+                if first_root.is_empty() {
+                    continue;
+                }
+                push_unique(&mut roots, &first_root);
+                if !name.is_empty() {
+                    project_labels
+                        .entry(first_root.to_ascii_lowercase())
+                        .or_insert_with(|| name.to_string());
+                }
+                if selected_project_root.is_none()
+                    && selected_project_id.is_some()
+                    && project["id"].as_str() == selected_project_id
+                {
+                    selected_project_root = Some(first_root);
+                }
+            }
+        }
 
         if roots.is_empty() {
             if let Ok(cwd) = std::env::current_dir() {
-                roots.push(normalize_fs_path(&cwd.to_string_lossy()));
+                push_unique(&mut roots, &cwd.to_string_lossy());
             }
         }
 
@@ -2374,18 +2734,10 @@ impl DesktopStateManager {
             .and_then(|v| v.as_object())
             .map(|obj| {
                 obj.iter()
-                    .filter_map(|(k, v)| v.as_str().map(|s| (normalize_fs_path(k), s.to_string())))
-                    .collect()
-            })
-            .unwrap_or_default();
-
-        let active_roots: Vec<String> = guard
-            .get(ACTIVE_WORKSPACE_ROOTS_KEY)
-            .and_then(|v| v.as_array())
-            .map(|arr| {
-                arr.iter()
-                    .filter_map(|v| v.as_str())
-                    .map(normalize_fs_path)
+                    .filter_map(|(k, v)| {
+                        v.as_str()
+                            .map(|s| (normalize_fs_path(k).to_ascii_lowercase(), s.to_string()))
+                    })
                     .collect()
             })
             .unwrap_or_default();
@@ -2393,6 +2745,7 @@ impl DesktopStateManager {
         let primary_active = active_roots
             .first()
             .cloned()
+            .or(selected_project_root)
             .or_else(|| roots.first().cloned())
             .unwrap_or_default();
         let project_identity = format!("local:{}", codex_home_dir().to_string_lossy());
@@ -2405,7 +2758,12 @@ impl DesktopStateManager {
                     .and_then(|n| n.to_str())
                     .unwrap_or(&path)
                     .to_string();
-                let label = labels.get(&path).cloned().unwrap_or(default_label);
+                let key_lower = path.to_ascii_lowercase();
+                let label = labels
+                    .get(&key_lower)
+                    .or_else(|| project_labels.get(&key_lower))
+                    .cloned()
+                    .unwrap_or(default_label);
                 let active = path.eq_ignore_ascii_case(&primary_active);
                 let has_agents_md = find_agents_md(&path).is_some();
                 WorkspaceRootItem {
@@ -2576,6 +2934,77 @@ impl DesktopStateManager {
 
     pub fn set_project_pinned(&self, project_id: &str, legacy_project_id: Option<&str>, pinned: bool) -> Result<Vec<String>, String> {
         self.set_project_pinned_at_path(project_id, legacy_project_id, pinned, &desktop_global_state_path())
+    }
+
+    pub fn list_project_appearances(&self) -> BTreeMap<String, ProjectAppearance> {
+        let guard = self.state_map.lock().unwrap();
+        let source = guard
+            .get(PROJECT_APPEARANCES_KEY)
+            .filter(|value| !value.is_null())
+            .or_else(|| {
+                guard
+                    .get(PERSISTED_ATOM_STATE_KEY)
+                    .and_then(Value::as_object)
+                    .and_then(|atoms| atoms.get(PROJECT_APPEARANCES_KEY))
+            });
+        source.map(parse_project_appearances).unwrap_or_default()
+    }
+
+    pub fn set_project_appearance(
+        &self,
+        project_id: &str,
+        legacy_project_id: Option<&str>,
+        appearance: Option<ProjectAppearance>,
+    ) -> Result<BTreeMap<String, ProjectAppearance>, String> {
+        self.set_project_appearance_at_path(
+            project_id,
+            legacy_project_id,
+            appearance,
+            &desktop_global_state_path(),
+        )
+    }
+
+    fn set_project_appearance_at_path(
+        &self,
+        project_id: &str,
+        legacy_project_id: Option<&str>,
+        appearance: Option<ProjectAppearance>,
+        state_path: &Path,
+    ) -> Result<BTreeMap<String, ProjectAppearance>, String> {
+        let project_id = project_id.trim();
+        if project_id.is_empty() || project_id.chars().any(char::is_control) {
+            return Err("Project id is required".into());
+        }
+        let legacy_id = legacy_project_id
+            .map(str::trim)
+            .filter(|id| !id.is_empty() && !id.chars().any(char::is_control));
+        let validated = appearance.map(validate_project_appearance).transpose()?;
+        let updated = self.update_value_persisted_at_path(
+            PROJECT_APPEARANCES_KEY,
+            |value| {
+                let mut entries = match value {
+                    Value::Null => Map::new(),
+                    Value::Object(map) => map,
+                    _ => return Err("项目外观存储格式无效。".into()),
+                };
+                if let Some(legacy) = legacy_id {
+                    entries.remove(legacy);
+                }
+                match &validated {
+                    Some(valid) => {
+                        let serialized =
+                            serde_json::to_value(valid).map_err(|error| error.to_string())?;
+                        entries.insert(project_id.to_string(), serialized);
+                    }
+                    None => {
+                        entries.remove(project_id);
+                    }
+                }
+                Ok(Value::Object(entries))
+            },
+            state_path,
+        )?;
+        Ok(parse_project_appearances(&updated))
     }
 
     fn set_project_pinned_at_path(&self, project_id: &str, legacy_project_id: Option<&str>, pinned: bool, state_path: &Path) -> Result<Vec<String>, String> {
@@ -3410,6 +3839,93 @@ mod workspace_identity_tests {
         fs::remove_dir(state_path.parent().unwrap()).unwrap();
         fs::remove_dir(&test_dir).unwrap();
     }
+
+    #[test]
+    fn official_261120_top_level_projects_and_owner_scoped_roots_never_fall_back_to_current_dir() {
+        let home_identity = format!("local:{}", codex_home_dir().to_string_lossy());
+        let mut state = json!({
+            "app-server-project-id-by-legacy-project-id-by-host": {
+                (home_identity): {
+                    "proj-plc": "server-plc",
+                    "proj-rocket": "server-rocket"
+                }
+            },
+            "electron-owner-value:electron-saved-workspace-roots:owner123": [
+                "D:\\Repos\\rocketchatx",
+                "\\\\?\\D:\\Repos\\codex-app-offline"
+            ],
+            "electron-owner-value:active-workspace-roots:owner123": [
+                "D:\\Repos\\plcopen"
+            ],
+            "local-projects": {
+                "proj-plc": {
+                    "id": "proj-plc",
+                    "name": "plcopen",
+                    "rootPaths": ["D:\\Repos\\plcopen"],
+                    "createdAt": 100
+                },
+                "proj-rocket": {
+                    "id": "proj-rocket",
+                    "name": "rocketchatx",
+                    "rootPaths": ["D:\\Repos\\rocketchatx"],
+                    "createdAt": 200
+                },
+                "proj-extra": {
+                    "id": "proj-extra",
+                    "name": "omg",
+                    "rootPaths": ["D:\\Repos\\omg"],
+                    "createdAt": 300
+                }
+            },
+            "project-order": ["proj-extra", "proj-plc", "proj-rocket"],
+            "selected-project": {
+                "type": "local",
+                "projectId": "proj-plc"
+            }
+        });
+        let map = state.as_object_mut().unwrap();
+
+        let membership = read_sidebar_project_membership(map);
+        assert_eq!(membership["selectedProjectId"], "proj-plc");
+        let ids: Vec<&str> = membership["localProjects"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|p| p["id"].as_str())
+            .collect();
+        assert_eq!(ids, vec!["proj-extra", "proj-plc", "proj-rocket"]);
+        assert_eq!(membership["localProjects"][1]["serverProjectId"], "server-plc");
+
+        let roots = DesktopStateManager::workspace_roots_in_state(map);
+        let paths: Vec<&str> = roots.iter().map(|r| r.path.as_str()).collect();
+        assert!(paths.iter().any(|p| p.eq_ignore_ascii_case("D:\\Repos\\plcopen")));
+        assert!(paths.iter().any(|p| p.eq_ignore_ascii_case("D:\\Repos\\rocketchatx")));
+        assert!(paths.iter().any(|p| p.eq_ignore_ascii_case("D:\\Repos\\codex-app-offline")));
+        assert!(paths.iter().any(|p| p.eq_ignore_ascii_case("D:\\Repos\\omg")));
+        assert!(!paths.iter().any(|p| p.starts_with(r"\\?\")), "verbatim prefix must be stripped");
+        if let Ok(cwd) = std::env::current_dir() {
+            let cwd_norm = normalize_fs_path(&cwd.to_string_lossy());
+            assert!(
+                !paths.iter().any(|p| p.eq_ignore_ascii_case(&cwd_norm)),
+                "current_dir must not leak into workspace roots when real projects exist"
+            );
+        }
+        let active: Vec<&str> = roots.iter().filter(|r| r.active).map(|r| r.path.as_str()).collect();
+        assert_eq!(active.len(), 1);
+        assert!(active[0].eq_ignore_ascii_case("D:\\Repos\\plcopen"));
+
+        // Selecting a top-level local project must not panic when electron-persisted-atom-state is absent
+        select_local_project_in_state(map, "proj-extra").unwrap();
+        assert_eq!(map["selected-project"]["projectId"], "proj-extra");
+        assert_eq!(
+            map["electron-persisted-atom-state"]["selected-project"]["projectId"],
+            "proj-extra"
+        );
+        let roots_after = DesktopStateManager::workspace_roots_in_state(map);
+        let active_after: Vec<&str> = roots_after.iter().filter(|r| r.active).map(|r| r.path.as_str()).collect();
+        assert_eq!(active_after.len(), 1);
+        assert!(active_after[0].eq_ignore_ascii_case("D:\\Repos\\omg"));
+    }
 }
 
 #[cfg(test)]
@@ -3989,6 +4505,267 @@ mod voice_state_tests {
         assert_eq!(disk[VOICE_RECENT_RECORDINGS_KEY].as_array().unwrap().len(), 1);
 
         let _ = fs::remove_file(&path);
+        let _ = fs::remove_dir(&directory);
+    }
+}
+
+#[cfg(test)]
+mod project_appearances_tests {
+    use super::*;
+
+    fn manager_with(value: Value) -> DesktopStateManager {
+        DesktopStateManager::from_state_map_for_test(value.as_object().unwrap().clone())
+    }
+
+    #[test]
+    fn project_appearances_persist_all_official_icons_colors_emoji_legacy_cleanup_and_reset() {
+        let directory = std::env::temp_dir().join(format!(
+            "codex-project-appearances-{}",
+            uuid::Uuid::new_v4()
+        ));
+        fs::create_dir(&directory).unwrap();
+        let path = directory.join("state.json");
+
+        let manager = manager_with(json!({
+            "unrelated": { "keep": true },
+            "project-appearances": {
+                "legacy-proj-1": {
+                    "color": "orange",
+                    "marker": { "kind": "icon", "icon": "code" }
+                },
+                "keep-proj": {
+                    "color": "green",
+                    "marker": { "kind": "icon", "icon": "plant" }
+                }
+            }
+        }));
+
+        // Reading normalizes Official legacy icon alias ("code" -> "function")
+        let initial = manager.list_project_appearances();
+        assert_eq!(
+            initial.get("legacy-proj-1"),
+            Some(&ProjectAppearance {
+                color: ProjectAppearanceColor::Orange,
+                marker: ProjectAppearanceMarker::Icon {
+                    icon: "function".to_string()
+                }
+            })
+        );
+        assert_eq!(initial.len(), 2);
+
+        // Setting appearance removes legacy_project_id and writes canonical key
+        let updated = manager
+            .set_project_appearance_at_path(
+                "server-proj-1",
+                Some("legacy-proj-1"),
+                Some(ProjectAppearance {
+                    color: ProjectAppearanceColor::Blue,
+                    marker: ProjectAppearanceMarker::Icon {
+                        icon: "terminal".to_string(),
+                    },
+                }),
+                &path,
+            )
+            .unwrap();
+        assert!(!updated.contains_key("legacy-proj-1"));
+        assert_eq!(
+            updated.get("server-proj-1"),
+            Some(&ProjectAppearance {
+                color: ProjectAppearanceColor::Blue,
+                marker: ProjectAppearanceMarker::Icon {
+                    icon: "terminal".to_string()
+                }
+            })
+        );
+        assert!(updated.contains_key("keep-proj"));
+
+        // Emoji marker round-trip
+        let with_emoji = manager
+            .set_project_appearance_at_path(
+                "emoji-proj",
+                None,
+                Some(ProjectAppearance {
+                    color: ProjectAppearanceColor::Purple,
+                    marker: ProjectAppearanceMarker::Emoji {
+                        emoji: " 🚀 ".to_string(),
+                    },
+                }),
+                &path,
+            )
+            .unwrap();
+        assert_eq!(
+            with_emoji.get("emoji-proj"),
+            Some(&ProjectAppearance {
+                color: ProjectAppearanceColor::Purple,
+                marker: ProjectAppearanceMarker::Emoji {
+                    emoji: "🚀".to_string()
+                }
+            })
+        );
+
+        // Verify exact Official JSON schema on disk and unrelated key preservation
+        let disk: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!(disk["unrelated"], json!({ "keep": true }));
+        assert_eq!(
+            disk[PROJECT_APPEARANCES_KEY]["server-proj-1"],
+            json!({ "color": "blue", "marker": { "kind": "icon", "icon": "terminal" } })
+        );
+        assert_eq!(
+            disk[PROJECT_APPEARANCES_KEY]["emoji-proj"],
+            json!({ "color": "purple", "marker": { "kind": "emoji", "emoji": "🚀" } })
+        );
+        assert!(disk[PROJECT_APPEARANCES_KEY].get("legacy-proj-1").is_none());
+
+        // Validate all 30 Official icons & all 8 Official colors
+        let colors = [
+            ProjectAppearanceColor::Black,
+            ProjectAppearanceColor::Blue,
+            ProjectAppearanceColor::Green,
+            ProjectAppearanceColor::Orange,
+            ProjectAppearanceColor::Pink,
+            ProjectAppearanceColor::Purple,
+            ProjectAppearanceColor::Red,
+            ProjectAppearanceColor::Yellow,
+        ];
+        for (idx, icon) in OFFICIAL_PROJECT_APPEARANCE_ICONS.iter().enumerate() {
+            let color = colors[idx % colors.len()];
+            let res = manager
+                .set_project_appearance_at_path(
+                    "matrix-proj",
+                    None,
+                    Some(ProjectAppearance {
+                        color,
+                        marker: ProjectAppearanceMarker::Icon {
+                            icon: (*icon).to_string(),
+                        },
+                    }),
+                    &path,
+                )
+                .unwrap();
+            assert_eq!(
+                res.get("matrix-proj"),
+                Some(&ProjectAppearance {
+                    color,
+                    marker: ProjectAppearanceMarker::Icon {
+                        icon: (*icon).to_string()
+                    }
+                })
+            );
+        }
+
+        // Reset deletes key and legacy key without touching siblings
+        let after_reset = manager
+            .set_project_appearance_at_path("server-proj-1", Some("matrix-proj"), None, &path)
+            .unwrap();
+        assert!(!after_reset.contains_key("server-proj-1"));
+        assert!(!after_reset.contains_key("matrix-proj"));
+        assert!(after_reset.contains_key("keep-proj"));
+        assert!(after_reset.contains_key("emoji-proj"));
+
+        let _ = fs::remove_file(&path);
+        let _ = fs::remove_dir(&directory);
+    }
+
+    #[test]
+    fn project_appearances_rejects_invalid_inputs_corrupt_storage_and_io_failure_atomically() {
+        let directory = std::env::temp_dir().join(format!(
+            "codex-project-appearances-err-{}",
+            uuid::Uuid::new_v4()
+        ));
+        fs::create_dir(&directory).unwrap();
+        let path = directory.join("state.json");
+
+        let manager = manager_with(json!({
+            "project-appearances": {
+                "existing": {
+                    "color": "red",
+                    "marker": { "kind": "icon", "icon": "heart" }
+                }
+            }
+        }));
+        let before = manager.list_project_appearances();
+
+        // Invalid project IDs
+        for bad_id in ["", "   ", "bad\nid"] {
+            assert!(manager
+                .set_project_appearance_at_path(
+                    bad_id,
+                    None,
+                    Some(ProjectAppearance {
+                        color: ProjectAppearanceColor::Black,
+                        marker: ProjectAppearanceMarker::Icon {
+                            icon: "folder".into()
+                        }
+                    }),
+                    &path
+                )
+                .is_err());
+        }
+        // Invalid icon ID
+        assert!(manager
+            .set_project_appearance_at_path(
+                "p1",
+                None,
+                Some(ProjectAppearance {
+                    color: ProjectAppearanceColor::Blue,
+                    marker: ProjectAppearanceMarker::Icon {
+                        icon: "not-an-official-icon".into()
+                    }
+                }),
+                &path
+            )
+            .is_err());
+        // Empty or control-char emoji
+        for bad_emoji in ["", "   ", "a\nb"] {
+            assert!(manager
+                .set_project_appearance_at_path(
+                    "p1",
+                    None,
+                    Some(ProjectAppearance {
+                        color: ProjectAppearanceColor::Yellow,
+                        marker: ProjectAppearanceMarker::Emoji {
+                            emoji: bad_emoji.into()
+                        }
+                    }),
+                    &path
+                )
+                .is_err());
+        }
+        // IO failure (directory as target path) leaves memory unchanged
+        assert!(manager
+            .set_project_appearance_at_path(
+                "p1",
+                None,
+                Some(ProjectAppearance {
+                    color: ProjectAppearanceColor::Pink,
+                    marker: ProjectAppearanceMarker::Icon {
+                        icon: "paw".into()
+                    }
+                }),
+                &directory
+            )
+            .is_err());
+        assert_eq!(manager.list_project_appearances(), before);
+        assert!(!path.exists());
+
+        // Corrupt non-object storage refuses to overwrite
+        let corrupt = manager_with(json!({ "project-appearances": ["bad"] }));
+        assert!(corrupt.list_project_appearances().is_empty());
+        assert!(corrupt
+            .set_project_appearance_at_path(
+                "p1",
+                None,
+                Some(ProjectAppearance {
+                    color: ProjectAppearanceColor::Black,
+                    marker: ProjectAppearanceMarker::Icon {
+                        icon: "folder".into()
+                    }
+                }),
+                &path
+            )
+            .is_err());
+        assert!(!path.exists());
+
         let _ = fs::remove_dir(&directory);
     }
 }

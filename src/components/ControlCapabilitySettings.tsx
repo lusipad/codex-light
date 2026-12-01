@@ -387,8 +387,13 @@ export function ComputerUseSettings({ onManagePlugins }: { onManagePlugins: () =
   );
 }
 
-export function AppshotsSettings({ scope, connected, onError }: { scope: string; connected: boolean; onError?: (message: string) => void }) {
-  const settings = useAppshotsSettings({ scope, connected, onError });
+export function AppshotsSettings({ scope, connected, onError, onRetryEntry }: {
+  scope: string;
+  connected: boolean;
+  onError?: (message: string) => void;
+  onRetryEntry?: () => void;
+}) {
+  const settings = useAppshotsSettings({ scope, connected, onError, onRetryEntry });
   return <AppshotsSettingsView {...settings} />;
 }
 

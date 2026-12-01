@@ -268,9 +268,25 @@ export function AppshotAttachment({ id, context, pending = false, handoffHeightR
         if (event.key === "Enter" || event.key === " ") { event.preventDefault(); setOpened(id); }
       } : undefined}>
       <div className="appshot-attachment-card" data-appshot-attachment-card="true">
-        {variant === "composer" ? <div className="appshot-transition" style={{ height }}>
-          {transition ? <img src={transition} alt="" aria-hidden="true" draggable={false} style={{ height, width: 232 }} /> : <span aria-hidden="true" style={{ height, width: 232 }} />}
-        </div> : <>
+        {variant === "composer" ? (
+          !pending && transition ? (
+            <div className="appshot-transition" style={{ height }}>
+              <img src={transition} alt="" aria-hidden="true" draggable={false} style={{ height, width: 232 }} />
+            </div>
+          ) : !pending && src ? (
+            <div className="appshot-transition appshot-transition-fallback" style={{ height }}>
+              <div className="appshot-composer-frame">
+                <img src={src} alt={title} draggable={false} onError={onError} />
+                {icon && <img className="appshot-app-icon" src={icon} alt="" aria-hidden="true" draggable={false} />}
+              </div>
+              {title && <div className="appshot-composer-title">{title}</div>}
+            </div>
+          ) : (
+            <div className="appshot-transition" style={{ height }}>
+              <span aria-hidden="true" style={{ height, width: 232 }} />
+            </div>
+          )
+        ) : <>
           <div className="appshot-thread-visual"><div className="appshot-thread-image" style={{ height: screenshotHeight }}>
             {src && <img src={src} alt={title} draggable={false} onLoad={event => {
               const image = event.currentTarget;

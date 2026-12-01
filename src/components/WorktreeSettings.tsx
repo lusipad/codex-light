@@ -12,6 +12,11 @@ export const WORKTREE_CREATION_PREFERENCE_OPTIONS: { value: WorktreeCreationPref
   { value: "never", label: "从不创建" },
 ];
 
+const WORKTREE_REPOSITORY_PREFERENCE_OPTIONS: { value: "inherit" | WorktreeCreationPreference; label: string }[] = [
+  { value: "inherit", label: "使用默认设置" },
+  ...WORKTREE_CREATION_PREFERENCE_OPTIONS,
+];
+
 export function normalizeWorktreeCreationPreference(value: unknown): WorktreeCreationPreference {
   if (value === "always" || value === "dirty" || value === "never") return value;
   return "ask";
@@ -53,43 +58,130 @@ export type WorktreePreferenceSnapshot = {
   expected: Record<string, unknown>;
 };
 
-export const WORKTREE_PREFERENCES_EVENT = "worktree-preferences-updated";
+export type WorktreeRepositoryRuleItem = {
+  hostId: string;
+  commonDir: string;
+  root: string;
+  name: string;
+  preference: WorktreeCreationPreference | null;
+};
 
-function broadcastWorktreePreferences(snapshot: WorktreePreferenceSnapshot) {
+export type WorktreeRepositoryRulesResponse = {
+  version: string | null;
+  items: WorktreeRepositoryRuleItem[];
+};
+
+export interface WorktreeSettingsProps {
+  workspaceRoots?: string[];
+  hostId?: string;
+  onNotify?: (message: string, type?: "success" | "error") => void;
+}
+
+export const WORKTREE_PREFERENCES_EVENT = "worktree-preferences-updated";
+export const WORKTREE_ROOT_UPDATED_EVENT = "worktree-root-updated";
+
+function broadcastWindowEvent(name: string, detail: unknown) {
   if (typeof window !== "undefined" && typeof CustomEvent === "function" && typeof window.dispatchEvent === "function") {
-    window.dispatchEvent(new CustomEvent(WORKTREE_PREFERENCES_EVENT, { detail: snapshot }));
+    window.dispatchEvent(new CustomEvent(name, { detail }));
   }
 }
 
-export function WorktreeSettings() {
+function broadcastWorktreePreferences(snapshot: WorktreePreferenceSnapshot) {
+  broadcastWindowEvent(WORKTREE_PREFERENCES_EVENT, snapshot);
+}
+
+function ChevronDownIcon({ size = 16 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <path
+        d="M11.6289 6.29537C11.8339 6.09035 12.166 6.09035 12.3711 6.29537C12.5761 6.5004 12.5761 6.83253 12.3711 7.03756L8.60641 10.8022C8.27129 11.1369 7.72863 11.1369 7.39352 10.8022L3.62887 7.03756C3.42384 6.83253 3.42384 6.5004 3.62887 6.29537C3.83389 6.09035 4.16603 6.09035 4.37105 6.29537L7.99996 9.92428L11.6289 6.29537Z"
+        fill="currentColor"
+      />
+    </svg>
+  );
+}
+
+function ChevronRightIcon({ size = 16 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <path
+        d="M5.96236 11.6289C5.75734 11.8339 5.75734 12.166 5.96236 12.3711C6.16739 12.5761 6.49953 12.5761 6.70455 12.3711L10.4692 8.60641C10.8039 8.27129 10.8039 7.72863 10.4692 7.39351L6.70455 3.62887C6.49952 3.42384 6.16739 3.42384 5.96236 3.62887C5.75734 3.83389 5.75734 4.16603 5.96236 4.37105L9.59127 7.99996L5.96236 11.6289Z"
+        fill="currentColor"
+      />
+    </svg>
+  );
+}
+
+function SpinnerIcon() {
+  return (
+    <svg className="worktree-inline-spinner" width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <circle cx="8" cy="8" r="6" stroke="currentColor" strokeOpacity="0.24" strokeWidth="1.5" />
+      <path d="M14 8a6 6 0 0 0-6-6" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+export function WorktreeSettings({ workspaceRoots, hostId = "local", onNotify }: WorktreeSettingsProps = {}) {
+  const isLocalHost = hostId === "local";
+  const workspaceRootsKey = JSON.stringify(workspaceRoots ?? []);
+
   const [saved, setSaved] = useState("");
   const [draft, setDraft] = useState("");
+  const [defaultRoot, setDefaultRoot] = useState("");
   const [ready, setReady] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const generation = useRef(0);
   const pending = useRef(false);
+
   const [preferences, setPreferences] = useState<WorktreePreferenceSnapshot | null>(null);
   const [preferenceBusy, setPreferenceBusy] = useState(false);
   const [preferenceError, setPreferenceError] = useState<string | null>(null);
   const [preferenceNotice, setPreferenceNotice] = useState<string | null>(null);
   const [countDraft, setCountDraft] = useState<string | null>(null);
   const [confirmDisable, setConfirmDisable] = useState(false);
+
+  const [repoRules, setRepoRules] = useState<WorktreeRepositoryRuleItem[]>([]);
+  const [repoRulesVersion, setRepoRulesVersion] = useState<string | null>(null);
+  const [repoRulesExpanded, setRepoRulesExpanded] = useState(false);
+  const [repoRuleBusy, setRepoRuleBusy] = useState(false);
+  const [repoRuleError, setRepoRuleError] = useState<string | null>(null);
+
   const preferencePending = useRef(false);
+  const repoRulePending = useRef(false);
   const latestPreferences = useRef(preferences);
   latestPreferences.current = preferences;
   const latestCountDraft = useRef(countDraft);
   latestCountDraft.current = countDraft;
+  const latestRepoVersion = useRef(repoRulesVersion);
+  latestRepoVersion.current = repoRulesVersion;
+  const latestOnNotify = useRef(onNotify);
+  latestOnNotify.current = onNotify;
+  const latestWorkspaceRoots = useRef(workspaceRoots ?? []);
+  latestWorkspaceRoots.current = workspaceRoots ?? [];
+
   const confirmDialog = useRef<HTMLDialogElement>(null);
   const cancelDisable = useRef<HTMLButtonElement>(null);
   const autoCleanupControl = useRef<HTMLButtonElement>(null);
   const disableComposing = useRef(false);
   const [snapshotInfoOpen, setSnapshotInfoOpen] = useState(false);
+  const [snapshotInfoAlign, setSnapshotInfoAlign] = useState<"start" | "end">("start");
   const snapshotInfo = useRef<HTMLSpanElement>(null);
   const snapshotInfoTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const snapshotInfoVisible = useRef(false);
   snapshotInfoVisible.current = snapshotInfoOpen;
+
+  const updateSnapshotTooltipPlacement = () => {
+    const rect = snapshotInfo.current?.getBoundingClientRect?.();
+    if (!rect || typeof window === "undefined" || !Number.isFinite(window.innerWidth)) return;
+    setSnapshotInfoAlign(window.innerWidth - rect.left < 300 ? "end" : "start");
+  };
+
+  const openSnapshotInfo = () => {
+    updateSnapshotTooltipPlacement();
+    setSnapshotInfoOpen(true);
+  };
 
   const hideSnapshotInfo = () => {
     if (snapshotInfoTimer.current !== null) clearTimeout(snapshotInfoTimer.current);
@@ -100,7 +192,7 @@ export function WorktreeSettings() {
   const readPreferences = () => tauriInvoke<WorktreePreferenceSnapshot>("worktree_preferences_read", { hostId: "local" });
 
   const reloadPreferences = async (version = generation.current) => {
-    if (preferencePending.current) return;
+    if (!isLocalHost || preferencePending.current) return;
     preferencePending.current = true;
     setPreferenceBusy(true);
     setPreferenceError(null);
@@ -127,7 +219,7 @@ export function WorktreeSettings() {
   };
 
   const reloadRoot = async (version = generation.current) => {
-    if (pending.current) return;
+    if (!isLocalHost || pending.current) return;
     pending.current = true;
     setBusy(true);
     setError(null);
@@ -147,17 +239,51 @@ export function WorktreeSettings() {
     }
   };
 
+  const loadDefaultRoot = async (version = generation.current) => {
+    if (!isLocalHost) return;
+    try {
+      const value = await tauriInvoke<unknown>("worktree_default_root");
+      if (version !== generation.current) return;
+      if (typeof value === "string" && value.trim()) setDefaultRoot(value.trim());
+    } catch {
+      // Optional placeholder lookup; keep empty placeholder if host command unavailable.
+    }
+  };
+
+  const reloadRepositoryRules = async (version = generation.current, dirs = latestWorkspaceRoots.current) => {
+    if (!isLocalHost) return;
+    try {
+      const response = await tauriInvoke<WorktreeRepositoryRulesResponse>("worktree_repository_rules_list", {
+        hostId: "local",
+        dirs,
+      });
+      if (version !== generation.current) return;
+      if (response && Array.isArray(response.items)) {
+        setRepoRules(response.items);
+        setRepoRulesVersion(response.version ?? null);
+        latestRepoVersion.current = response.version ?? null;
+        setRepoRuleError(null);
+      }
+    } catch {
+      // Optional repository discovery; do not block core preferences if unavailable.
+    }
+  };
+
   useEffect(() => {
     const version = ++generation.current;
-    void reloadRoot(version);
-    void reloadPreferences(version);
+    if (isLocalHost) {
+      void reloadRoot(version);
+      void loadDefaultRoot(version);
+      void reloadPreferences(version);
+      void reloadRepositoryRules(version, latestWorkspaceRoots.current);
+    }
     const closeSnapshotInfo = (event: PointerEvent) => {
       if ((snapshotInfoVisible.current || snapshotInfoTimer.current !== null) && !snapshotInfo.current?.contains(event.target as Node)) {
         hideSnapshotInfo();
       }
     };
     const syncPreferences = (event: Event) => {
-      if (version !== generation.current || preferencePending.current) return;
+      if (!isLocalHost || version !== generation.current || preferencePending.current) return;
       const detail = (event as CustomEvent<WorktreePreferenceSnapshot>).detail;
       if (!detail || detail.hostId !== "local") return;
       latestPreferences.current = detail;
@@ -171,6 +297,7 @@ export function WorktreeSettings() {
       generation.current += 1;
       pending.current = false;
       preferencePending.current = false;
+      repoRulePending.current = false;
       disableComposing.current = false;
       confirmDialog.current?.close();
       if (snapshotInfoTimer.current !== null) clearTimeout(snapshotInfoTimer.current);
@@ -180,10 +307,10 @@ export function WorktreeSettings() {
         window.removeEventListener(WORKTREE_PREFERENCES_EVENT, syncPreferences);
       }
     };
-  }, []);
+  }, [hostId, workspaceRootsKey]);
 
   const save = async () => {
-    if (pending.current || !ready || draft === saved) return;
+    if (!isLocalHost || pending.current || !ready || draft === saved) return;
     pending.current = true;
     const version = generation.current;
     const value = draft.trim();
@@ -199,8 +326,14 @@ export function WorktreeSettings() {
       setSaved(readback);
       setDraft(readback);
       setNotice("已保存工作树根目录");
+      latestOnNotify.current?.("已保存工作树根目录", "success");
+      broadcastWindowEvent(WORKTREE_ROOT_UPDATED_EVENT, { hostId: "local", worktreesRoot: readback });
     } catch (err) {
-      if (version === generation.current) setError(`未成功保存工作树根目录：${String(err)}`);
+      if (version === generation.current) {
+        const message = `未成功保存工作树根目录：${String(err)}`;
+        setError(message);
+        latestOnNotify.current?.("未成功保存工作树根目录", "error");
+      }
     } finally {
       if (version === generation.current) {
         pending.current = false;
@@ -211,7 +344,7 @@ export function WorktreeSettings() {
 
   const savePreferences = async (patch: Partial<WorktreePreferences>, success: string, failure: string) => {
     const before = latestPreferences.current;
-    if (preferencePending.current || !before) return;
+    if (!isLocalHost || preferencePending.current || !before) return;
     const next = { ...before.preferences, ...patch };
     if (Object.entries(next).every(([key, value]) => before.preferences[key as keyof WorktreePreferences] === value)) {
       if (patch.keepCount !== undefined) {
@@ -245,13 +378,17 @@ export function WorktreeSettings() {
       latestPreferences.current = readback;
       setPreferences(readback);
       setPreferenceNotice(success || null);
+      if (success) latestOnNotify.current?.(success, "success");
       broadcastWorktreePreferences(readback);
       if (patch.keepCount !== undefined) {
         latestCountDraft.current = null;
         setCountDraft(null);
       }
     } catch (err) {
-      if (version === generation.current) setPreferenceError(`${failure}：${String(err)}`);
+      if (version === generation.current) {
+        setPreferenceError(`${failure}：${String(err)}`);
+        latestOnNotify.current?.(failure, "error");
+      }
     } finally {
       if (version === generation.current) {
         preferencePending.current = false;
@@ -260,9 +397,43 @@ export function WorktreeSettings() {
     }
   };
 
+  const saveRepositoryRule = async (item: WorktreeRepositoryRuleItem, nextPreference: WorktreeCreationPreference | null) => {
+    if (!isLocalHost || repoRulePending.current || item.preference === nextPreference) return;
+    repoRulePending.current = true;
+    setRepoRuleBusy(true);
+    setRepoRuleError(null);
+    const version = generation.current;
+    try {
+      const updated = await tauriInvoke<WorktreeRepositoryRulesResponse>("worktree_repository_rule_set", {
+        hostId: "local",
+        commonDir: item.commonDir,
+        root: item.root,
+        preference: nextPreference,
+        expectedVersion: latestRepoVersion.current,
+      });
+      if (version !== generation.current) return;
+      if (updated && Array.isArray(updated.items)) {
+        setRepoRules(updated.items);
+        setRepoRulesVersion(updated.version ?? null);
+        latestRepoVersion.current = updated.version ?? null;
+      }
+    } catch {
+      if (version === generation.current) {
+        const message = "无法加载或保存此代码仓库的工作树偏好设置";
+        setRepoRuleError(message);
+        latestOnNotify.current?.(message, "error");
+      }
+    } finally {
+      if (version === generation.current) {
+        repoRulePending.current = false;
+        setRepoRuleBusy(false);
+      }
+    }
+  };
+
   const saveCount = () => {
     const current = latestPreferences.current;
-    if (preferencePending.current || !current?.preferences.autoCleanupEnabled || latestCountDraft.current === null) return;
+    if (!isLocalHost || preferencePending.current || !current?.preferences.autoCleanupEnabled || latestCountDraft.current === null) return;
     const value = latestCountDraft.current.trim();
     const number = Number(value);
     if (!value || !Number.isFinite(number)) {
@@ -284,17 +455,22 @@ export function WorktreeSettings() {
   };
 
   const values = preferences?.preferences;
-  const preferenceDisabled = !values || preferenceBusy;
+  const preferenceDisabled = !isLocalHost || !values || preferenceBusy;
+  const savedRepoRuleCount = repoRules.filter(item => item.preference !== null).length;
+  const repoNameCounts = new Map<string, number>();
+  for (const item of repoRules) {
+    const label = item.name || item.root;
+    repoNameCounts.set(label, (repoNameCounts.get(label) ?? 0) + 1);
+  }
 
   return (
     <div className="settings-scroll-container worktree-settings-container">
-      <p className="worktree-page-overview">管理项目的独立工作副本</p>
       <section
-        className="card-section worktree-preferences"
+        className={`card-section worktree-preferences${!isLocalHost ? " is-remote-disabled" : ""}`}
         aria-labelledby="worktree-preferences-title"
         aria-busy={preferenceBusy}
         onKeyDown={event => {
-          if (confirmDisable || event.nativeEvent?.isComposing || event.keyCode === 229) return;
+          if (!isLocalHost || confirmDisable || event.nativeEvent?.isComposing || event.keyCode === 229) return;
           if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "s") {
             const canSaveRoot = ready && !busy && draft !== saved;
             const canSaveCount = Boolean(!preferencePending.current && latestPreferences.current?.preferences.autoCleanupEnabled && latestCountDraft.current !== null);
@@ -309,53 +485,143 @@ export function WorktreeSettings() {
         <div className="worktree-section-header">
           <h2 id="worktree-preferences-title">创建与清理</h2>
         </div>
+        {!isLocalHost && (
+          <p role="status" className="worktree-remote-disabled-note">
+            暂不支持管理远程主机工作树
+          </p>
+        )}
         {error && (
-          <div role="alert" className="error-banner">
+          <div role="alert" className="worktree-inline-alert">
             <span>{error}</span>
             {!ready && (
-              <button type="button" className="secondary-btn" disabled={busy} onClick={() => void reloadRoot()}>
+              <button type="button" className="worktree-inline-action-btn" disabled={busy} onClick={() => void reloadRoot()}>
                 重试
               </button>
             )}
           </div>
         )}
-        {notice && <p role="status" className="worktree-status-notice">{notice}</p>}
-        {preferenceBusy && !preferences && <p role="status" className="worktree-loading-inline">正在加载设置…</p>}
+        {notice && <span role="status" className="sr-only">{notice}</span>}
+        {preferenceBusy && !preferences && isLocalHost && (
+          <div role="status" className="worktree-loading-inline">
+            <SpinnerIcon />
+            <span>正在加载设置…</span>
+          </div>
+        )}
         {preferenceError && (
-          <div role="alert" className="error-banner">
+          <div role="alert" className="worktree-inline-alert">
             <span>{preferenceError}</span>
-            <button type="button" className="secondary-btn" disabled={preferenceBusy} onClick={() => void reloadPreferences()}>
+            <button type="button" className="worktree-inline-action-btn" disabled={preferenceBusy} onClick={() => void reloadPreferences()}>
               重新读取
             </button>
           </div>
         )}
-        {preferenceNotice && <p role="status" className="worktree-status-notice">{preferenceNotice}</p>}
+        {preferenceNotice && <span role="status" className="sr-only">{preferenceNotice}</span>}
         <div className="worktree-preference-list">
-          <div className="worktree-preference-row">
-            <div className="worktree-preference-copy">
-              <label htmlFor="worktree-creation-preference">创建工作树以进行编辑</label>
-              <p id="worktree-creation-preference-hint">Codex 可根据需要创建工作树，将修改与你的修改分开。</p>
+          <div className="worktree-creation-group">
+            <div className="worktree-preference-row worktree-creation-main-row">
+              <div className="worktree-preference-copy">
+                <label htmlFor="worktree-creation-preference">创建工作树以进行编辑</label>
+                <p id="worktree-creation-preference-hint">Codex 可根据需要创建工作树，将修改与你的修改分开。</p>
+              </div>
+              <div
+                className="worktree-creation-control"
+                data-worktree-creation-preference={values?.creationPreference ?? "ask"}
+              >
+                <GeneralPreferenceSelect
+                  id="worktree-creation-preference"
+                  label="创建工作树以进行编辑"
+                  value={values?.creationPreference ?? "ask"}
+                  disabled={preferenceDisabled}
+                  className="worktree-creation-select"
+                  options={WORKTREE_CREATION_PREFERENCE_OPTIONS}
+                  onChange={value =>
+                    void savePreferences(
+                      { creationPreference: normalizeWorktreeCreationPreference(value) },
+                      "",
+                      "无法保存工作树偏好设置"
+                    )
+                  }
+                />
+              </div>
             </div>
-            <div
-              className="worktree-creation-control"
-              data-worktree-creation-preference={values?.creationPreference ?? "ask"}
-              style={{ flex: "0 1 auto", minWidth: 0, maxWidth: "min(320px, 55%)" }}
-            >
-              <GeneralPreferenceSelect
-                id="worktree-creation-preference"
-                label="创建工作树以进行编辑"
-                value={values?.creationPreference ?? "ask"}
-                disabled={preferenceDisabled}
-                options={WORKTREE_CREATION_PREFERENCE_OPTIONS}
-                onChange={value =>
-                  void savePreferences(
-                    { creationPreference: normalizeWorktreeCreationPreference(value) },
-                    "",
-                    "无法保存工作树偏好设置"
-                  )
-                }
-              />
-            </div>
+
+            {repoRules.length > 0 && (
+              <div className="worktree-repo-rules-block" data-expanded={repoRulesExpanded ? "true" : "false"}>
+                <button
+                  id="worktree-repository-rules"
+                  type="button"
+                  className="worktree-repo-rules-toggle"
+                  aria-expanded={repoRulesExpanded}
+                  aria-controls={repoRulesExpanded ? "worktree-repository-rules-list" : undefined}
+                  disabled={!isLocalHost}
+                  onClick={() => setRepoRulesExpanded(current => !current)}
+                >
+                  <span className="worktree-repo-rules-label">
+                    {savedRepoRuleCount > 0
+                      ? `代码仓库规则 · 已保存 ${savedRepoRuleCount} 条`
+                      : "代码仓库规则"}
+                  </span>
+                  <span className="worktree-repo-rules-chevron">
+                    {repoRulesExpanded ? <ChevronDownIcon size={16} /> : <ChevronRightIcon size={16} />}
+                  </span>
+                </button>
+                {repoRuleError && (
+                  <p role="alert" className="worktree-repo-rules-error">
+                    {repoRuleError}
+                  </p>
+                )}
+                {repoRulesExpanded && (
+                  <div id="worktree-repository-rules-list" className="worktree-repo-rules-list">
+                    {repoRules.map(item => {
+                      const displayName = item.name || item.root;
+                      const isDuplicate = (repoNameCounts.get(displayName) ?? 0) > 1;
+                      const repoLabel = isDuplicate ? item.root : displayName;
+                      return (
+                        <div key={item.commonDir} className="worktree-repo-rule-row">
+                          <div className="worktree-repo-rule-copy">
+                            <span className="worktree-repo-rule-name" title={item.root}>
+                              {displayName}
+                            </span>
+                            {isDuplicate && (
+                              <p className="worktree-repo-rule-path" title={item.root}>
+                                {item.root}
+                              </p>
+                            )}
+                          </div>
+                          <div className="worktree-repo-rule-controls">
+                            {item.preference !== null && (
+                              <button
+                                type="button"
+                                className="worktree-repo-reset-btn"
+                                aria-label={`将 ${repoLabel} 重置为默认设置`}
+                                disabled={repoRuleBusy || !isLocalHost}
+                                onClick={() => void saveRepositoryRule(item, null)}
+                              >
+                                重置
+                              </button>
+                            )}
+                            <GeneralPreferenceSelect
+                              id={`worktree-repo-rule-${item.commonDir}`}
+                              label={repoLabel}
+                              value={item.preference ?? "inherit"}
+                              disabled={repoRuleBusy || !isLocalHost}
+                              className={`worktree-repo-select ${item.preference !== null ? "is-override" : "is-inherit"}`}
+                              options={WORKTREE_REPOSITORY_PREFERENCE_OPTIONS}
+                              onChange={value =>
+                                void saveRepositoryRule(
+                                  item,
+                                  value === "inherit" ? null : normalizeWorktreeCreationPreference(value)
+                                )
+                              }
+                            />
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
 
           <div className="worktree-preference-row worktree-root-row">
@@ -370,11 +636,12 @@ export function WorktreeSettings() {
                 aria-label="工作树根目录"
                 aria-describedby="worktree-root-hint"
                 aria-busy={busy || undefined}
+                placeholder={defaultRoot || undefined}
                 value={draft}
-                disabled={!ready}
+                disabled={!isLocalHost || !ready}
                 readOnly={busy}
                 onChange={event => {
-                  if (busy) return;
+                  if (!isLocalHost || busy) return;
                   setDraft(event.target.value);
                   setNotice(null);
                 }}
@@ -419,12 +686,14 @@ export function WorktreeSettings() {
           <div className="worktree-preference-row">
             <div className="worktree-preference-copy">
               <label htmlFor="worktree-auto-cleanup">自动删除旧工作树</label>
-              <p>
-                先保存一份恢复快照{" "}
+              <p className="worktree-snapshot-line">
+                <span>先保存一份恢复快照</span>
                 <span
                   id="worktree-snapshot-info-container"
                   ref={snapshotInfo}
                   className="worktree-snapshot-info"
+                  data-align={snapshotInfoAlign}
+                  onPointerLeave={hideSnapshotInfo}
                   onKeyDown={event => {
                     if (event.nativeEvent?.isComposing || event.keyCode === 229) return;
                     if (event.key === "Escape" && (snapshotInfoOpen || snapshotInfoTimer.current !== null)) {
@@ -447,19 +716,20 @@ export function WorktreeSettings() {
                       if (event.pointerType === "touch" || snapshotInfoOpen || snapshotInfoTimer.current !== null) return;
                       snapshotInfoTimer.current = setTimeout(() => {
                         snapshotInfoTimer.current = null;
-                        setSnapshotInfoOpen(true);
+                        openSnapshotInfo();
                       }, 150);
                     }}
                     onPointerLeave={hideSnapshotInfo}
                     onFocus={event => {
-                      if (event.currentTarget.matches(":focus-visible")) setSnapshotInfoOpen(true);
+                      if (event.currentTarget.matches(":focus-visible")) openSnapshotInfo();
                     }}
                     onClick={() => {
                       if (snapshotInfoTimer.current !== null) {
                         clearTimeout(snapshotInfoTimer.current);
                         snapshotInfoTimer.current = null;
                       }
-                      setSnapshotInfoOpen(!snapshotInfoVisible.current);
+                      if (snapshotInfoVisible.current) setSnapshotInfoOpen(false);
+                      else openSnapshotInfo();
                     }}
                   >
                     <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
@@ -499,7 +769,7 @@ export function WorktreeSettings() {
               className="worktree-preference-switch"
               disabled={preferenceDisabled}
               onClick={() => {
-                if (preferencePending.current || !values) return;
+                if (!isLocalHost || preferencePending.current || !values) return;
                 if (!values.autoCleanupEnabled) {
                   void savePreferences({ autoCleanupEnabled: true }, "自动删除功能已启用", "无法保存自动删除设置");
                   return;
@@ -529,7 +799,7 @@ export function WorktreeSettings() {
                 value={countDraft ?? String(values?.keepCount ?? 15)}
                 disabled={preferenceDisabled || !values?.autoCleanupEnabled}
                 onChange={event => {
-                  if (preferencePending.current || !values?.autoCleanupEnabled) return;
+                  if (!isLocalHost || preferencePending.current || !values?.autoCleanupEnabled) return;
                   const next = event.target.value === String(values.keepCount) ? null : event.target.value;
                   latestCountDraft.current = next;
                   setCountDraft(next);
@@ -599,12 +869,12 @@ export function WorktreeSettings() {
           <h3 id="worktree-disable-title">关闭工作树自动删除功能？</h3>
           <p id="worktree-disable-description">旧工作树会一直保留在磁盘上，直至你将其删除</p>
           <div className="worktree-disable-actions">
-            <button ref={cancelDisable} type="button" className="secondary-btn" onClick={closeDisable}>
+            <button ref={cancelDisable} type="button" className="worktree-dialog-btn is-secondary" onClick={closeDisable}>
               取消
             </button>
             <button
               type="button"
-              className="primary-btn"
+              className="worktree-dialog-btn is-primary"
               disabled={preferenceBusy}
               onClick={() => {
                 if (preferencePending.current) return;

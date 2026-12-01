@@ -12,7 +12,7 @@ vm.runInNewContext(ts.transpileModule(fs.readFileSync("src/worktreeRemoval.ts", 
 }).outputText, { exports: removal, require: () => ({}) });
 
 function mount(options = {}) {
-  const slots = [], effects = [], calls = [], opened = [], removals = [], newChats = [], frames = [], docListeners = new Map(), winListeners = new Map();
+  const slots = [], effects = [], calls = [], opened = [], removals = [], newChats = [], frames = [], docListeners = new Map(), winListeners = new Map(), tauriListeners = new Map();
   let cursor = 0, tree, changes = 0, focused = "";
   let prefState = options.preferences ?? { hostId: "local", preferences: { autoCleanupEnabled: true, keepCount: 15, upstreamRefreshMode: "never", confirmBeforeDelete: true }, expected: { rev: 1 } };
   let gitStatusFn = options.gitStatus ?? (async () => ({ entries: [] }));
@@ -51,7 +51,10 @@ function mount(options = {}) {
     requestAnimationFrame: cb => frames.push(cb),
     require(name) {
       if (name === "react") return react;
-      if (name === "./WorktreeSettings") return { WORKTREE_PREFERENCES_EVENT: "worktree-preferences-updated" };
+      if (name === "./WorktreeSettings") return {
+        WORKTREE_PREFERENCES_EVENT: "worktree-preferences-updated",
+        WORKTREE_ROOT_UPDATED_EVENT: "worktree-root-updated",
+      };
       if (name === "../bridge") return {
         tauriInvoke: async (command, args) => {
           calls.push({ kind: command, args });
@@ -64,6 +67,10 @@ function mount(options = {}) {
           }
           if (command === "git_status") return gitStatusFn(args);
           throw Error(command);
+        },
+        tauriListen: async (eventName, cb) => {
+          tauriListeners.set(eventName, cb);
+          return () => tauriListeners.delete(eventName);
         },
       };
       if (name === "../fsClient") return { baseNameFsPath: path => path.replace(/\\/g, "/").split("/").filter(Boolean).at(-1) ?? "" };
@@ -78,6 +85,7 @@ function mount(options = {}) {
   });
   const props = {
     workspaceRoots: ["c:/managed/registered/subfolder"],
+    hostId: options.hostId ?? "local",
     onOpenThread: id => opened.push(id),
     ...(options.withNewChat ? { onNewChatInWorktree: p => newChats.push(p) } : {}),
   };
@@ -104,7 +112,7 @@ function mount(options = {}) {
   render();
   const cleanup = effects[0]();
   return {
-    calls, props, opened, removals, newChats, modal, render, docListeners, winListeners,
+    calls, props, opened, removals, newChats, modal, render, docListeners, winListeners, tauriListeners,
     unmount: cleanup,
     get changes() { return changes; },
     get focused() { return focused; },
@@ -124,6 +132,7 @@ const tick = async () => { for (let index = 0; index < 16; index++) await Promis
 const records = [
   { path: "C:/managed/a", gitDir: "C:/repos/first/.git/worktrees/a", repoPath: "C:/repos/first" },
   { path: "C:/managed/b", gitDir: "C:/repos/second/.git/worktrees/b", repoPath: "C:/repos/second" },
+  { path: "C:/managed/orphan", gitDir: "", repoPath: "" },
   { path: "C:/managed/registered", gitDir: "C:/repos/first/.git/worktrees/registered", repoPath: "C:/repos/first" },
 ];
 const chat = (id, cwd, recency = 0, isPinned = false) => ({ id, cwd, recency, isPinned, title: id === "untitled" ? "" : id });
@@ -131,6 +140,7 @@ const chat = (id, cwd, recency = 0, isPinned = false) => ({ id, cwd, recency, is
 {
   const page = mount();
   assert.match(page.text(), /正在获取工作树详细信息/);
+  assert.ok(page.nodes(n => n.type?.name === "SpinnerIcon" || n.props.className === "worktree-inline-spinner").length >= 1, "loading state includes 16px spinner");
   page.refresh();
   assert.equal(page.inventoryCalls().length, 1, "singleflight refresh");
   page.inventoryCalls()[0].resolve({ records, errors: [{ path: "C:/blocked", message: "denied" }] });
@@ -139,16 +149,19 @@ const chat = (id, cwd, recency = 0, isPinned = false) => ({ id, cwd, recency, is
     chat("first-chat", "C:/managed/a/child", 3),
     chat("untitled", "C:/managed/b", 7, true),
     chat("other", "C:/managed/b/child", 5),
+    chat("orphan-recent", "C:/managed/orphan", 999),
     chat("unrelated", "C:/managed/ab", 99),
   ]);
   await tick();
 
   const groups = page.nodes(node => node.props.className === "worktree-inventory-group");
-  assert.equal(groups.length, 2);
+  assert.equal(groups.length, 3);
   assert.match(page.nodeText(groups[0]), /second/);
   assert.match(page.nodeText(groups[1]), /first/);
+  assert.match(page.nodeText(groups[2]), /未知代码仓库/, "unknown repository group always sorts last even if more recent");
   assert.doesNotMatch(page.text(), /registered|unrelated/);
   assert.match(page.text(), /无标题对话.*另有 1 个聊天/);
+  assert.ok(page.nodes(n => n.props.className === "worktree-more-chats-label-short" && page.nodeText(n) === "+1").length === 1, "@container narrow +1 label present");
   assert.match(page.text(), /关联的聊天已置顶，因此无法删除此工作树/);
   assert.match(page.text(), /部分工作树无法读取.*denied/);
   assert.equal(page.nodes(node => node.props["aria-label"] === "在此工作树中新建聊天").length, 0, "no unbacked new-chat button when callback omitted");
@@ -172,11 +185,16 @@ const chat = (id, cwd, recency = 0, isPinned = false) => ({ id, cwd, recency, is
   assert.equal(page.nodes(node => node.props.className === "worktree-inventory-group-toggle")[0].props["aria-expanded"], false);
   page.nodes(node => node.props.className === "worktree-inventory-group-toggle")[0].props.onClick();
 
-  // Pinned row delete button is disabled; unpinned row opens confirmation dialog with dirty-check
+  // Pinned row delete button uses aria-disabled="true" (NOT hard disabled) so hover tooltip remains readable, and clicking does nothing
   const deleteButtons = page.nodes(node => node.props["aria-label"] === "删除");
-  assert.equal(deleteButtons.length, 2);
-  assert.equal(deleteButtons[0].props.disabled, true, "pinned worktree delete disabled");
-  assert.equal(deleteButtons[1].props.disabled, false, "unpinned worktree delete enabled");
+  assert.equal(deleteButtons.length, 3);
+  assert.equal(deleteButtons[0].props["aria-disabled"], true, "pinned worktree delete uses aria-disabled");
+  assert.equal(deleteButtons[0].props.disabled, undefined, "pinned delete button stays hoverable without native disabled");
+  assert.equal(deleteButtons[0].props.title, "关联的聊天已置顶，因此无法删除此工作树。");
+  deleteButtons[0].props.onClick({ currentTarget: null });
+  assert.equal(page.modal.open, false, "clicking aria-disabled pinned delete opens no dialog");
+  assert.equal(page.removals.length, 0, "clicking aria-disabled pinned delete removes nothing");
+  assert.equal(deleteButtons[1].props["aria-disabled"], undefined, "unpinned worktree delete enabled");
 
   page.setGitStatus(async () => ({ entries: [{ status: "M", path: "file.txt", staged: false, unstaged: true, untracked: false }] }));
   let triggerFocused = false;
@@ -187,6 +205,8 @@ const chat = (id, cwd, recency = 0, isPinned = false) => ({ id, cwd, recency, is
   assert.match(page.text(), /要删除此工作树吗？/);
   assert.match(page.text(), /此工作树中有尚未提交的更改，删除后可能会丢失/);
   assert.match(page.text(), /C:\/managed\/a/);
+  const confirmDeleteBtn = page.nodes(node => node.type === "button" && page.nodeText(node) === "删除工作树")[0];
+  assert.equal(confirmDeleteBtn.props.className, "worktree-dialog-btn is-danger", "delete confirm uses Official soft-red danger class");
 
   // Toggle "不再询问" then cancel -> ZERO writes and ZERO deletions!
   const dontAskCheckbox = page.nodes(node => node.props.id === "worktree-delete-dont-ask-again")[0];
@@ -221,15 +241,31 @@ const chat = (id, cwd, recency = 0, isPinned = false) => ({ id, cwd, recency, is
   page.chatCalls().at(-1).resolve([chat("untitled", "C:/managed/b", 7, true)]);
   await tick();
 
-  // Refresh error preserves previous inventory while clearing stale chats
+  // Listening to worktree-root-updated & Tauri worktrees-reload-requested triggers refresh
+  const invCountBefore = page.inventoryCalls().length;
+  page.winListeners.get("worktree-root-updated")({ detail: { hostId: "local", worktreesRoot: "D:/trees" } });
+  assert.equal(page.inventoryCalls().length, invCountBefore + 1, "worktree-root-updated triggers inventory reload");
+  page.inventoryCalls().at(-1).resolve({ records: [records[1]], errors: [] });
+  await tick();
+  page.chatCalls().at(-1).resolve([chat("untitled", "C:/managed/b", 7, true)]);
+  await tick();
+  page.tauriListeners.get("worktrees-reload-requested")?.();
+  assert.equal(page.inventoryCalls().length, invCountBefore + 2, "Tauri worktrees-reload-requested triggers inventory reload");
+  page.inventoryCalls().at(-1).resolve({ records: [records[1]], errors: [] });
+  await tick();
+  page.chatCalls().at(-1).resolve([chat("untitled", "C:/managed/b", 7, true)]);
+  await tick();
+
+  // Refresh error preserves previous inventory while clearing stale chats and renders Official flat error row
   page.refresh();
   assert.doesNotMatch(page.text(), /first-chat|无标题对话/, "refresh withdraws old chat metadata");
   page.inventoryCalls().at(-1).reject(Error("inventory offline"));
   await tick();
+  assert.ok(page.nodes(n => n.props.className === "worktree-inventory-error-row").length === 1, "error renders flat Official 2-line row");
   assert.match(page.text(), /无法加载工作树.*inventory offline/);
   assert.equal(page.nodes(node => node.props.className === "worktree-inventory-row").length, 1, "previous inventory remains available");
 
-  // Chat load error blocks delete and surfaces error
+  // Chat load error blocks delete via aria-disabled and surfaces error
   page.refresh();
   page.inventoryCalls().at(-1).resolve({ records: [records[0]], errors: [] });
   await tick();
@@ -237,7 +273,7 @@ const chat = (id, cwd, recency = 0, isPinned = false) => ({ id, cwd, recency, is
   await tick();
   assert.match(page.text(), /无法读取关联聊天.*chat offline/);
   assert.match(page.text(), /C:\/managed\/a/);
-  assert.equal(page.nodes(node => node.props["aria-label"] === "删除")[0].props.disabled, true, "chat load error blocks deletion");
+  assert.equal(page.nodes(node => node.props["aria-label"] === "删除")[0].props["aria-disabled"], true, "chat load error blocks deletion via aria-disabled");
 
   // Empty state
   page.refresh();
@@ -245,6 +281,18 @@ const chat = (id, cwd, recency = 0, isPinned = false) => ({ id, cwd, recency, is
   await tick();
   assert.match(page.text(), /尚无工作树/);
   page.unmount();
+  assert.equal(page.tauriListeners.size, 0, "worktrees-reload-requested listener released on unmount");
+  assert.equal(page.winListeners.size, 0, "window listeners released on unmount");
+}
+
+// Remote host honest disabled state
+{
+  const remote = mount({ hostId: "ssh:prod", withNewChat: true });
+  await tick();
+  assert.match(remote.text(), /暂不支持管理远程主机工作树/);
+  assert.equal(remote.inventoryCalls().length, 0, "remote host does not call local inventory");
+  assert.equal(remote.nodes(n => n.props["aria-label"] === "刷新")[0].props.disabled, true);
+  remote.unmount();
 }
 
 // Direct deletion when confirmBeforeDelete === false + deletion failure message
@@ -286,4 +334,4 @@ for (const stage of ["inventory", "chats"]) {
   else assert.equal(current.signal.aborted, true);
 }
 
-console.log("PASS managed inventory production JSX: groups, menus, pins, delete dialog/cancel/confirm, preference sync, errors, singleflight and unmount");
+console.log("PASS managed inventory production JSX: groups, unknown-last sort, +N collapse, aria-disabled pinned tooltip, root/reload listeners, remote disabled, flat errors, delete dialog/cancel/confirm, singleflight and unmount");

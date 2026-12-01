@@ -26,7 +26,7 @@ export type ServiceOperation = "library_favorites" | "library_nodes" | "library_
   "images_recent" | "images_workspace_settings" | "images_asset" | "gpts_discovery" | "gpts_category" | "gpts_search" | "gpts_detail" | "gpts_about" | "gpts_avatar" | "gpts_workspace_settings" | "cloud_workspace_settings" | "work_models" | "work_project" |
   "sites_entry_access" | "sites_pinned" | "sites_pin" | "sites_asset" | "sites_access" | "sites_list" | "sites_shared" | "sites_detail" | "sites_environment" | "sites_domains" | "sites_share_access" | "sites_preferred_live_url" | "sites_workspace_settings" | "sites_users" | "sites_groups" | "sites_teams" | "github_repository" |
   "cloud_github_default" | "cloud_github_enterprise" | "cloud_github_links" | "cloud_github_installations" | "cloud_github_repositories" |
-  "share_accounts" | "share_users" | "share_groups" | "wham_usage" | "account_me" | "profile_identity" | "profile_page" | "work_custom_instructions";
+  "share_accounts" | "share_users" | "share_groups" | "wham_usage" | "account_me" | "profile_identity" | "profile_page" | "profile_pins_v2" | "profile_pin_options_v2" | "profile_pins_legacy" | "work_custom_instructions";
 
 function browserProfile() {
   const browser = (navigator as Navigator & { userAgentData?: {
@@ -953,8 +953,17 @@ export async function mutateRemotePlugin(
   return result;
 }
 
+export type ProfileMutationOperation =
+  | "account_name"
+  | "username_check"
+  | "username"
+  | "profile"
+  | "profile_visibility"
+  | "profile_display_settings"
+  | "profile_pins";
+
 export async function mutateAccountProfile(
-  operation: "account_name" | "username_check" | "username" | "profile", params: Record<string, unknown>,
+  operation: ProfileMutationOperation, params: Record<string, unknown>,
   identity: ServiceIdentity, signal: AbortSignal,
 ): Promise<ProfileMutationResult> {
   const requestId = crypto.randomUUID();
@@ -964,6 +973,65 @@ export async function mutateAccountProfile(
   responseBody(result, requestId, identity);
   if (!["confirmed", "pending", "not_applicable"].includes(result.verification)) throw Error("无法确认资料保存状态，请重新读取。");
   return result;
+}
+
+export type ProfilePhotoMimeType = "image/jpeg" | "image/png" | "image/webp";
+
+export interface ProfilePhotoUploadInput {
+  filename: string;
+  mimeType: ProfilePhotoMimeType;
+  bytesBase64: string;
+}
+
+export interface ProfilePhotoUploadResult {
+  assetPointer: string;
+}
+
+const MAX_PROFILE_PHOTO_BASE64_LENGTH = Math.ceil((5 * 1024 * 1024 * 4) / 3) + 4;
+
+export async function uploadProfilePhoto(
+  input: ProfilePhotoUploadInput,
+  identity: ServiceIdentity,
+  signal: AbortSignal,
+): Promise<ProfilePhotoUploadResult> {
+  if (signal.aborted) throw Object.assign(Error("请求已取消"), { code: "cancelled" });
+  if (!["image/jpeg", "image/png", "image/webp"].includes(input.mimeType)) {
+    throw Object.assign(Error("仅支持 JPEG、PNG 或 WebP 格式的头像图片。"), { code: "invalid_request" });
+  }
+  const filename = input.filename.trim();
+  if (!filename || filename.length > 255 || /[\u0000-\u001f\u007f/\\]/u.test(filename)) {
+    throw Object.assign(Error("头像文件名无效。"), { code: "invalid_request" });
+  }
+  if (typeof input.bytesBase64 !== "string" || !input.bytesBase64.length
+    || input.bytesBase64.length > MAX_PROFILE_PHOTO_BASE64_LENGTH
+    || !/^[A-Za-z0-9+/]+={0,2}$/u.test(input.bytesBase64)) {
+    throw Object.assign(Error("无法处理头像。"), { code: "invalid_request" });
+  }
+  const requestId = crypto.randomUUID();
+  const result = await invokeService<{ requestId: string; identity: ServiceIdentity; assetPointer?: unknown }>(
+    "profile_photo_upload",
+    requestId,
+    {
+      request: {
+        requestId,
+        expectedIdentity: identity,
+        profile: browserProfile(),
+        filename,
+        mimeType: input.mimeType,
+        bytesBase64: input.bytesBase64,
+      },
+    },
+    signal,
+  );
+  if (!result || result.requestId !== requestId || result.identity?.accountId !== identity.accountId
+    || result.identity?.userId !== identity.userId || result.identity?.generation !== identity.generation) {
+    throw Object.assign(Error("上传期间账号发生变化，请重新刷新。"), { code: "account_changed" });
+  }
+  if (typeof result.assetPointer !== "string" || !result.assetPointer.trim()
+    || result.assetPointer.length > 4096 || /[\u0000-\u001f\u007f]/u.test(result.assetPointer)) {
+    throw Error("头像上传响应无效，请重试。");
+  }
+  return { assetPointer: result.assetPointer };
 }
 
 export interface SharedThreadPreparation { preparationId: string; identity: ServiceIdentity }
@@ -1156,6 +1224,9 @@ export function serviceErrorMessage(error: unknown): string {
     profile_name_rejected: "显示名称未通过审核。请换一个名称重试。",
     profile_bio_rejected: "简介未通过审核。请修改后重试。",
     profile_photo_rejected: "头像未通过审核。请换一张图片重试。",
+    profile_pin_limit_reached: "精选作品数量已达上限，请先取消部分项目后重试。",
+    profile_pin_sharing_failed: "部分作品的共享权限更新失败，请重试。",
+    profile_page_update_conflict: "个人资料已在其他位置更新，请刷新后重试。",
     share_audience_changed: "此分享的访问范围已改变，请重新准备分享。",
     share_missing: "分享准备已失效，请重新打开分享。",
     share_busy: "分享正在发布，请稍候。",
@@ -1167,6 +1238,8 @@ export function serviceErrorMessage(error: unknown): string {
     plugin_busy: "该插件正在执行另一项操作，请稍后重新读取。",
     plugin_write_unknown: "无法确认插件变更是否已送达，请先只读核验，避免重复提交。",
     plugin_readback_unavailable: "插件变更已提交，但完整库存读取失败，请只读核验。",
+    requirements_challenge_unsupported: "服务端要求当前客户端尚未支持的环境验证（PoW / Turnstile），暂无法直接提交。",
+    conversation_stream_incomplete: "响应流在确认完成前中断，请刷新核对结果。",
   };
   return (value?.code && messages[value.code]) || value?.message || "暂时无法读取服务，请重试。";
 }

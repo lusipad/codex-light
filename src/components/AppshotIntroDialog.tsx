@@ -2,8 +2,30 @@ import React, { useId, useLayoutEffect, useRef } from "react";
 import "./AddPluginMarketplaceDialog.css";
 import "./AppshotIntroDialog.css";
 
-// Fixed 26.1111 Chinese copy. The platform illustration and pixel/native parity
-// are not yet verified; do not replace the missing official asset with a fake SVG.
+// Fixed 26.1120 Chinese copy with original geometric viewfinder+window SVG icon
+// (never copies copyrighted official bitmap artwork).
+function AppshotIntroGraphic() {
+  return (
+    <div style={{ marginBottom: 16, display: "flex", justifyContent: "flex-start" }} aria-hidden="true">
+      <svg width={88} height={77} viewBox="0 0 88 77" fill="none" xmlns="http://www.w3.org/2000/svg">
+        <rect x="16" y="10" width="56" height="56" rx="12" fill="var(--bg-secondary, rgba(127, 127, 127, 0.12))" stroke="var(--border-subtle, rgba(127, 127, 127, 0.25))" strokeWidth="1" />
+        {/* Four viewfinder corners */}
+        <path d="M24 28V22C24 19.7909 25.7909 18 28 18H34" stroke="var(--accent-blue, #0285ff)" strokeWidth="3.2" strokeLinecap="round" />
+        <path d="M54 18H60C62.2091 18 64 19.7909 64 22V28" stroke="var(--accent-blue, #0285ff)" strokeWidth="3.2" strokeLinecap="round" />
+        <path d="M64 48V54C64 56.2091 62.2091 58 60 58H54" stroke="var(--accent-blue, #0285ff)" strokeWidth="3.2" strokeLinecap="round" />
+        <path d="M34 58H28C25.7909 58 24 56.2091 24 54V48" stroke="var(--accent-blue, #0285ff)" strokeWidth="3.2" strokeLinecap="round" />
+        {/* Inner window frame */}
+        <rect x="30" y="25" width="28" height="26" rx="5" fill="var(--bg-primary, #ffffff)" stroke="currentColor" strokeWidth="2.2" />
+        <line x1="30" y1="33" x2="58" y2="33" stroke="currentColor" strokeWidth="2" />
+        <circle cx="35" cy="29" r="1.4" fill="currentColor" />
+        <circle cx="40" cy="29" r="1.4" fill="currentColor" />
+        <rect x="35" y="37.5" width="18" height="2.6" rx="1.3" fill="currentColor" opacity="0.55" />
+        <rect x="35" y="43" width="12" height="2.6" rx="1.3" fill="currentColor" opacity="0.35" />
+      </svg>
+    </div>
+  );
+}
+
 export function AppshotIntroDialog({ isCurrent, onAccept, onClose }: {
   isCurrent: () => boolean;
   onAccept: () => void;
@@ -56,6 +78,7 @@ export function AppshotIntroDialog({ isCurrent, onAccept, onClose }: {
     }}>
     <form onSubmit={event => { event.preventDefault(); event.stopPropagation(); if (!composing.current) finish(true); }}>
       <div className="apm-header">
+        <AppshotIntroGraphic />
         <h2 id={titleId}>启用应用快照</h2>
         <p id={descriptionId}>应用快照可让你将当前窗口附加到消息中。它们会包含窗口中的所有文本，包括滚动到可见区域外的内容。</p>
       </div>

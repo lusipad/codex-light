@@ -8,11 +8,19 @@ const clone = value => JSON.parse(JSON.stringify(value));
 function fixture() {
   const calls = []; let serial = 0;
   const c = { hotkey: 'DoubleAlt', defaulted: true, owner: 'active', saved: 'automatic', effective: undefined,
+    savedSound: undefined, effectiveSound: undefined, includeRuntimeSound: true,
     version: 'version-one', status: 'ok', fail: null, after: () => {}, identity: () => clone(identity), read: value => value,
     runtime: value => value, snapshot: value => value };
   const state = () => c.snapshot({ identity: clone(identity), configuredHotkey: c.hotkey, configuredHotkeyDefaulted: c.defaulted,
     eligible: true, ownerState: c.owner, supported: c.owner === 'active' ? true : null, registration: c.owner === 'active' ? 'ready' : 'none' });
   const effective = () => c.effective ?? c.saved;
+  const effectiveSound = () => c.effectiveSound !== undefined ? c.effectiveSound : c.savedSound;
+  const buildDesktop = (dest, sound) => {
+    const desktop = {};
+    if (dest !== undefined) desktop.appshotDestination = dest;
+    if (sound !== undefined) desktop.appshotSoundEnabled = sound;
+    return desktop;
+  };
   const bridge = {
     tauriInvoke: async (command, args) => {
       calls.push({ command, args: clone(args) });
@@ -25,7 +33,12 @@ function fixture() {
         if (c.fail === 'hotkey') throw Error('native registration rejected');
         c.hotkey = args.request.hotkey; c.defaulted = false; result = state();
       } else if (command === 'appshots_destination_refresh') {
-        result = c.runtime({ ...state(), destination: ['automatic', 'last-chat', 'new-chat'].includes(effective()) ? effective() : 'automatic' });
+        const soundVal = effectiveSound();
+        const soundFields = c.includeRuntimeSound ? {
+          soundEnabled: typeof soundVal === 'boolean' ? soundVal : true,
+          soundEnabledDefaulted: typeof soundVal !== 'boolean',
+        } : {};
+        result = c.runtime({ ...state(), destination: ['automatic', 'last-chat', 'new-chat'].includes(effective()) ? effective() : 'automatic', ...soundFields });
       } else assert.fail('unexpected command ' + command);
       c.after(command); return result;
     },
@@ -34,17 +47,20 @@ function fixture() {
       let result;
       if (method === 'config/read') {
         assert.deepEqual(clone(params), { includeLayers: true });
-        result = c.read({ config: { desktop: effective() === undefined ? {} : { appshotDestination: effective() } }, origins: {}, layers: [
+        result = c.read({ config: { desktop: buildDesktop(effective(), effectiveSound()) }, origins: {}, layers: [
           { name: { type: 'system', file: 'C:/isolated/system.toml' }, version: 'system-version', config: {} },
           { name: { type: 'user', file: 'C:/isolated/profile.toml', profile: 'profile' }, version: 'profile-version', config: {} },
-          { name: { type: 'user', file: 'C:/isolated/config.toml', profile: null }, version: c.version, config: { desktop: c.saved === undefined ? {} : { appshotDestination: c.saved } } },
+          { name: { type: 'user', file: 'C:/isolated/config.toml', profile: null }, version: c.version, config: { desktop: buildDesktop(c.saved, c.savedSound) } },
         ] });
       } else if (method === 'config/batchWrite') {
         assert.equal(params.filePath, 'C:/isolated/config.toml'); assert.equal(params.expectedVersion, c.version);
         assert.equal(params.reloadUserConfig, true);
-        assert.equal(params.edits.length, 1); assert.equal(params.edits[0].keyPath, 'desktop.appshotDestination');
+        assert.equal(params.edits.length, 1);
+        assert.ok(['desktop.appshotDestination', 'desktop.appshotSoundEnabled'].includes(params.edits[0].keyPath));
         assert.equal(params.edits[0].mergeStrategy, 'replace');
-        c.saved = params.edits[0].value; c.version = 'version-two';
+        if (params.edits[0].keyPath === 'desktop.appshotDestination') c.saved = params.edits[0].value;
+        else c.savedSound = params.edits[0].value;
+        c.version = 'version-two';
         if (c.fail === 'write') throw Error('write delivery uncertain');
         result = { filePath: params.filePath, version: c.version, status: c.status };
       } else assert.fail('unexpected method ' + method);
@@ -192,5 +208,52 @@ await test('late post-write account changes do not refresh another owner or repl
   const h = fixture(); h.c.status = 'unknown-status';
   await assert.rejects(h.api.writeAppshotsDestination(identity, 'new-chat', h.signal), error => error.code === 'ambiguous');
   assert.equal(h.calls.filter(value => value.method === 'config/read').length, 1);
+});
+await test('soundEnabled defaults to true without mutating invalid raw values and falls back cleanly when refresh omits sound fields', async () => {
+  for (const raw of ['true', '', null, 1, {}, [], undefined]) {
+    const h = fixture(); h.c.savedSound = raw; h.c.includeRuntimeSound = false;
+    const result = await h.api.readAppshotsDestination(identity, h.signal);
+    assert.equal(result.soundEnabled, true); assert.equal(result.soundEnabledDefaulted, true);
+    assert.equal(h.c.savedSound, raw);
+    assert.ok(!h.calls.some(value => value.method === 'config/batchWrite'));
+  }
+  const explicitFalse = fixture(); explicitFalse.c.savedSound = false; explicitFalse.c.includeRuntimeSound = false;
+  const fallbackRead = await explicitFalse.api.readAppshotsDestination(identity, explicitFalse.signal);
+  assert.equal(fallbackRead.soundEnabled, false); assert.equal(fallbackRead.soundEnabledDefaulted, false);
+  const mismatch = fixture(); mismatch.c.savedSound = false; mismatch.c.runtime = value => ({ ...value, soundEnabled: true });
+  await assert.rejects(mismatch.api.readAppshotsDestination(identity, mismatch.signal), error => error.code === 'invalid_response');
+  const badType = fixture(); badType.c.runtime = value => ({ ...value, soundEnabledDefaulted: 'false' });
+  await assert.rejects(badType.api.readAppshotsDestination(identity, badType.signal), error => error.code === 'invalid_response');
+});
+await test('writeAppshotsSoundEnabled enforces input validation, CAS write/readback, override reporting and identity guard', async () => {
+  const invalidInput = fixture();
+  for (const bad of ['false', 0, null, undefined]) {
+    await assert.rejects(invalidInput.api.writeAppshotsSoundEnabled(identity, bad, invalidInput.signal), error => error.code === 'invalid_input');
+  }
+  assert.equal(invalidInput.calls.length, 0);
+
+  const h = fixture();
+  const off = await h.api.writeAppshotsSoundEnabled(identity, false, h.signal);
+  assert.equal(off.saved, false); assert.equal(off.effective.soundEnabled, false);
+  assert.equal(off.effective.soundEnabledDefaulted, false); assert.equal(off.overridden, false); assert.equal(off.runtimeApplied, true);
+  const on = await h.api.writeAppshotsSoundEnabled(identity, true, h.signal);
+  assert.equal(on.saved, true); assert.equal(on.effective.soundEnabled, true); assert.equal(on.effective.soundEnabledDefaulted, false);
+
+  const overridden = fixture(); overridden.c.status = 'okOverridden'; overridden.c.effectiveSound = true;
+  const ov = await overridden.api.writeAppshotsSoundEnabled(identity, false, overridden.signal);
+  assert.equal(ov.saved, false); assert.equal(ov.effective.soundEnabled, true); assert.equal(ov.overridden, true);
+
+  const ambiguous = fixture(); ambiguous.c.fail = 'write';
+  await assert.rejects(ambiguous.api.writeAppshotsSoundEnabled(identity, false, ambiguous.signal), error => error.code === 'ambiguous');
+  assert.equal(ambiguous.calls.filter(value => value.method === 'config/batchWrite').length, 1);
+
+  const badReadback = fixture(); let reads = 0;
+  badReadback.c.read = value => { if (++reads === 2) delete value.layers[2].config.desktop.appshotSoundEnabled; return value; };
+  await assert.rejects(badReadback.api.writeAppshotsSoundEnabled(identity, false, badReadback.signal), error => error.code === 'write_readback');
+
+  const changed = fixture();
+  changed.c.after = method => { if (method === 'config/read') changed.c.identity = () => ({ ...identity, generation: 9 }); };
+  await assert.rejects(changed.api.writeAppshotsSoundEnabled(identity, false, changed.signal), error => error.code === 'account_changed');
+  assert.equal(changed.calls.filter(value => value.method === 'config/batchWrite').length, 0);
 });
 console.log(`PASS ${passed} Appshots settings groups; production TS/config/service wrappers, offline bridge, zero HTTP/model/native registration`);

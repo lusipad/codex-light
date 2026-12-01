@@ -19,7 +19,8 @@ function fixture() {
   const observers = new Set();
   const input = { isConnected: true, disabled: false, readOnly: false, inert: false,
     closest: () => input.inert ? {} : null, ownerDocument: {} };
-  const calls = [], captures = [], errors = [], listeners = new Map(), commits = [];
+  const calls = [], captures = [], errors = [], listeners = new Map(), commits = [], accessCalls = [];
+  let cacheInvalidations = 0;
   let unmounted = false, unmountStateWrites = 0, renderStateWrites = 0, rendering = false, pausePassive = false;
   const config = { introAccepted: false, enabled: true, accept: null, access: null, claim: null,
     configure: null, contexts: [], handoff: null, handoffApplied: true, handoffAccepted: true,
@@ -72,12 +73,16 @@ function fixture() {
       } };
       if (name === "./appshotContext") return context.exports;
       if (name === "./components/AppshotIntroDialog") return { AppshotIntroDialog: "intro-dialog" };
-      if (name === "./appshotsAccess") return { readLocalAppshotsAccess: async signal => {
-        signal.throwIfAborted();
-        if (config.access) await config.access.promise;
-        signal.throwIfAborted();
-        return { identity: clone(identity), enabled: config.enabled };
-      } };
+      if (name === "./appshotsAccess") return {
+        invalidateLocalAppshotsAccessCache: () => { cacheInvalidations++; },
+        readLocalAppshotsAccess: async (signal, platform, options) => {
+          accessCalls.push({ platform, options: options ? clone(options) : undefined });
+          signal.throwIfAborted();
+          if (config.access) await config.access.promise;
+          signal.throwIfAborted();
+          return { identity: clone(identity), enabled: config.enabled };
+        },
+      };
       if (name === "./bridge") return {
         tauriListen: async (name, callback) => {
           const set = listeners.get(name) ?? new Set(); set.add(callback); listeners.set(name, set);
@@ -146,7 +151,8 @@ function fixture() {
   };
   const flush = async () => { for (let i = 0; i < 40; i++) { await Promise.resolve(); render(); } };
   render();
-  return { config, calls, captures, errors, commits, flush, input, get intro() { return render().intro; },
+  return { config, calls, accessCalls, captures, errors, commits, flush, input, get intro() { return render().intro; },
+    get cacheInvalidations() { return cacheInvalidations; },
     mutateInput(patch, notify = true) { Object.assign(input, patch); if (notify) for (const observer of [...observers]) observer.callback(); },
     observerCount: () => observers.size,
     observerCallbacks: () => [...observers].map(observer => observer.callback),
@@ -682,21 +688,101 @@ const work = fixture(); await work.flush(); work.emit(route("work", { route: "ne
 assert.equal(count(work, "appshots_entry_accept"), 0); assert.equal(count(work, "appshots_entry_claim"), 0); work.unmount();
 
 const invalid = fixture(); await invalid.flush(); invalid.emit(route("invalid")); await invalid.flush();
+assert.equal(invalid.accessCalls.length, 1);
+assert.equal(invalid.accessCalls[0].options?.preferCachedBootstrap, undefined, "initial owner setup performs fresh bootstrap read");
 invalid.invalidate(); invalid.emit(captured("invalid")); await invalid.flush();
+assert.equal(invalid.cacheInvalidations, 1, "service invalidation clears cached Appshots bootstrap");
 assert.equal(invalid.intro, null, "service invalidation closes an old intro immediately");
 assert.equal(invalid.listenerCount(), 0, "identity invalidation releases the owner subscriptions");
 assert.equal(invalid.captures.length, 0); invalid.unmount();
+
+const cachedAccept = fixture(); cachedAccept.config.introAccepted = true; await cachedAccept.flush();
+assert.equal(cachedAccept.accessCalls.length, 1);
+assert.equal(cachedAccept.accessCalls[0].options?.preferCachedBootstrap, undefined);
+cachedAccept.emit({ type: "state", supported: true, registration: "ready" }); await cachedAccept.flush();
+cachedAccept.emit(route("fast-accept")); await cachedAccept.flush();
+cachedAccept.emit({ type: "state", supported: true, registration: "ready" }); await cachedAccept.flush();
+assert.equal(cachedAccept.accessCalls.length, 2);
+assert.equal(cachedAccept.accessCalls[1].options?.preferCachedBootstrap, true, "hotkey accept reuses cached bootstrap while refreshing local requirements");
+cachedAccept.unmount();
+
+const parallelSetup = fixture();
+parallelSetup.config.access = deferred();
+let parallelWorkStarted = false, parallelWorkSignal = null;
+const parallelWorkGate = deferred();
+parallelSetup.setProps({
+  readNewChatAccess: async (_identity, signal) => {
+    parallelWorkStarted = true; parallelWorkSignal = signal;
+    return parallelWorkGate.promise;
+  },
+  prepareNewChat: async () => ({ key: "k", scope: "s", captureGeneration: 0, activate: async () => true }),
+});
+await parallelSetup.flush();
+assert.equal(parallelSetup.accessCalls.length, 1, "initial Appshots bootstrap read starts immediately");
+assert.equal(parallelSetup.accessCalls[0].options?.preferCachedBootstrap, undefined, "parallel setup keeps initial bootstrap fresh");
+assert.equal(parallelWorkStarted, true, "readNewChatAccess runs concurrently with readLocalAppshotsAccess instead of waiting sequentially");
+assert.equal(count(parallelSetup, "appshots_entry_configure"), 0);
+parallelSetup.config.access.resolve();
+parallelWorkGate.resolve({ identity: clone(identity), allowed: true });
+await parallelSetup.flush();
+assert.equal(count(parallelSetup, "appshots_entry_configure"), 1);
+assert.equal(parallelSetup.calls.find(call => call.command === "appshots_entry_configure").args.request.workAllowed, true,
+  "matching identity object from concurrent readNewChatAccess enables workAllowed");
+parallelSetup.unmount();
+assert.equal(parallelWorkSignal.aborted, true, "owner cleanup aborts concurrent setup signal");
+
+const mismatchedWorkIdentity = fixture();
+mismatchedWorkIdentity.setProps({
+  readNewChatAccess: async () => ({ identity: { ...clone(identity), generation: identity.generation + 1 }, allowed: true }),
+  prepareNewChat: async () => ({ key: "k", scope: "s", captureGeneration: 0, activate: async () => true }),
+});
+await mismatchedWorkIdentity.flush();
+assert.equal(mismatchedWorkIdentity.calls.find(call => call.command === "appshots_entry_configure").args.request.workAllowed, null,
+  "mismatched identity from concurrent readNewChatAccess fails closed to workAllowed=null");
+mismatchedWorkIdentity.unmount();
+
+const parallelAbort = fixture();
+parallelAbort.config.access = deferred();
+let abortWorkSignal = null;
+parallelAbort.setProps({
+  readNewChatAccess: async (_identity, signal) => {
+    abortWorkSignal = signal;
+    return new Promise((_, reject) => signal.addEventListener("abort", () => reject(Error("aborted")), { once: true }));
+  },
+  prepareNewChat: async () => ({ key: "k", scope: "s", captureGeneration: 0, activate: async () => true }),
+});
+await parallelAbort.flush();
+assert.ok(abortWorkSignal && !abortWorkSignal.aborted);
+parallelAbort.unmount();
+assert.equal(abortWorkSignal.aborted, true, "unmount aborts concurrent readNewChatAccess");
+parallelAbort.config.access.resolve();
+await parallelAbort.flush();
+assert.equal(count(parallelAbort, "appshots_entry_configure"), 0);
+
+const readyStatePreservesFlight = fixture();
+readyStatePreservesFlight.config.introAccepted = true;
+readyStatePreservesFlight.config.accept = deferred();
+await readyStatePreservesFlight.flush();
+readyStatePreservesFlight.emit(route("keep-flight")); await readyStatePreservesFlight.flush();
+assert.deepEqual(readyStatePreservesFlight.pendingIds, ["keep-flight"]);
+readyStatePreservesFlight.emit({ type: "state", supported: true, registration: "ready" }); await readyStatePreservesFlight.flush();
+assert.deepEqual(readyStatePreservesFlight.pendingIds, ["keep-flight"], "non-none state event does not retire active flights");
+readyStatePreservesFlight.config.accept.resolve(true);
+readyStatePreservesFlight.emit(captured("keep-flight")); await readyStatePreservesFlight.flush();
+assert.equal(readyStatePreservesFlight.captures.length, 1);
+readyStatePreservesFlight.unmount();
 
 const failed = fixture(); failed.config.claimError = true; await failed.flush(); failed.emit(route("failed")); await failed.flush();
 assert.equal(count(failed, "appshots_entry_decline"), 1, "claim errors retire the native lease");
 assert.equal(failed.captures.length, 0); failed.unmount();
 const appSource = ts.createSourceFile("App.tsx", fs.readFileSync("src/App.tsx", "utf8"), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
-let canAccept, inputProperty, registrar;
+let canAccept, inputProperty, contextKeyProperty, registrar, settingsRetryProp;
 const composerRegistrations = [];
 function visit(node) {
   if (ts.isCallExpression(node) && node.expression.getText(appSource) === "useAppshotsEntry") {
     canAccept = node.arguments[0].properties.find(property => property.name?.getText(appSource) === "canAccept").initializer;
     inputProperty = node.arguments[0].properties.find(property => property.name?.getText(appSource) === "composerInput").initializer;
+    contextKeyProperty = node.arguments[0].properties.find(property => property.name?.getText(appSource) === "contextKey").initializer;
   }
   if (ts.isVariableDeclaration(node) && node.name.getText(appSource) === "registerAppshotInput") registrar = node.initializer.arguments[0];
   if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) {
@@ -704,11 +790,16 @@ function visit(node) {
       registration: node.attributes.properties.find(property => property.name?.getText(appSource) === "registerAppshotInput"),
       chat: node.attributes.properties.some(property => property.name?.getText(appSource) === "chatgptMode" && !property.initializer),
     });
+    if (node.tagName.getText(appSource) === "SettingsView") {
+      settingsRetryProp = node.attributes.properties.find(property => property.name?.getText(appSource) === "onRetryAppshotsEntry");
+    }
   }
   ts.forEachChild(node, visit);
 }
 visit(appSource); assert.ok(canAccept);
 assert.equal(inputProperty.getText(appSource), "appshotComposerInput");
+assert.match(contextKeyProperty.getText(appSource), /appshotsEntryRetryRevision/, "useAppshotsEntry contextKey includes retry revision for Settings recovery");
+assert.ok(settingsRetryProp, "App passes onRetryAppshotsEntry to SettingsView");
 assert.equal(composerRegistrations.filter(item => !item.chat).length, 2);
 assert.ok(composerRegistrations.filter(item => !item.chat).every(item => item.registration?.initializer.expression.getText(appSource) === "registerAppshotInput"), "both actual home/thread Composer instances publish the production registrar");
 assert.equal(composerRegistrations.filter(item => item.chat).length, 1);

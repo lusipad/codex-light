@@ -42,7 +42,7 @@ const navSource = fs.readFileSync(
 );
 
 assert.ok(navSource.includes('"projects"'), "NavigationRail must include projects");
-assert.ok(navSource.includes('"worktrees"'), "NavigationRail must include worktrees");
+assert.ok(!navSource.includes('"worktrees"'), "NavigationRail must not expose retired standalone worktrees custom wheel");
 assert.ok(navSource.includes('"sites"'), "NavigationRail must include sites");
 assert.ok(navSource.includes('"library"'), "NavigationRail must include library");
 assert.ok(navSource.includes('"images"'), "NavigationRail must include images");

@@ -107,55 +107,58 @@ for (const options of [
   const f = fixture({ remove: () => ({}) });
   await assert.rejects(f.run(), /未返回可确认/);
 }
-const view = fs.readFileSync("src/components/WorktreesView.tsx", "utf8");
-const ast = ts.createSourceFile("WorktreesView.tsx", view, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+const view = fs.readFileSync("src/components/WorktreeInventory.tsx", "utf8");
+const ast = ts.createSourceFile("WorktreeInventory.tsx", view, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
 let handler;
 function visit(node) {
-  if (ts.isVariableDeclaration(node) && node.name.getText(ast) === "handleDeleteWorktree") handler = node.initializer.getText(ast);
+  if (ts.isVariableDeclaration(node) && node.name.getText(ast) === "executeDelete") handler = node.initializer.getText(ast);
   ts.forEachChild(node, visit);
 }
 visit(ast);
+assert.ok(handler, "WorktreeInventory.tsx must define executeDelete");
 function deletionHandler() {
   let resolve, reject;
   const pending = new Promise((a, b) => { resolve = a; reject = b; });
   const notices = [], errors = [];
-  let removes = 0, refreshes = 0;
+  let removes = 0, refreshes = 0, busyPath = null;
   const context = {
-    exports: {}, AbortController, deletionControllerRef: { current: null }, actionPendingRef: { current: false }, actionBusyPath: null, creationControllerRef: { current: null },
-    conversations: [], confirm: () => true, contextRef: { current: { revision: 1 } },
-    mountedRef: { current: true }, setActionBusyPath() {},
-    tauriInvoke: async (method, args) => {
-      assert.equal(method, "worktree_preferences_read");
-      assert.equal(args.hostId, "local");
-      return { hostId: "local", preferences: { confirmBeforeDelete: true } };
-    },
+    exports: {}, AbortController, isLocalHost: true, deletionController: { current: null },
+    get deletingPath() { return busyPath; },
+    setDeletingPath: value => { busyPath = value; },
+    dirtyChanges: false, mounted: { current: true }, sectionRef: { current: null },
+    requestAnimationFrame: fn => fn(),
+    latestOnNotify: { current: (text, type) => notices.push([text, type]) },
     removeWorktreeWithConversations: () => { removes++; return pending; },
-    refresh: async () => { refreshes++; }, notify: text => notices.push(text),
-    setError: text => errors.push(text), cwdInWorktree: () => false,
+    refresh: async () => { refreshes++; },
+    setDeleteError: text => { if (text !== null) errors.push(text); },
   };
   vm.runInNewContext(ts.transpileModule(`exports.run = ${handler}`, {
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
   }).outputText, context);
-  return { context, resolve, reject, notices, errors, run: () => context.exports.run(wt),
-    get removes() { return removes; }, get refreshes() { return refreshes; } };
+  return {
+    context, resolve, reject, notices, errors,
+    run: () => context.exports.run({ path: wt.path, gitDir: wt.gitDir, repoPath: "C:/repo" }, null),
+    get removes() { return removes; }, get refreshes() { return refreshes; }, get busyPath() { return busyPath; },
+  };
 }
 for (const fail of [false, true]) {
   const f = deletionHandler();
   const first = f.run();
   await f.run();
   assert.equal(f.removes, 1, "Production handler synchronously blocks double click");
-  f.context.contextRef.current.revision += 2; // A -> B -> A remains a different context.
+  f.context.mounted.current = false;
   if (fail) f.reject(Error("late failure"));
   else f.resolve({ warnings: [] });
   await first;
   assert.equal(f.refreshes, 0);
-  assert.equal(f.notices.length + f.errors.length, 0, "Late results do not pollute another context");
+  assert.equal(f.notices.length + f.errors.length, 0, "Late results after unmount do not pollute state");
+  assert.equal(f.context.deletionController.current, null);
 }
 {
   const f = deletionHandler();
-  f.context.creationControllerRef.current = new AbortController();
+  f.context.deletionController.current = new AbortController();
   await f.run();
-  assert.equal(f.removes, 0, "A worktree setup in progress blocks a simultaneous removal");
+  assert.equal(f.removes, 0, "An active deletion controller blocks a simultaneous removal");
 }
 {
   const f = deletionHandler();
@@ -164,5 +167,6 @@ for (const fail of [false, true]) {
   await pending;
   assert.equal(f.refreshes, 1);
   assert.match(f.errors[0], /archive failed/);
+  assert.equal(f.busyPath, null);
 }
 console.log("WR: path boundaries, pin reread, pagination, partial archive, readback, single-flight and result contracts passed");

@@ -33,7 +33,43 @@ assert.deepEqual(Array.from(model.mergeHookRoots([], [])), []);
   assert.deepEqual(Array.from(events, e => e.event), ["stop", "preToolUse"]);
   assert.deepEqual(Array.from(events[0].hooks, h => h.id), ["first", "last"]);
 }
-console.log("PASS HB01/HB02: source identity, first-key deduplication, diagnostics, counts and official event ordering");
+{
+  // Windows path normalization, filtering, deep-link resolution and project labels.
+  assert.equal(model.normalizeHookPath("D:/Repos/App/"), "d:\\repos\\app");
+  assert.equal(model.normalizeHookPath("\\\\?\\d:\\Repos\\App\\"), "d:\\repos\\app");
+  assert.equal(model.normalizeHookPath("\\\\?\\UNC\\Server\\Share\\Dir\\"), "\\\\server\\share\\dir");
+  assert.equal(model.normalizeHookPath("C:/"), "c:\\");
+  assert.equal(model.hookPathMatches("D:/Repos/App/", "d:\\Repos\\app"), true);
+  assert.equal(model.hookPathMatches("D:/Repos/App", "D:/Repos/Other"), false);
+
+  const sections = model.buildHookSourceSections(data([
+    group("d:\\Repos\\App", [
+      hook("u1", "user"),
+      hook("p1", "project"),
+      hook("plug1", "plugin", { pluginId: "alpha@market" }),
+      hook("adm1", "mdm", { trustStatus: "managed", isManaged: true }),
+    ]),
+    group("D:\\Repos\\Outside", [hook("p-out", "project")]),
+  ]));
+  const flat = sections.flatMap(section => section.entries.length ? section.entries : section.entry ? [section.entry] : []);
+  const filteredWithRoot = model.filterRegisteredHookEntries(flat, ["D:/Repos/App/"]);
+  assert.equal(filteredWithRoot.some(e => e.source === "project" && e.cwd === "d:\\Repos\\App"), true);
+  assert.equal(filteredWithRoot.some(e => e.source === "project" && e.cwd === "D:\\Repos\\Outside"), false);
+  const filteredEmptyRoots = model.filterRegisteredHookEntries(flat, []);
+  assert.equal(filteredEmptyRoots.some(e => e.source === "project"), false, "empty roots reject session fallback project hooks");
+  assert.deepEqual(
+    Array.from(filteredEmptyRoots, e => e.source).sort(),
+    ["admin", "plugin", "user"],
+    "empty roots keep user/plugin/admin hooks",
+  );
+  assert.equal(model.resolveHookSourceEntry(filteredWithRoot, { source: "project", projectRoot: "D:/Repos/App/" })?.cwd, "d:\\Repos\\App");
+  assert.equal(model.resolveHookSourceEntry(filteredWithRoot, { source: "plugin", pluginId: "alpha@market" })?.pluginId, "alpha@market");
+  assert.equal(model.resolveHookSourceEntry(filteredWithRoot, { source: "plugin", pluginId: "alpha" })?.pluginId, "alpha@market");
+  assert.equal(model.resolveHookSourceEntry(filteredWithRoot, { source: "user" })?.source, "user");
+  assert.equal(model.resolveProjectRootLabel("d:\\Repos\\App", { "D:/Repos/App/": "Friendly App" }), "Friendly App");
+  assert.equal(model.resolveProjectRootLabel("D:\\Repos\\App", {}), "App");
+}
+console.log("PASS HB01/HB02/HB03: source identity, first-key deduplication, diagnostics, counts, Windows path matching, deep-link resolution and project labels");
 
 const state = {}, calls = [];
 let listed, config, writeResult, onRead, onConfig, onWrite;
@@ -71,7 +107,12 @@ for (const changed of [{ source: "plugin", pluginId: "other" }, { sourcePath: "c
   await assert.rejects(() => state.writeHookState(["project-a"], [trusted], "trust"), /来源/);
   assert.equal(calls.some(c => Array.isArray(c) && c[0] === "write"), false);
 }
+reset(); writeResult = { status: "okOverridden" };
+await assert.rejects(
+  () => state.writeHookState(["project-a"], [trusted], false),
+  err => err instanceof state.HookStateOverriddenError && /另一个配置层覆盖了这些 Hook 设置/.test(err.message),
+);
 reset(); await state.writeHookState(["project-a"], [trusted], false);
 const write = calls.find(c => Array.isArray(c)); assert.equal(write[1][0].keyPath, `hooks.state.${JSON.stringify(trusted.id)}.enabled`);
 assert.equal(write[2].expectedVersion, "v1"); assert.equal(write[2].reloadUserConfig, true);
-console.log("PASS HB04/HB06/HB07: trusted-only toggles, exact raw identity, CAS readback and scope checks around each async boundary");
+console.log("PASS HB04/HB06/HB07: trusted-only toggles, exact raw identity, CAS readback, HookStateOverriddenError and scope checks around each async boundary");

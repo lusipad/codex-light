@@ -36,6 +36,22 @@ interface MenuPosition {
 const MENU_GAP = 6;
 const VIEWPORT_MARGIN = 8;
 
+function isMacPlatform(platform?: string): boolean {
+  const source =
+    platform ??
+    (typeof navigator !== "undefined" ? `${navigator.platform || ""} ${navigator.userAgent || ""}` : "");
+  return /mac|darwin/i.test(source);
+}
+
+/** Format raw Electron/registry accelerator hint strings for display without mutating keybinding storage. */
+export function formatMenuShortcutHint(hint: string, platform?: string): string {
+  if (!hint) return hint;
+  if (isMacPlatform(platform)) {
+    return hint.replace(/\b(?:CmdOrCtrl|CommandOrControl)\b/gi, "Cmd");
+  }
+  return hint.replace(/\b(?:CmdOrCtrl|CommandOrControl|Control)\b/gi, "Ctrl");
+}
+
 export const ThreadActionsMenu: React.FC<ThreadActionsMenuProps> = ({
   items,
   onSelect,
@@ -288,6 +304,7 @@ export const ThreadActionsMenu: React.FC<ThreadActionsMenuProps> = ({
   const renderItem = (item: ThreadActionItem, submenu = false) => {
     const hasChildren = !submenu && Boolean(item.children?.length);
     const isSubmenuOpen = hasChildren && activeSubmenuId === item.id;
+    const displayHint = item.hint ? formatMenuShortcutHint(item.hint) : undefined;
     return (
       <React.Fragment key={item.id}>
         {item.separatorBefore && <div className="thread-actions-separator" role="separator" />}
@@ -318,11 +335,11 @@ export const ThreadActionsMenu: React.FC<ThreadActionsMenuProps> = ({
               className={`thread-actions-item${item.danger ? " is-danger" : ""}${isSubmenuOpen ? " is-active" : ""}`}
               disabled={item.disabled}
               onClick={(event) => handleSelect(item, event.currentTarget)}
-              title={item.hint || item.label}
+              title={displayHint || item.label}
             >
               {item.icon && <span className="thread-actions-item-icon">{item.icon}</span>}
               <span className="thread-actions-item-label">{item.label}</span>
-              {item.hint && <span className="thread-actions-item-hint">{item.hint}</span>}
+              {displayHint && <span className="thread-actions-item-hint">{displayHint}</span>}
               {(item.type === "radio" || item.type === "checkbox") && (
                 <span className="thread-actions-item-check" aria-hidden="true">{item.checked ? "✓" : ""}</span>
               )}

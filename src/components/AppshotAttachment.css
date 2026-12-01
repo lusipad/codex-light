@@ -8,6 +8,10 @@
 .appshot-transition { position: relative; display: flex; width: 100%; align-items: center; justify-content: center; }
 .appshot-transition img { object-fit: contain; }
 .appshot-transition span { display: block; }
+.appshot-transition-fallback { flex-direction: column; justify-content: flex-end; padding: 6px 6px 0; box-sizing: border-box; }
+.appshot-composer-frame { position: relative; display: flex; width: 100%; flex: 1; min-height: 0; align-items: center; justify-content: center; overflow: hidden; border-radius: 10px; background: var(--bg-secondary); border: 1px solid var(--border-subtle); }
+.appshot-composer-frame > img:not(.appshot-app-icon) { max-width: 100%; max-height: 100%; width: 100%; height: 100%; object-fit: contain; }
+.appshot-composer-title { width: 100%; margin-top: 4px; overflow: hidden; color: var(--text-primary); font-size: 12px; line-height: 16px; font-weight: 500; text-align: center; text-overflow: ellipsis; white-space: nowrap; }
 .appshot-thread-visual { position: relative; display: flex; width: 232px; height: 140px; align-items: flex-end; justify-content: center; }
 .appshot-thread-image { display: flex; flex-shrink: 0; width: 256px; padding-inline: 12px; align-items: flex-end; justify-content: center; filter: drop-shadow(0 10px 5px rgba(0,0,0,.3)); mask-image: linear-gradient(to bottom, #000 0%, rgba(0,0,0,.21) 79%, transparent 100%); -webkit-mask-image: linear-gradient(to bottom, #000 0%, rgba(0,0,0,.21) 79%, transparent 100%); }
 .appshot-thread-image img { max-height: 100%; max-width: 100%; object-fit: contain; }

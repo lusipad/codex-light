@@ -40,6 +40,7 @@ import { groupPluginDirectoryLocal, type PluginDirectoryLocalGroups } from "../p
 import { serviceIdentity, type ServiceIdentity } from "../chatgptService";
 import { readPluginConnectionFinal } from "../pluginConnectionFinal";
 import { finishPluginPreparation, preparationInstalledPlugin, preparationMatchesReference, isBrowserPreparationCandidate, pluginRequiresBrowserPreparation, type PluginPreparationFlow } from "../pluginPreparationFlow";
+import type { HookSourceSelection } from "../hooksSettingsModel";
 import {
   SkillInfoItem,
 } from "../types";
@@ -132,7 +133,11 @@ interface SkillsMcpViewProps {
   onTrySkill?: (skill: { name: string; path: string; defaultPrompt?: string | null }) => boolean | Promise<boolean>;
   onTryPlugin?: (plugin: PluginSummary, prompt: string, guard?: { isCurrent: () => boolean }) => boolean | Promise<boolean>;
   onOpenPluginDirectoryDetail?: (detail: PluginDetail | string) => void;
-  onOpenPluginSettings?: (section: "connections" | "hooks-settings") => void;
+  onOpenPluginSettings?: (section: "mcp-settings" | "hooks-settings", hookSelection?: HookSourceSelection | null) => void;
+  initialActiveTab?: SubTab | null;
+  onConsumeInitialActiveTab?: () => void;
+  initialPluginDetailId?: string | null;
+  onConsumeInitialPluginDetailId?: () => void;
 }
 
 type SubTab = "plugins" | "skills" | "mcp" | "apps" | "marketplaces";
@@ -266,8 +271,12 @@ export const SkillsMcpView: React.FC<SkillsMcpViewProps> = ({
   onTryPlugin,
   onOpenPluginSettings,
   onOpenPluginDirectoryDetail,
+  initialActiveTab,
+  onConsumeInitialActiveTab,
+  initialPluginDetailId,
+  onConsumeInitialPluginDetailId,
 }) => {
-  const [subTab, setSubTab] = useState<SubTab>(() => manageOnly && window.location && parsePluginManagementLocation(window.location.href)?.requestedTab === "mcps" ? "mcp" : initialTab || "plugins");
+  const [subTab, setSubTab] = useState<SubTab>(() => initialActiveTab || (manageOnly && window.location && parsePluginManagementLocation(window.location.href)?.requestedTab === "mcps" ? "mcp" : initialTab || "plugins"));
 
   useEffect(() => {
     if (initialTab) {
@@ -1654,6 +1663,37 @@ export const SkillsMcpView: React.FC<SkillsMcpViewProps> = ({
 
   const installedMarketplaces = installedData?.marketplaces ?? [];
   const mergedInstalledData = mergePluginInventories(installedData, servicePlugins);
+  const consumedPluginDetailIdRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!initialPluginDetailId) {
+      consumedPluginDetailIdRef.current = null;
+      return;
+    }
+    if (!manageOnly || !installedData) return;
+    if (consumedPluginDetailIdRef.current === initialPluginDetailId) return;
+    const match = mergedInstalledData.marketplaces
+      .flatMap(marketplace => marketplace.plugins.map(plugin => ({ plugin, marketplace })))
+      .find(({ plugin }) => plugin.id === initialPluginDetailId || remoteId(plugin) === initialPluginDetailId);
+    consumedPluginDetailIdRef.current = initialPluginDetailId;
+    onConsumeInitialPluginDetailId?.();
+    if (match) {
+      setSubTab("plugins");
+      if (detailKey !== pluginKey(match.plugin, match.marketplace)) {
+        void handleToggleDetail(match.plugin, match.marketplace);
+      }
+    }
+  }, [manageOnly, initialPluginDetailId, installedData, servicePlugins]);
+  useEffect(() => {
+    if (!initialActiveTab) return;
+    ++detailRequestRef.current;
+    detailContextRef.current = null;
+    setDetailKey(null);
+    setDetail(null);
+    setDetailError(null);
+    setDetailLoading(false);
+    setSubTab(initialActiveTab);
+    onConsumeInitialActiveTab?.();
+  }, [initialActiveTab, onConsumeInitialActiveTab]);
   const mergedMarketplaces = mergedInstalledData.marketplaces;
   const manageableMarkets = configuredMarkets.map(item => item.marketplace);
   const filteredMarketplaces = manageableMarkets.filter(marketplaceMatchesSearch);
@@ -2153,8 +2193,8 @@ export const SkillsMcpView: React.FC<SkillsMcpViewProps> = ({
             } : undefined}
             mcpCwd={(workspaceRoots ? workspaceRoots[0] : activeWorkspaceRoot) || undefined} onConfigUpdated={onConfigUpdated}
             skillBusy={skillWriteBusy || !!skillToggleBusy}
-            onOpenMcpSettings={onOpenPluginSettings ? () => onOpenPluginSettings("connections") : undefined}
-            onOpenHooksSettings={onOpenPluginSettings ? () => onOpenPluginSettings("hooks-settings") : undefined}
+            onOpenMcpSettings={onOpenPluginSettings ? () => onOpenPluginSettings("mcp-settings") : undefined}
+            onOpenHooksSettings={onOpenPluginSettings ? (pluginId?: string) => onOpenPluginSettings("hooks-settings", { source: "plugin", pluginId: pluginId ?? detail.summary.id }) : undefined}
             onOpenSkillFile={onOpenSkillFile}
             onTrySkill={onTrySkill ? skill => onTrySkill({ name: skill.name, path: skill.path, defaultPrompt: skill.interface?.defaultPrompt }) : undefined}
             onToggleSkill={skill => { void handleToggleSkill({ key: skill.path, name: skill.name,

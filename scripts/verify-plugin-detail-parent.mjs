@@ -210,7 +210,7 @@ await check("included callbacks use actual paths, raw remote source, and real se
     assert.equal(method, "plugin/skill/read"); assert.equal(params.remotePluginId, "raw-id");
     assert.equal(params.remoteMarketplaceName, market.name); assert.equal(params.skillName, "Skill");
     included.onOpenMcpSettings(); included.onOpenHooksSettings();
-    assert.deepEqual(test.settings, ["connections", "hooks-settings"]);
+    assert.deepEqual(test.settings, ["mcp-settings", "hooks-settings"]);
   } finally { test.view.unmount(); }
   const missing = await open();
   try {

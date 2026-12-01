@@ -7,8 +7,10 @@ import {
   SearchIcon,
   NewChatComposeIcon,
   FolderIcon,
+  ProjectMarkerIcon,
   PlusIcon,
   FilterIcon,
+  SlidersIcon,
   RefreshIcon,
   PinIcon,
   ArchiveIcon,
@@ -23,6 +25,7 @@ import {
   SidebarProjectMembership,
   SidebarLocalProject,
   ThreadReadState,
+  ProjectAppearance,
 } from "../types";
 import { tauriListen } from "../bridge";
 import {
@@ -64,6 +67,7 @@ export interface CodexSidebarProps {
   pinnedThreadIds: string[];
   pinnedProjectIds?: string[];
   projectCatalog?: Project[];
+  projectAppearances?: Record<string, ProjectAppearance>;
   onSetProjectPinned?: (projectId: string, pinned: boolean) => void;
   workspaceHints: Record<string, string>;
   projectMembership?: SidebarProjectMembership;
@@ -110,6 +114,9 @@ export interface CodexSidebarProps {
   createdThread?: Pick<ThreadSummary, "id" | "cwd" | "projectId"> | null;
   /** 分区移动/删除等操作完成后通知父级刷新 threads（可选）。 */
   onThreadsChanged?: () => void;
+  /** 产品模式（Codex / ChatGPT）切换器（可选；默认 codex） */
+  productMode?: "codex" | "chatgpt";
+  onChangeProductMode?: (mode: "codex" | "chatgpt") => void;
   /** 轻量提示出口（可选；App 可直接传 showAppToast）。 */
   onShowToast?: (
     message: string,
@@ -167,6 +174,7 @@ export const CodexSidebar: React.FC<CodexSidebarProps> = ({
   projectMembership = EMPTY_PROJECT_MEMBERSHIP,
   pinnedProjectIds,
   projectCatalog,
+  projectAppearances,
   onSetProjectPinned,
   activeThreadId,
   activityAttentionCount,
@@ -204,8 +212,52 @@ export const CodexSidebar: React.FC<CodexSidebarProps> = ({
   refreshToken,
   createdThread,
   onThreadsChanged,
+  productMode = "codex",
+  onChangeProductMode,
   onShowToast,
 }) => {
+  const [modeSwitcherOpen, setModeSwitcherOpen] = useState(false);
+  const modeSwitcherTriggerRef = useRef<HTMLButtonElement>(null);
+  const modeSwitcherMenuRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!modeSwitcherOpen) return;
+    const onPointerDown = (event: MouseEvent) => {
+      const target = event.target as Node | null;
+      if (target && (modeSwitcherMenuRef.current?.contains(target) || modeSwitcherTriggerRef.current?.contains(target))) {
+        return;
+      }
+      setModeSwitcherOpen(false);
+    };
+    document.addEventListener("mousedown", onPointerDown);
+    return () => document.removeEventListener("mousedown", onPointerDown);
+  }, [modeSwitcherOpen]);
+  const closeModeSwitcher = (restoreFocus = false) => {
+    setModeSwitcherOpen(false);
+    if (restoreFocus) {
+      requestAnimationFrame(() => modeSwitcherTriggerRef.current?.focus({ preventScroll: true }));
+    }
+  };
+  const handleModeSwitcherMenuKeys = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      closeModeSwitcher(true);
+      return;
+    }
+    if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
+    const items = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]:not(:disabled)'));
+    if (!items.length) return;
+    event.preventDefault();
+    const index = items.indexOf(document.activeElement as HTMLButtonElement);
+    const next = event.key === "Home"
+      ? 0
+      : event.key === "End"
+        ? items.length - 1
+        : event.key === "ArrowDown"
+          ? (index + 1 + items.length) % items.length
+          : (index - 1 + items.length) % items.length;
+    items[next]?.focus();
+  };
   const [showSearchInput, setShowSearchInput] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const committedChatgptRows = useRef<{ conversations: NonNullable<CodexSidebarProps["chatgptConversations"]>; open: (id: string) => void } | null>(null);
@@ -1516,6 +1568,10 @@ export const CodexSidebar: React.FC<CodexSidebarProps> = ({
     };
     const projectName = project.label || project.path.split(/[/\\]/).pop();
     const pinProjectId = project.entity ? project.serverProjectId || project.id : null;
+    const projectAppearance =
+      (project.serverProjectId ? projectAppearances?.[project.serverProjectId] : undefined)
+      ?? projectAppearances?.[project.id]
+      ?? null;
     const canStartChat = !!project.path && (!project.entity ||
       !!projectMembership.localProjects?.some(item => item.id === project.id));
     const projectActions: ThreadActionItem[] = [
@@ -1551,9 +1607,16 @@ export const CodexSidebar: React.FC<CodexSidebarProps> = ({
           <div className="sidebar-project-left">
             <span
               className="project-folder-icon"
+              data-appearance-color={projectAppearance?.color && projectAppearance.color !== "black" ? projectAppearance.color : undefined}
               aria-hidden="true"
             >
-              <FolderIcon size={15} />
+              {projectAppearance?.marker.kind === "emoji" ? (
+                <span className="sidebar-project-emoji">{projectAppearance.marker.emoji}</span>
+              ) : projectAppearance?.marker.kind === "icon" && typeof ProjectMarkerIcon === "function" ? (
+                <ProjectMarkerIcon icon={projectAppearance.marker.icon} size={15} open={expanded} />
+              ) : (
+                <FolderIcon size={15} />
+              )}
             </span>
             <span className="sidebar-project-name">{projectName}</span>
           </div>
@@ -1620,21 +1683,94 @@ export const CodexSidebar: React.FC<CodexSidebarProps> = ({
   return (
     <aside className={`codex-sidebar ${collapsed ? "collapsed" : ""}`} aria-hidden={collapsed} data-dragging={!!dragVisual || undefined}>
       <SidebarResizeHandle onError={onShowToast} />
-      {/* ── 1. Codex header: brand label on Left, Activity filter + Search on Right ── */}
+      {/* ── 1. Codex header: mode switcher on Left, Activity filter + Search on Right ── */}
       <div className="sidebar-top-bar">
-        <div className="codex-brand-static-label" aria-label="Codex">
-          <span className="codex-brand-text">Codex</span>
-        </div>
+        {!onChangeProductMode ? (
+          <div className="codex-brand-static-label" aria-label="Codex">
+            <span className="codex-brand-text">Codex</span>
+          </div>
+        ) : <div className="sidebar-mode-switcher-anchor">
+          <button
+            ref={modeSwitcherTriggerRef}
+            type="button"
+            className={`codex-brand-switcher-btn ${modeSwitcherOpen ? "open" : ""}`}
+            aria-haspopup="menu"
+            aria-expanded={modeSwitcherOpen}
+            aria-label={productMode === "chatgpt" ? "切换模式，当前模式：ChatGPT" : "切换模式，当前模式：Codex"}
+            onClick={() => setModeSwitcherOpen((open) => !open)}
+            onKeyDown={(event) => {
+              if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+                event.preventDefault();
+                setModeSwitcherOpen(true);
+                requestAnimationFrame(() => {
+                  const items = modeSwitcherMenuRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]:not(:disabled)');
+                  items?.[event.key === "ArrowUp" ? items.length - 1 : 0]?.focus();
+                });
+              } else if (event.key === "Escape" && modeSwitcherOpen) {
+                event.preventDefault();
+                closeModeSwitcher(true);
+              }
+            }}
+          >
+            <span className="codex-brand-text">{productMode === "chatgpt" ? "ChatGPT" : "Codex"}</span>
+            <ChevronDownIcon size={12} className="codex-brand-chevron" />
+          </button>
+
+          {modeSwitcherOpen && (
+            <div
+              ref={modeSwitcherMenuRef}
+              className="sidebar-mode-switcher-popover"
+              role="menu"
+              aria-label="切换模式"
+              onKeyDown={handleModeSwitcherMenuKeys}
+            >
+              <button
+                type="button"
+                role="menuitemradio"
+                aria-checked={productMode === "chatgpt"}
+                className={`sidebar-mode-switcher-item ${productMode === "chatgpt" ? "selected" : ""}`}
+                onClick={() => {
+                  onChangeProductMode?.("chatgpt");
+                  closeModeSwitcher(true);
+                }}
+              >
+                <div className="sidebar-mode-switcher-item-body">
+                  <span className="sidebar-mode-switcher-item-title">ChatGPT</span>
+                  <span className="sidebar-mode-switcher-item-desc">创作、学习与探索</span>
+                </div>
+                {productMode === "chatgpt" && <CheckIcon size={14} />}
+              </button>
+              <button
+                type="button"
+                role="menuitemradio"
+                aria-checked={productMode === "codex"}
+                className={`sidebar-mode-switcher-item ${productMode === "codex" ? "selected" : ""}`}
+                onClick={() => {
+                  onChangeProductMode?.("codex");
+                  closeModeSwitcher(true);
+                }}
+              >
+                <div className="sidebar-mode-switcher-item-body">
+                  <span className="sidebar-mode-switcher-item-title">Codex</span>
+                  <span className="sidebar-mode-switcher-item-desc">构建、调试与交付</span>
+                </div>
+                {productMode === "codex" && <CheckIcon size={14} />}
+              </button>
+            </div>
+          )}
+        </div>}
 
         <div className="sidebar-top-icons">
           <button
             type="button"
-            className={`sidebar-top-icon-btn ${activityOnly ? "active" : ""}`}
+            className={`sidebar-top-icon-btn activity-filter-btn ${activityOnly ? "active" : ""}`}
             onClick={onToggleActivity}
             onContextMenu={(event) => event.preventDefault()}
             aria-pressed={activityOnly}
             aria-label={activityLabel}
             title={activityLabel}
+            data-tooltip={activityOnly ? "关闭活动视图" : "活动视图"}
+            data-tooltip-shortcut="Ctrl+Alt+U"
           >
             <FilterIcon size={15} />
             {activityAttentionCount > 0 && <span className="sidebar-bell-dot" />}
@@ -1651,6 +1787,8 @@ export const CodexSidebar: React.FC<CodexSidebarProps> = ({
             }}
             aria-label="搜索聊天"
             title="搜索聊天"
+            data-tooltip="搜索"
+            data-tooltip-shortcut="Ctrl+K"
           >
             <SearchIcon size={15} />
           </button>
@@ -1955,7 +2093,7 @@ export const CodexSidebar: React.FC<CodexSidebarProps> = ({
         </>}
 
         {/* Section C: 聊天列表 (Chats / Activity) —— 对标官方 TasksSection */}
-        <div className="sidebar-section-header-row" style={{ marginTop: 12 }}>
+        <div className={`sidebar-section-header-row ${activityOnly ? "activity-header" : ""}`} style={{ marginTop: 12 }}>
           {activityOnly && !activityPriorityVisible && showActivityPins ? activityPinnedHeading : <span className="sidebar-section-label">
             {activityOnly
               ? activityPriorityVisible ? "优先事项" : visibleActivityRecent[0]?.label ?? "活动"
@@ -1989,7 +2127,7 @@ export const CodexSidebar: React.FC<CodexSidebarProps> = ({
               }]}
               triggerAriaLabel="活动视图选项"
               buttonClassName="sidebar-mini-tool-btn"
-              label={<FilterIcon size={12} />}
+              label={<SlidersIcon size={13} />}
               align="left"
               onSelect={id => {
                 if (id === "priority") onToggleActivityPriority?.();
@@ -2032,8 +2170,10 @@ export const CodexSidebar: React.FC<CodexSidebarProps> = ({
         </div>
 
         {(!activityOnly || activityPriorityVisible) && <div className="sidebar-section-list">
-          {recentRows.length === 0 && visibleChatgptConversations.length === 0
-            && (!chatgptListState || chatgptListState.loaded && !chatgptListState.loading && !chatgptListState.error && !chatgptListState.hasMore) ? (
+          {(activityOnly
+            ? recentRows.length === 0
+            : recentRows.length === 0 && visibleChatgptConversations.length === 0
+              && (!chatgptListState || chatgptListState.loaded && !chatgptListState.loading && !chatgptListState.error && !chatgptListState.hasMore)) ? (
             <div className="sidebar-project-empty" style={{ paddingLeft: 12 }}>
               {activityOnly
                 ? "暂无需要关注的聊天"

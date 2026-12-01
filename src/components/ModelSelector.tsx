@@ -1,8 +1,25 @@
 import React, { useEffect, useId, useMemo, useRef, useState } from "react";
-import { ArrowLeftIcon, CheckIcon, ChevronRightIcon, SparklesIcon } from "./Icons";
+import { ArrowLeftIcon, CheckIcon, ChevronRightIcon } from "./Icons";
 import { findModel, getDefaultModel, getPickerModels, getSupportedEfforts, getModelServiceTiers, getModelEligibility, resolveServiceTier, resolveModelSelection, type ModelConfiguration, type ModelEligibilityContext, type ServiceTierAccess } from "../modelCapabilities";
 import { ModelInfo } from "../types";
 import "./ModelSelector.css";
+
+function FastBoltIcon({ size = 14 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M9.2 1.8 3.6 9h4.1l-.9 5.2L12.4 7H8.3l.9-5.2Z" />
+    </svg>
+  );
+}
+
+function RecentHistoryIcon({ size = 14 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M3.2 8a4.8 4.8 0 1 0 1.4-3.4L2.8 6.4" />
+      <path d="M2.8 3.2v3.2h3.2" />
+    </svg>
+  );
+}
 
 const EFFORT_LABELS: Record<string, string> = {
   none: "无",
@@ -77,7 +94,7 @@ export const ModelSelector: React.FC<ModelSelectorProps> = ({
   onSelectServiceTier,
   onSelectConfiguration,
 }) => {
-  const [view, setView] = useState<"compact" | "models">("compact");
+  const [view, setView] = useState<"compact" | "models" | "recent">("compact");
   useEffect(() => { if (readOnlyReason && open) onOpenChange(false); }, [readOnlyReason, open, onOpenChange]);
   const [query, setQuery] = useState("");
   const [stagedEffort, setStagedEffort] = useState<{ modelKey: string; effort: string } | null>(null);
@@ -117,6 +134,12 @@ export const ModelSelector: React.FC<ModelSelectorProps> = ({
   const sliderDisabled = sliderHardDisabled || (selectionPending && !sliderInteractive);
   const tierOptions = activeModel ? [{ id: null, name: "标准" }, ...getModelServiceTiers(activeModel)
     .filter(tier => tier.id !== "default").map(tier => ({ id: tier.id, name: tier.name || tier.id }))] : [];
+  const fastTierOption = tierOptions.find(tier => tier.id !== null) ?? null;
+  const fastTierResolved = fastTierOption
+    ? resolveServiceTier(activeModel, fastTierOption.id, serviceTierAccess)
+    : null;
+  const isFastTierActive = Boolean(fastTierOption && (serviceTier || null) === fastTierOption.id);
+  const showingRecent = recentOpen || view === "recent";
   const currentConfiguration: ModelConfiguration = {
     model: activeModelKey,
     reasoningEffort: confirmedEffort?.reasoningEffort || null,
@@ -323,7 +346,7 @@ export const ModelSelector: React.FC<ModelSelectorProps> = ({
       <button
         ref={triggerRef}
         type="button"
-        className="composer-inline-pill model-effort-pill"
+        className={`composer-inline-pill model-effort-pill ${open ? "active" : ""}`}
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={open ? menuId : undefined}
@@ -331,9 +354,13 @@ export const ModelSelector: React.FC<ModelSelectorProps> = ({
         disabled={!!readOnlyReason}
         onClick={() => (open ? closeMenu() : onOpenChange(true))}
         title={readOnlyReason || activeDisabledReason || "选择模型、推理强度与生成速度"}
+        data-tooltip={readOnlyReason || activeDisabledReason || "选择推理强度"}
+        data-tooltip-shortcut={!readOnlyReason && !activeDisabledReason ? "Ctrl+Shift+M" : undefined}
       >
         {displayLabel ? (
           <span className="model-selector-name">{displayLabel}</span>
+        ) : open && view === "compact" && !recentOpen ? (
+          <span className="model-selector-open-label">选择推理强度</span>
         ) : (
           <>
             <span className="model-selector-name">{formatModelName(activeModel)}</span>
@@ -352,12 +379,12 @@ export const ModelSelector: React.FC<ModelSelectorProps> = ({
         <div
           ref={menuRef}
           id={menuId}
-          className={`composer-popover-menu bottom-right model-selector-popover ${view === "models" ? "model-list-view" : ""}`}
+          className={`composer-popover-menu bottom-right model-selector-popover ${view === "models" ? "model-list-view" : showingRecent ? "model-recent-view" : "model-compact-view"}`}
           role="menu"
           tabIndex={-1}
-          aria-label={recentOpen ? "最近模型" : view === "models" ? "选择模型" : "模型与推理强度"}
+          aria-label={showingRecent ? "最近模型" : view === "models" ? "选择模型" : "模型与推理强度"}
           aria-busy={selectionPending}
-          data-model-picker-view={recentOpen ? "recent" : view}
+          data-model-picker-view={showingRecent ? "recent" : view}
         >
           {selectionPending && <div className="model-selector-status" role="status">正在更新模型配置…</div>}
           {selectionError && <div className="model-selector-alert" role="alert">{selectionError}</div>}
@@ -368,8 +395,23 @@ export const ModelSelector: React.FC<ModelSelectorProps> = ({
             <button type="button" className="model-selector-retry-btn" disabled={modelsLoading} onClick={onRefreshModels}>重新读取</button>
           </div>}
           {!modelsLoading && !modelsError && visibleModels.length === 0 && <div className="model-selector-status" role="status">暂无可用模型</div>}
-          {recentOpen ? (
+          {showingRecent ? (
             <>
+              {!recentOpen && (
+                <div className="model-list-header">
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="model-list-back"
+                    aria-label="返回"
+                    onClick={() => setView("compact")}
+                  >
+                    <ArrowLeftIcon size={13} />
+                    <span>返回</span>
+                  </button>
+                  <div className="model-list-heading">最近配置</div>
+                </div>
+              )}
               <input type="search" className="model-search" aria-label="搜索模型" placeholder="搜索模型" value={query}
                 onChange={event => setQuery(event.target.value)} />
               <div className="model-list-heading">最近模型</div>
@@ -392,24 +434,84 @@ export const ModelSelector: React.FC<ModelSelectorProps> = ({
             </>
           ) : view === "compact" ? (
             <>
-              <button
-                type="button"
-                role="menuitem"
-                className="model-compact-current"
-                onClick={() => {
-                  setView("models");
-                  requestAnimationFrame(() => {
-                    const first = menuRef.current?.querySelector<HTMLButtonElement>(".model-choice:not(:disabled)");
-                    (first ?? menuRef.current)?.focus({ preventScroll: true });
-                  });
-                }}
-              >
-                <span>{formatModelName(activeModel)}{activeEffort ? ` ${EFFORT_LABELS[activeEffort.reasoningEffort] || activeEffort.reasoningEffort}` : ""}</span>
-                <ChevronRightIcon size={13} />
-              </button>
+              <div className="model-compact-topbar">
+                <button
+                  type="button"
+                  role="menuitemradio"
+                  aria-checked={isFastTierActive}
+                  aria-label={fastTierOption ? `切换极速模式 (${fastTierOption.name})` : "当前模型不支持极速模式"}
+                  title={fastTierResolved?.reason || (isFastTierActive ? "关闭极速模式" : "开启极速模式")}
+                  data-tooltip={fastTierOption ? (isFastTierActive ? "关闭极速模式" : "开启极速模式") : "当前模型不支持极速"}
+                  disabled={unavailable || !!activeDisabledReason || !fastTierOption || !fastTierResolved?.available}
+                  className={`model-fast-toggle ${isFastTierActive ? "active" : ""}`}
+                  onClick={() => {
+                    if (!fastTierOption || !fastTierResolved?.available) return;
+                    const nextTier = isFastTierActive ? null : fastTierResolved.serviceTier;
+                    if (onSelectConfiguration) onSelectConfiguration({ ...currentConfiguration, serviceTier: nextTier });
+                    else if (onSelectServiceTier) onSelectServiceTier(nextTier);
+                    else onToggleFastMode();
+                  }}
+                >
+                  <FastBoltIcon size={14} />
+                  {fastTierOption && <span className="sr-only">{fastTierOption.name}</span>}
+                </button>
+
+                <div className="model-compact-center">
+                  {activeEffort && (
+                    <span className="model-compact-effort-badge">
+                      {EFFORT_LABELS[activeEffort.reasoningEffort] || activeEffort.reasoningEffort}
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="model-compact-current"
+                    onClick={() => {
+                      setView("models");
+                      requestAnimationFrame(() => {
+                        const first = menuRef.current?.querySelector<HTMLButtonElement>(".model-choice:not(:disabled)");
+                        (first ?? menuRef.current)?.focus({ preventScroll: true });
+                      });
+                    }}
+                  >
+                    <span>{formatModelName(activeModel)}</span>
+                    <ChevronRightIcon size={12} />
+                  </button>
+                </div>
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  aria-label="最近模型配置"
+                  title="最近模型配置"
+                  data-tooltip="最近配置"
+                  className="model-recent-toggle"
+                  disabled={unavailable}
+                  onClick={() => {
+                    setView("recent");
+                    requestAnimationFrame(() => {
+                      const searchEl = menuRef.current?.querySelector<HTMLInputElement>(".model-search");
+                      searchEl?.focus({ preventScroll: true });
+                    });
+                  }}
+                >
+                  <RecentHistoryIcon size={14} />
+                </button>
+              </div>
+
               <div className="model-compact-controls">
                 <label className="model-effort-slider-label">
                   <span className="sr-only">推理强度</span>
+                  {supportedEfforts.length > 1 && (
+                    <span className="model-effort-dots" aria-hidden="true">
+                      {supportedEfforts.map((effort, idx) => (
+                        <span
+                          key={effort.reasoningEffort}
+                          className={`model-effort-dot ${idx === activeEffortIndex ? "active" : ""}`}
+                        />
+                      ))}
+                    </span>
+                  )}
                   <input
                     type="range"
                     min={0}
@@ -451,22 +553,6 @@ export const ModelSelector: React.FC<ModelSelectorProps> = ({
                     }}
                   />
                 </label>
-              </div>
-              <div className="model-tier-options" role="group" aria-label="生成速度">
-                {tierOptions.map(tier => {
-                  const resolved = resolveServiceTier(activeModel, tier.id, serviceTierAccess);
-                  return <button key={tier.id || "standard"} type="button" role="menuitemradio"
-                    aria-checked={(serviceTier || null) === tier.id} disabled={unavailable || !!activeDisabledReason || !resolved.available}
-                    title={resolved.reason} className="popover-menu-item model-choice"
-                    onClick={() => {
-                      if (onSelectConfiguration) onSelectConfiguration({ ...currentConfiguration, serviceTier: resolved.serviceTier });
-                      else if (onSelectServiceTier) onSelectServiceTier(resolved.serviceTier);
-                      else if (!!tier.id !== fastMode) onToggleFastMode();
-                    }}>
-                    <span>{tier.id && <SparklesIcon size={13} />}{tier.name}</span>
-                    {(serviceTier || null) === tier.id && <CheckIcon size={13} />}
-                  </button>;
-                })}
               </div>
             </>
           ) : (

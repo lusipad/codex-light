@@ -1,7 +1,7 @@
 import { createElement, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { tauriInvoke, tauriListen } from "./bridge";
-import { readLocalAppshotsAccess, type AppshotsQualification } from "./appshotsAccess";
+import { invalidateLocalAppshotsAccessCache, readLocalAppshotsAccess, type AppshotsQualification } from "./appshotsAccess";
 import { capturedAppshotContext, type DraftAppshot } from "./appshotContext";
 import type { ServiceIdentity } from "./chatgptService";
 import { AppshotIntroDialog } from "./components/AppshotIntroDialog";
@@ -17,6 +17,7 @@ interface Flight { consumer: Consumer; route: RouteEvent; phase: "claiming" | "i
 export interface AppshotWorkPlan { key: string; scope: string; captureGeneration: number; activate: (signal: AbortSignal) => Promise<boolean> }
 interface WorkTransition { flight: Flight; from: Consumer; controller: AbortController; plan: AppshotWorkPlan | null; activated: boolean; attempted: Consumer | null; detach: () => void }
 export interface AppshotComposerInput { element: HTMLTextAreaElement; scope: string }
+export type AppshotNewChatAccessResult = boolean | null | { identity: ServiceIdentity; allowed: boolean | null };
 interface EntryProps {
   enabled: boolean;
   scope: string;
@@ -28,11 +29,16 @@ interface EntryProps {
   getCaptureGeneration: () => number;
   onCapture: (appshot: DraftAppshot) => void;
   onError: (message: string) => void;
-  readNewChatAccess?: (identity: ServiceIdentity, signal: AbortSignal) => Promise<boolean | null>;
+  readNewChatAccess?: (identity: ServiceIdentity | null, signal: AbortSignal) => Promise<AppshotNewChatAccessResult>;
   prepareNewChat?: (id: string, identity: ServiceIdentity, signal: AbortSignal) => Promise<AppshotWorkPlan>;
   workContextKey?: string | null;
 }
 interface Intro { token: object; id: string; isCurrent: () => boolean; accept: () => void; decline: () => void }
+const validIdentity = (value: unknown): value is ServiceIdentity =>
+  value !== null && typeof value === "object"
+  && typeof (value as ServiceIdentity).userId === "string"
+  && typeof (value as ServiceIdentity).accountId === "string"
+  && Number.isSafeInteger((value as ServiceIdentity).generation);
 const sameIdentity = (left: ServiceIdentity, right: ServiceIdentity) => left.userId === right.userId && left.accountId === right.accountId && left.generation === right.generation;
 const metadataValid = (value: EntryMetadata | null | undefined) => value != null && typeof value.appName === "string" && !!value.appName.trim()
   && typeof value.bundleIdentifier === "string" && !!value.bundleIdentifier.trim() && (value.windowTitle === null || typeof value.windowTitle === "string");
@@ -198,7 +204,7 @@ export function useAppshotsEntry(props: EntryProps): { intro: ReactNode; pending
       const value = flight.consumer;
       flight.phase = "accepting"; clearIntro(id);
       try {
-        const access = await readLocalAppshotsAccess(controller.signal, "windows");
+        const access = await readLocalAppshotsAccess(controller.signal, "windows", { preferCachedBootstrap: true });
         if (!current(value) || flights.get(id) !== flight) return;
         eligible = access.enabled;
         if (!sameIdentity(identity, access.identity) || eligible !== true) {
@@ -356,19 +362,33 @@ export function useAppshotsEntry(props: EntryProps): { intro: ReactNode; pending
         unlisten = await tauriListen<EntryEvent>("appshots:entry", receive);
         if (!ownerCurrent()) { unlisten(); return; }
         unlistenIdentity = await tauriListen("chatgpt-service:invalidated", () => {
+          invalidateLocalAppshotsAccessCache();
           if (ownerCurrent()) closeOwner();
         });
         if (!ownerCurrent()) { unlistenIdentity(); return; }
-        const access = await readLocalAppshotsAccess(controller.signal, "windows");
+        const accessPromise = readLocalAppshotsAccess(controller.signal, "windows");
+        const readNewChat = latest.current.readNewChatAccess && latest.current.prepareNewChat
+          ? latest.current.readNewChatAccess
+          : null;
+        const workPromise = readNewChat
+          ? (() => {
+            try { return Promise.resolve(readNewChat(null, controller.signal)).catch(() => null); }
+            catch { return Promise.resolve(null); }
+          })()
+          : null;
+        const access = await accessPromise;
         if (!ownerCurrent()) return;
         identity = { ...access.identity }; eligible = access.enabled;
         account = JSON.stringify([identity.userId, identity.accountId, identity.generation]);
-        if (latest.current.readNewChatAccess && latest.current.prepareNewChat) {
-          try {
-            const allowed = await latest.current.readNewChatAccess(identity, controller.signal);
-            workAllowed = typeof allowed === "boolean" ? allowed : null;
-          } catch { workAllowed = null; }
+        if (workPromise) {
+          const result = await workPromise;
           if (!ownerCurrent()) return;
+          if (typeof result === "boolean") workAllowed = result;
+          else if (result && typeof result === "object" && validIdentity(result.identity) && sameIdentity(identity, result.identity)) {
+            workAllowed = typeof result.allowed === "boolean" ? result.allowed : null;
+          } else {
+            workAllowed = null;
+          }
         }
         const value = consumer.current;
         const ack = await tauriInvoke<ContextAck>("appshots_entry_configure", { request: {

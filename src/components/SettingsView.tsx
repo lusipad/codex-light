@@ -21,10 +21,11 @@ import type { EnvironmentActionRunRequest } from "../environmentActions";
 import { GitSettings } from "./GitSettings";
 import type { GitPreferencesState } from "../gitPreferences";
 import { HooksSettings } from "./HooksSettings";
+import type { HookSourceSelection } from "../hooksSettingsModel";
 import type { PluginDetail } from "../plugins";
 import { SkillsMcpView, type PluginDirectoryNavigation } from "./SkillsMcpView";
 import { parsePluginManagementLocation } from "../pluginManagementLocation";
-import { McpSettings } from "./McpSettings";
+import { RemoteConnectionsSettings } from "./RemoteConnectionsSettings";
 import { ProfileSettings } from "./ProfileSettings";
 import { PersonalizationSettings } from "./PersonalizationSettings";
 import { AgentSettings } from "./AgentSettings";
@@ -128,7 +129,7 @@ const SETTINGS_NAV_GROUPS: Array<{
   {
     groupTitle: "集成",
     items: [
-      { slug: "plugins-settings", label: "插件", keywords: "plugins marketplace auto update 插件 技能" },
+      { slug: "plugins-settings", label: "插件", keywords: "plugins marketplace auto update mcp servers 插件 技能 MCP 服务器" },
       { slug: "computer-use", label: "电脑操控", keywords: "computer use automation desktop any app 操控" },
       { slug: "appshots", label: "应用快照", keywords: "appshots screenshot window capture 快照 截屏" },
       { slug: "browser-use", label: "浏览器", keywords: "browser use cdp webmcp automation 浏览器" },
@@ -138,20 +139,29 @@ const SETTINGS_NAV_GROUPS: Array<{
     groupTitle: "编码",
     items: [
       { slug: "hooks-settings", label: "钩子", keywords: "hooks hooks.json preToolUse postToolUse stop 运行 实时 生命周期 挂钩" },
-      { slug: "connections", label: "连接", keywords: "connections mcp servers 连接" },
+      { slug: "connections", label: "连接", keywords: "connections remote ssh wsl remote control keep awake 连接 远程 设备 电脑 唤醒" },
       { slug: "cloud-settings", label: "云端偏好设置", keywords: "cloud preferences environments diff branch 云端" },
       { slug: "codex-cloud", label: "Codex 云端", keywords: "cloud environments personal vault 云端 环境 保险库" },
       { slug: "code-review", label: "代码审查", keywords: "code review pr mr diff severity 审查 评审" },
       { slug: "git-settings", label: "Git", keywords: "git branch prefix force lease pr" },
       { slug: "local-environments", label: "环境", keywords: "local environments default.toml run test 环境" },
-      { slug: "worktrees", label: "Worktrees", keywords: "worktrees cleanup retention 隔离 工作树" },
+      { slug: "worktrees", label: "Worktrees", keywords: "worktrees cleanup retention 隔离 工作树 根目录 快照 远程更新 自动删除 代码仓库规则 托管 保留" },
     ],
   },
 ];
 
+export interface SettingsProfileSummary {
+  displayName: string | null;
+  pictureUrl: string | null;
+  initials?: string | null;
+  avatarColor?: "blue" | "purple" | "green" | "yellow" | "red" | "gray" | null;
+}
+
 interface SettingsViewProps {
   onOpenCloudDraft?: OpenCloudDraft;
   cloudEnvironmentFocusId?: string;
+  profileSummary?: SettingsProfileSummary | null;
+  onOpenProfile?: () => void;
   petPreferencesState: PetPreferencesState;
   archiveViewProps: ArchiveViewProps;
   notificationState: NotificationState;
@@ -195,11 +205,19 @@ interface SettingsViewProps {
   environmentTarget?: { id: string; cwd: string; configPath: string | null; edit?: boolean };
   onRunEnvironmentAction?: (request: EnvironmentActionRunRequest) => Promise<void>;
   onNewChatInWorktree?: (worktreePath: string) => void;
+  onRetryAppshotsEntry?: () => void;
+  hooksInitialSelection?: HookSourceSelection | null;
+  onClearHooksInitialSelection?: () => void;
+  onOpenHooksSettings?: (selection?: HookSourceSelection | null) => void;
+  installedPluginsSummary?: Array<{ id: string; displayName: string; logoPath?: string | null; logoDarkPath?: string | null }>;
+  projectRootLabels?: Record<string, string>;
 }
 
 export const SettingsView: React.FC<SettingsViewProps> = ({
   onOpenCloudDraft,
   cloudEnvironmentFocusId,
+  profileSummary,
+  onOpenProfile,
   petPreferencesState,
   archiveViewProps,
   onRunEnvironmentCommand, environmentTarget, onRunEnvironmentAction,
@@ -235,9 +253,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onNotify,
   onOpenLibraryStorage,
   onNewChatInWorktree,
+  onRetryAppshotsEntry,
+  hooksInitialSelection,
+  onClearHooksInitialSelection,
+  onOpenHooksSettings,
+  installedPluginsSummary,
+  projectRootLabels,
 }) => {
   const [activeSection, commitActiveSection] =
-    useState<SettingsSectionSlug>(initialSection === "providers-models" ? "agent" : initialSection === "experimental" ? "general-settings" : initialSection);
+    useState<SettingsSectionSlug>(initialSection === "providers-models" ? "agent" : initialSection === "experimental" ? "general-settings" : initialSection === "mcp-settings" ? "plugins-settings" : initialSection);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const navGroupsRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
@@ -283,6 +307,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     apply();
   }, []);
   const handleNavSectionClick = useCallback((section: SettingsSectionSlug) => {
+    if (section === "profile" && onOpenProfile) {
+      if (personalizationNavigationGuardRef.current?.(onOpenProfile) === false) return;
+      onOpenProfile();
+      return;
+    }
     if (section === activeSectionRef.current) {
       if (section === "plugins-settings") {
         const currentLocation = parsePluginManagementLocation(window.location.href);
@@ -309,7 +338,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       return;
     }
     setActiveSection(section);
-  }, [setActiveSection]);
+  }, [onOpenProfile, setActiveSection]);
   const connectionIdentity = JSON.stringify([appServerStatus.connected, appServerStatus.binaryPath, appServerStatus.appServerVersion, appServerStatus.userAgent]);
   const archivedCloudTasks = useArchivedCloudTasks({ enabled: activeSection === "archived-chats",
     scope: JSON.stringify([connectionIdentity, accountIdentity]), connected: appServerStatus.connected });
@@ -319,20 +348,100 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     scope: JSON.stringify([connectionIdentity, accountIdentity]), connected: appServerStatus.connected });
   const [navSearch, setNavSearch] = useState("");
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
+  const [pendingHooksSelection, setPendingHooksSelection] = useState<HookSourceSelection | null>(null);
+  const [pendingPluginDetailId, setPendingPluginDetailId] = useState<string | null>(null);
+  const [pendingPluginTab, setPendingPluginTab] = useState<"mcp" | null>(() =>
+    initialSection === "mcp-settings" ? "mcp" : null
+  );
+  const [profileAvatarErrorUrl, setProfileAvatarErrorUrl] = useState<string | null>(null);
+  const [profileAvatarLoadedUrl, setProfileAvatarLoadedUrl] = useState<string | null>(null);
+  const profileAvatarImgRef = useRef<HTMLImageElement>(null);
+  useEffect(() => {
+    if (hooksInitialSelection) setPendingHooksSelection(null);
+  }, [hooksInitialSelection]);
+  const effectiveHooksSelection = pendingHooksSelection ?? hooksInitialSelection ?? null;
+  const handleClearHooksSelection = useCallback(() => {
+    setPendingHooksSelection(null);
+    onClearHooksInitialSelection?.();
+  }, [onClearHooksInitialSelection]);
+  const handleOpenHooksSettings = useCallback((selection?: HookSourceSelection | null) => {
+    const target = selection ?? null;
+    const apply = () => {
+      setPendingHooksSelection(target);
+      onOpenHooksSettings?.(target);
+      if (activeSectionRef.current !== "hooks-settings") {
+        if (parsePluginManagementLocation(window.location.href)) {
+          const url = new URL(window.location.href); url.pathname = "/";
+          for (const key of ["hostId", "tab", "pluginName", "marketplacePath", "remoteMarketplaceName", "mode", "breadcrumb", "linkId"]) url.searchParams.delete(key);
+          window.history.replaceState(window.history.state, "", `${url.pathname}${url.search}${url.hash}`);
+        }
+        activeSectionRef.current = "hooks-settings";
+        commitActiveSection("hooks-settings");
+      }
+    };
+    if (activeSectionRef.current !== "hooks-settings" && personalizationNavigationGuardRef.current?.(apply) === false) return;
+    apply();
+  }, [onOpenHooksSettings]);
+  const handleOpenPluginDetailFromHooks = useCallback((pluginId: string) => {
+    setPendingPluginDetailId(pluginId);
+    setActiveSection("plugins-settings");
+  }, [setActiveSection]);
+  const handleOpenMcpSettings = useCallback(() => {
+    const apply = () => {
+      setPendingPluginTab("mcp");
+      if (typeof window !== "undefined" && window.history?.replaceState) {
+        window.history.replaceState(window.history.state, "", "/settings/plugins-settings?tab=mcps");
+        if (typeof window.dispatchEvent === "function") {
+          const event = typeof PopStateEvent === "function"
+            ? new PopStateEvent("popstate", { state: window.history.state })
+            : typeof Event === "function"
+              ? new Event("popstate")
+              : null;
+          if (event) window.dispatchEvent(event);
+        }
+      }
+      if (activeSectionRef.current !== "plugins-settings") {
+        activeSectionRef.current = "plugins-settings";
+        commitActiveSection("plugins-settings");
+      }
+    };
+    if (activeSectionRef.current !== "plugins-settings" && personalizationNavigationGuardRef.current?.(apply) === false) return;
+    apply();
+  }, []);
+  const resolvedProjectRootLabels = useMemo(() => {
+    const labels: Record<string, string> = {};
+    if (environmentProjects) {
+      for (const project of environmentProjects) {
+        if (project.path && project.name) labels[project.path] = project.name;
+      }
+    }
+    if (projectRootLabels) {
+      Object.assign(labels, projectRootLabels);
+    }
+    return labels;
+  }, [environmentProjects, projectRootLabels]);
   useEffect(() => {
     if (contentRef.current) contentRef.current.scrollTop = 0;
     setErrorBanner(null);
   }, [activeSection]);
   useEffect(() => {
     if (activeSection === "plugins-settings" && !parsePluginManagementLocation(window.location.href)) {
-      window.history.replaceState(window.history.state, "", "/settings/plugins-settings");
+      window.history.replaceState(
+        window.history.state,
+        "",
+        pendingPluginTab === "mcp" ? "/settings/plugins-settings?tab=mcps" : "/settings/plugins-settings"
+      );
     }
-  }, [activeSection]);
+  }, [activeSection, pendingPluginTab]);
   useEffect(() => {
+    if (initialSection === "mcp-settings") {
+      handleOpenMcpSettings();
+      return;
+    }
     if (initialSection) {
       setActiveSection(initialSection === "providers-models" ? "agent" : initialSection === "experimental" ? "general-settings" : initialSection);
     }
-  }, [initialSection]);
+  }, [initialSection, handleOpenMcpSettings, setActiveSection]);
 
   const appLanguageValue = appLanguage?.localeOverride ?? "auto";
   const appLanguageOptions = useMemo(() => {
@@ -344,6 +453,19 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   }, [appLanguageValue]);
   const confirmBeforeCloseMode: ConfirmBeforeCloseMode = confirmBeforeClose?.mode ?? "keyboardOnly";
 
+  const profileDisplayName = profileSummary?.displayName?.trim() || "";
+  const profileAvatarUrl = profileSummary?.pictureUrl && profileAvatarErrorUrl !== profileSummary.pictureUrl
+    ? profileSummary.pictureUrl
+    : null;
+  const profileAvatarLoaded = Boolean(profileAvatarUrl && profileAvatarLoadedUrl === profileAvatarUrl);
+  useEffect(() => {
+    if (!profileAvatarUrl) return;
+    const img = profileAvatarImgRef.current;
+    if (img && img.complete && img.naturalWidth > 0) {
+      setProfileAvatarLoadedUrl(profileAvatarUrl);
+    }
+  }, [profileAvatarUrl]);
+
   const filteredNavGroups = useMemo(() => {
     const q = navSearch.trim().toLowerCase();
     if (!q) return SETTINGS_NAV_GROUPS;
@@ -352,10 +474,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       items: g.items.filter(
         (it) =>
           it.label.toLowerCase().includes(q) ||
-          it.keywords.toLowerCase().includes(q)
+          it.keywords.toLowerCase().includes(q) ||
+          (it.slug === "profile" && profileDisplayName.toLowerCase().includes(q))
       ),
     })).filter((g) => g.items.length > 0);
-  }, [navSearch]);
+  }, [navSearch, profileDisplayName]);
 
   return (
     <div className="settings-center-shell" data-settings-panel="true" onKeyDown={event => {
@@ -428,24 +551,51 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           {filteredNavGroups.map((group) => (
             <div key={group.groupTitle} className="settings-nav-group">
               <div className="settings-nav-group-title">{group.groupTitle}</div>
-              {group.items.map((item) => (
+              {group.items.map((item) => {
+                const isProfileItem = item.slug === "profile";
+                const itemLabel = isProfileItem && profileDisplayName ? profileDisplayName : item.label;
+                return (
                 <button
                   key={item.slug}
                   data-settings-panel-slug={item.slug}
                   type="button"
-                  title={item.label}
+                  title={itemLabel}
+                  aria-label={isProfileItem && profileDisplayName ? `${profileDisplayName}的个人资料` : undefined}
                   className={`settings-nav-item ${
                     activeSection === item.slug ? "active" : ""
                   }`}
                   aria-current={activeSection === item.slug ? "page" : undefined}
                   onClick={() => handleNavSectionClick(item.slug)}
                 >
-                  {item.slug === "profile" ? (
+                  {isProfileItem ? (
                     <>
-                      <span className="settings-nav-profile-badge">
-                        <SettingsNavIcon slug={item.slug} active={activeSection === item.slug} fallback={Settings} />
+                      <span
+                        className="settings-nav-profile-badge"
+                        data-avatar-color={profileSummary?.avatarColor ?? undefined}
+                      >
+                        {profileSummary?.initials ? (
+                          <span className="settings-nav-profile-initials" aria-hidden="true">
+                            {profileSummary.initials}
+                          </span>
+                        ) : (
+                          <SettingsNavIcon slug={item.slug} active={activeSection === item.slug} fallback={Settings} />
+                        )}
+                        {profileAvatarUrl && (
+                          <img
+                            ref={profileAvatarImgRef}
+                            src={profileAvatarUrl}
+                            alt=""
+                            className="settings-nav-profile-avatar-img"
+                            data-loaded={profileAvatarLoaded ? "true" : "false"}
+                            onLoad={() => setProfileAvatarLoadedUrl(profileAvatarUrl)}
+                            onError={() => {
+                              setProfileAvatarErrorUrl(profileAvatarUrl);
+                              setProfileAvatarLoadedUrl(null);
+                            }}
+                          />
+                        )}
                       </span>
-                      <span>{item.label}</span>
+                      <span>{itemLabel}</span>
                       <span className="settings-nav-external-arrow" aria-hidden="true">
                         <ArrowUpRight size={13} />
                       </span>
@@ -457,7 +607,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     </>
                   )}
                 </button>
-              ))}
+                );
+              })}
             </div>
           ))}
           {filteredNavGroups.length === 0 && <p className="settings-search-empty" role="status">未找到结果</p>}
@@ -466,7 +617,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
       {/* Right Content Pane */}
       <div className="settings-right-content" ref={contentRef}>
-        {activeSection !== "codex-cloud" && activeSection !== "plugins-settings" && activeSection !== "appshots" && activeSection !== "keyboard-shortcuts" && <div className="panel-page-header">
+        {activeSection !== "codex-cloud" && activeSection !== "plugins-settings" && activeSection !== "appshots" && activeSection !== "keyboard-shortcuts" && activeSection !== "profile" && activeSection !== "connections" && <div className="panel-page-header">
           <div>
             <h1>
               {activeSection === "storage" ? "存储空间" : SETTINGS_NAV_GROUPS.flatMap((g) => g.items).find(
@@ -475,6 +626,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </h1>
             {activeSection === "general-settings" && <p className="card-subtitle-desc">设置应用语言和其他偏好</p>}
             {activeSection === "notifications" && <p className="card-subtitle-desc">选择要接收的通知及接收方式</p>}
+            {activeSection === "worktrees" && <p className="card-subtitle-desc">管理项目的独立工作副本</p>}
             {activeSection === "agent" && <p className="card-subtitle-desc">
               配置新聊天的权限、网页访问和智能体回复{" "}
               <a href="https://developers.openai.com/codex/config-basic" target="_blank" rel="noreferrer"
@@ -648,7 +800,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         )}
 
         {/* SECTION: STORAGE */}
-        {activeSection === "storage" && <StorageSettings scope={JSON.stringify([connectionIdentity, accountIdentity])} onOpenLibrary={onOpenLibraryStorage} />}
+        {activeSection === "storage" && (
+          <StorageSettings
+            scope={JSON.stringify([connectionIdentity, accountIdentity])}
+            onOpenLibrary={onOpenLibraryStorage}
+            onOpenWorktreesSettings={() => setActiveSection("worktrees")}
+          />
+        )}
 
         {/* SECTION: ARCHIVED CHATS */}
         {activeSection === "archived-chats" && (
@@ -673,12 +831,17 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         {/* SECTION: KEYBOARD SHORTCUTS */}
         {activeSection === "keyboard-shortcuts" && <KeyboardShortcutsSettings state={keyboardState} />}
 
-        {/* MCP settings use scoped protocol writes, independent from scalar settings. */}
-        {activeSection === "connections" && <div className="settings-scroll-container">
-          <McpSettings cwd={activeWorkspaceRoot || undefined} connectionIdentity={connectionIdentity}
-            onConfigUpdated={onConfigUpdated} onRestartAppServer={() => onRestartAppServer()}
-            onNavigationGuardChange={registerMcpNavigationGuard} />
-        </div>}
+        {/* Remote Connections (SSH / WSL / Remote Control) aligned with official 26.1120.6357.0. */}
+        {activeSection === "connections" && (
+          <div className="settings-scroll-container">
+            <RemoteConnectionsSettings
+              connectionIdentity={JSON.stringify([connectionIdentity, accountIdentity])}
+              accountIdentity={accountIdentity}
+              connected={appServerStatus.connected}
+              onNotify={onNotify}
+            />
+          </div>
+        )}
 
         {/* ── SECTION 11: PLUGINS SETTINGS ── */}
         {activeSection === "plugins-settings" && (
@@ -695,7 +858,19 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               onNavigationChange={onPluginNavigationChange}
               onNotify={onNotify}
               onOpenPluginDirectoryDetail={onOpenPluginDirectoryDetail}
-              onOpenPluginSettings={setActiveSection}
+              onOpenPluginSettings={(section, hookSelection) => {
+                if (section === "hooks-settings") {
+                  handleOpenHooksSettings(hookSelection ?? null);
+                } else if (section === "mcp-settings") {
+                  handleOpenMcpSettings();
+                } else {
+                  setActiveSection(section);
+                }
+              }}
+              initialActiveTab={pendingPluginTab}
+              onConsumeInitialActiveTab={() => setPendingPluginTab(null)}
+              initialPluginDetailId={pendingPluginDetailId}
+              onConsumeInitialPluginDetailId={() => setPendingPluginDetailId(null)}
               onBrowseDirectory={(tab, marketplaceName) => marketplaceName
                 ? onOpenPluginMarketplace?.(marketplaceName)
                 : onNavigateRoute?.(tab === "skills" ? "skills" : "plugins")}
@@ -705,7 +880,19 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
         {/* ── SECTION 15: HOOKS SETTINGS (生命周期挂钩 · hooks/list + 实时运行) ── */}
         {activeSection === "hooks-settings" && (
-          <HooksSettings key={activeWorkspaceRoot} activeWorkspaceRoot={activeWorkspaceRoot} workspaceRoots={workspaceRoots} connectionIdentity={JSON.stringify([connectionIdentity, accountIdentity])} />
+          <HooksSettings
+            key={activeWorkspaceRoot}
+            activeWorkspaceRoot={activeWorkspaceRoot}
+            workspaceRoots={workspaceRoots}
+            connectionIdentity={JSON.stringify([connectionIdentity, accountIdentity])}
+            initialSelection={effectiveHooksSelection}
+            onConsumeInitialSelection={handleClearHooksSelection}
+            installedPlugins={installedPluginsSummary}
+            projectRootLabels={resolvedProjectRootLabels}
+            onOpenPluginDetail={handleOpenPluginDetailFromHooks}
+            onOpenImportSettings={() => setActiveSection("import")}
+            onNotify={onNotify}
+          />
         )}
 
         {/* ── SECTION 16: GIT SETTINGS (Git 偏好) ── */}
@@ -713,17 +900,23 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
         {/* ── SECTION 17: WORKTREES (工作树设置) ── */}
         {activeSection === "worktrees" && <>
-          <WorktreeSettings />
+          <WorktreeSettings workspaceRoots={workspaceRoots} onNotify={onNotify} />
           <WorktreeInventory key={JSON.stringify([connectionIdentity, accountIdentity])}
             workspaceRoots={workspaceRoots} onOpenThread={archiveViewProps.onSelectThread}
-            onNewChatInWorktree={onNewChatInWorktree} />
+            onNewChatInWorktree={onNewChatInWorktree} onNotify={onNotify} />
         </>}
 
         {/* ── SECTION 18: VOICE (语音输入) ── */}
         {activeSection === "voice" && <VoiceSettings />}
 
         {/* ── SECTION 19: IMPORT (导入配置) ── */}
-        {activeSection === "import" && <ImportSettings state={externalImportsState} cwd={activeWorkspaceRoot} />}
+        {activeSection === "import" && (
+          <ImportSettings
+            state={externalImportsState}
+            cwd={activeWorkspaceRoot}
+            onOpenHooksSettings={() => handleOpenHooksSettings(null)}
+          />
+        )}
 
         {/* Keep instruction drafts across settings section navigation. */}
         <PersonalizationSettings active={activeSection === "personalization"} accountIdentity={accountIdentity}
@@ -734,13 +927,22 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           connectionIdentity={connectionIdentity} onAccountChanged={onAccountChanged} onNavigationGuardChange={registerAccountNavigationGuard} />}
         {activeSection === "usage" && <UsageSettings accountIdentity={accountIdentity} connectionIdentity={connectionIdentity} />}
         {/* Profile writes require the authenticated account service. */}
-        {activeSection === "profile" && <ProfileSettings accountIdentity={accountIdentity} connectionIdentity={connectionIdentity} onNavigationGuardChange={registerProfileNavigationGuard} />}
+        {activeSection === "profile" && (
+          <ProfileSettings
+            accountIdentity={accountIdentity}
+            connectionIdentity={connectionIdentity}
+            onNavigationGuardChange={registerProfileNavigationGuard}
+            onOpenPlugins={() => onNavigateRoute?.("plugins")}
+            onOpenSites={() => onNavigateRoute?.("sites")}
+            onOpenSkills={() => onNavigateRoute?.("skills")}
+          />
+        )}
 
         {/* ── SECTION: CODE REVIEW (代码审查) ── */}
         {activeSection === "code-review" && <CodeReviewSettings state={codeReviewPreferencesState} providerScope={JSON.stringify([connectionIdentity, accountIdentity])} />}
 
         {activeSection === "computer-use" && <ComputerUseSettings onManagePlugins={() => setActiveSection("plugins-settings")} />}
-        {activeSection === "appshots" && <AppshotsSettings scope={JSON.stringify([connectionIdentity, accountIdentity])} connected={appServerStatus.connected} onError={message => onNotify?.(message, "error")} />}
+        {activeSection === "appshots" && <AppshotsSettings scope={JSON.stringify([connectionIdentity, accountIdentity])} connected={appServerStatus.connected} onError={message => onNotify?.(message, "error")} onRetryEntry={onRetryAppshotsEntry} />}
         {activeSection === "browser-use" && <BrowserUseSettings />}
 
         {activeSection === "cloud-settings" && <CloudPreferencesSettings />}

@@ -9,7 +9,9 @@ const compile = source => ts.transpileModule(source, {
 let dismissed = false;
 const react = {
   createElement: (type, props, ...children) => ({ type, props, children }),
+  Fragment: Symbol.for("react.fragment"),
   useId: () => "fixture-tooltip",
+  useMemo: fn => fn(),
   useState: () => [dismissed, value => { dismissed = value; }],
 };
 const exports = {};
@@ -38,6 +40,27 @@ assert.equal(stopped, true);
 assert.equal(render(usage).props["data-dismissed"], true);
 indicator.props.onPointerEnter();
 assert.equal(render(usage).props["data-dismissed"], false);
+
+// Regression: TokenUsageMeter must compute context window occupancy from `last` (latest request),
+// never from cumulative multi-tool-call `total` tokens.
+const multiStepUsage = {
+  modelContextWindow: 828000,
+  last: { inputTokens: 40000, cachedInputTokens: 28000, outputTokens: 800, reasoningOutputTokens: 82, totalTokens: 40800 },
+  total: { inputTokens: 339000, cachedInputTokens: 231000, outputTokens: 1310, reasoningOutputTokens: 82, totalTokens: 341000 },
+};
+const flattenText = node => {
+  if (node == null || typeof node === "boolean") return "";
+  if (typeof node === "string" || typeof node === "number") return String(node);
+  if (Array.isArray(node)) return node.map(flattenText).join("");
+  return flattenText(node.children);
+};
+const compactMeter = exports.TokenUsageMeter({ usage: multiStepUsage, variant: "compact" });
+assert.equal(flattenText(compactMeter).trim(), "95%", "compact meter must report 95% remaining from last, not 59% from cumulative total");
+const popoverMeter = exports.TokenUsageMeter({ usage: multiStepUsage, variant: "popover" });
+const popoverText = flattenText(popoverMeter);
+assert.match(popoverText, /剩余 95%/, "popover subtitle must use last.totalTokens / modelContextWindow");
+assert.match(popoverText, /当前上下文40\.8K/, "popover must show current context occupancy from last");
+assert.match(popoverText, /会话累计消耗341K/, "popover may show cumulative total separately without polluting context %");
 
 const app = fs.readFileSync("src/App.tsx", "utf8");
 const ast = ts.createSourceFile("App.tsx", app, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);

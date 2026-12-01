@@ -20,7 +20,7 @@ use serde_json::{json, Value};
 use std::{
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering},
-        Arc, Mutex,
+        Arc, Mutex, OnceLock,
     },
     time::Duration,
 };
@@ -30,15 +30,147 @@ use uuid::Uuid;
 #[derive(Default, Clone)]
 pub(crate) struct AppshotsBridge(Arc<Inner>);
 
-#[derive(Default)]
 struct Inner {
     revision: AtomicU64,
     destination_revision: AtomicU64,
     context_revision: AtomicU64,
     focused: AtomicBool,
     last_active_ms: AtomicU64,
+    sound_enabled: AtomicBool,
     session: Mutex<Option<Session>>,
     cleanup_error: Mutex<Option<String>>,
+}
+
+impl Default for Inner {
+    fn default() -> Self {
+        Self {
+            revision: AtomicU64::new(0),
+            destination_revision: AtomicU64::new(0),
+            context_revision: AtomicU64::new(0),
+            focused: AtomicBool::new(false),
+            last_active_ms: AtomicU64::new(0),
+            sound_enabled: AtomicBool::new(true),
+            session: Mutex::new(None),
+            cleanup_error: Mutex::new(None),
+        }
+    }
+}
+
+/// Synthesizes a clean ~50ms 24kHz 16-bit mono PCM RIFF/WAVE shutter chime
+/// with fast attack and smooth fade-out (zero external dependencies or assets).
+fn synthesize_capture_sound_wav() -> Vec<u8> {
+    const SAMPLE_RATE: u32 = 24_000;
+    const CHANNELS: u16 = 1;
+    const BITS_PER_SAMPLE: u16 = 16;
+    const DURATION_MS: u32 = 50;
+
+    let sample_count = ((SAMPLE_RATE as u64 * u64::from(DURATION_MS)) / 1000) as usize;
+    let data_size = (sample_count * 2) as u32;
+    let riff_size = 36u32 + data_size;
+    let byte_rate = SAMPLE_RATE * u32::from(CHANNELS) * u32::from(BITS_PER_SAMPLE / 8);
+    let block_align = CHANNELS * (BITS_PER_SAMPLE / 8);
+
+    let mut out = Vec::with_capacity(44 + data_size as usize);
+    out.extend_from_slice(b"RIFF");
+    out.extend_from_slice(&riff_size.to_le_bytes());
+    out.extend_from_slice(b"WAVE");
+    out.extend_from_slice(b"fmt ");
+    out.extend_from_slice(&16u32.to_le_bytes());
+    out.extend_from_slice(&1u16.to_le_bytes()); // WAVE_FORMAT_PCM
+    out.extend_from_slice(&CHANNELS.to_le_bytes());
+    out.extend_from_slice(&SAMPLE_RATE.to_le_bytes());
+    out.extend_from_slice(&byte_rate.to_le_bytes());
+    out.extend_from_slice(&block_align.to_le_bytes());
+    out.extend_from_slice(&BITS_PER_SAMPLE.to_le_bytes());
+    out.extend_from_slice(b"data");
+    out.extend_from_slice(&data_size.to_le_bytes());
+
+    let tau = 2.0 * std::f32::consts::PI;
+    for i in 0..sample_count {
+        let t = i as f32 / SAMPLE_RATE as f32;
+        let progress = i as f32 / sample_count.max(1) as f32;
+        let attack = (progress * 20.0).min(1.0);
+        let decay = (1.0 - progress).powf(2.2);
+        let envelope = attack * decay;
+        let fundamental = (tau * 1046.5 * t).sin();
+        let overtone = (tau * 1567.98 * t).sin() * 0.35;
+        let sample = ((fundamental + overtone) * envelope * 0.14).clamp(-1.0, 1.0);
+        let pcm_i16 = (sample * i16::MAX as f32) as i16;
+        out.extend_from_slice(&pcm_i16.to_le_bytes());
+    }
+    out
+}
+
+fn capture_sound_wav_bytes() -> &'static [u8] {
+    static CAPTURE_SOUND_WAV: OnceLock<Vec<u8>> = OnceLock::new();
+    CAPTURE_SOUND_WAV
+        .get_or_init(synthesize_capture_sound_wav)
+        .as_slice()
+}
+
+#[cfg(all(windows, not(test)))]
+mod win_audio {
+    use std::{ffi::c_void, ptr::null_mut};
+
+    const SND_ASYNC: u32 = 0x0001;
+    const SND_NODEFAULT: u32 = 0x0002;
+    const SND_MEMORY: u32 = 0x0004;
+
+    #[link(name = "winmm")]
+    unsafe extern "system" {
+        fn PlaySoundW(psz_sound: *const u16, hmod: *mut c_void, fdw_sound: u32) -> i32;
+    }
+
+    pub(super) fn play_memory_wav_async(wav_bytes: &'static [u8]) {
+        unsafe {
+            let _ = PlaySoundW(
+                wav_bytes.as_ptr().cast::<u16>(),
+                null_mut(),
+                SND_MEMORY | SND_ASYNC | SND_NODEFAULT,
+            );
+        }
+    }
+}
+
+fn play_capture_sound() {
+    #[cfg(all(windows, not(test)))]
+    {
+        let wav = capture_sound_wav_bytes();
+        if !wav.is_empty() {
+            win_audio::play_memory_wav_async(wav);
+        }
+    }
+}
+
+async fn should_play_manual_capture_sound(app: &AppHandle) -> bool {
+    let cached = app
+        .try_state::<AppshotsBridge>()
+        .map_or(true, |bridge| bridge.0.sound_enabled.load(Ordering::SeqCst));
+    let Some(state) = app.try_state::<AppState>() else {
+        return cached;
+    };
+    if !state.app_server.get_status().await.connected {
+        return cached;
+    }
+    match tokio::time::timeout(
+        Duration::from_millis(500),
+        state
+            .app_server
+            .call(app, "config/read", Some(json!({"includeLayers": false}))),
+    )
+    .await
+    {
+        Ok(Ok(response)) => match appshots_preferences::read_sound_enabled_setting(&response) {
+            Ok((enabled, _)) => {
+                if let Some(bridge) = app.try_state::<AppshotsBridge>() {
+                    bridge.0.sound_enabled.store(enabled, Ordering::SeqCst);
+                }
+                enabled
+            }
+            Err(_) => cached,
+        },
+        _ => cached,
+    }
 }
 
 impl Inner {
@@ -539,19 +671,31 @@ fn replace_hotkey(
     Ok(candidate)
 }
 
+fn refresh_desktop_settings(
+    config: &mut RuntimeConfiguration,
+    destination: crate::appshots_entry::Destination,
+    sound_enabled: bool,
+    configure: impl FnOnce(RuntimeConfiguration) -> Result<EntryState, RuntimeError>,
+) -> Result<(), String> {
+    if config.destination == destination && config.sound_enabled == sound_enabled {
+        return Ok(());
+    }
+    let mut candidate = config.clone();
+    candidate.destination = destination;
+    candidate.sound_enabled = sound_enabled;
+    configure(candidate.clone()).map_err(|error| format!("应用快照设置尚未应用：{error:?}"))?;
+    *config = candidate;
+    Ok(())
+}
+
+#[cfg(test)]
 fn refresh_destination(
     config: &mut RuntimeConfiguration,
     destination: crate::appshots_entry::Destination,
     configure: impl FnOnce(RuntimeConfiguration) -> Result<EntryState, RuntimeError>,
 ) -> Result<(), String> {
-    if config.destination == destination {
-        return Ok(());
-    }
-    let mut candidate = config.clone();
-    candidate.destination = destination;
-    configure(candidate.clone()).map_err(|error| format!("应用快照目标尚未应用：{error:?}"))?;
-    *config = candidate;
-    Ok(())
+    let sound_enabled = config.sound_enabled;
+    refresh_desktop_settings(config, destination, sound_enabled, configure)
 }
 
 #[tauri::command]
@@ -671,6 +815,8 @@ pub(crate) async fn appshots_destination_refresh(
     bridge.0.destination_current(revision, destination_ticket)?;
     let (destination, destination_defaulted) =
         appshots_preferences::read_destination_setting(&response)?;
+    let (sound_enabled, sound_enabled_defaulted) =
+        appshots_preferences::read_sound_enabled_setting(&response)?;
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
         let mut slot = bridge
@@ -685,10 +831,14 @@ pub(crate) async fn appshots_destination_refresh(
             .filter(|session| session.identity == request.identity && session.revision == revision);
         if let Some(session) = session.as_deref_mut() {
             let runtime = &session.runtime;
-            refresh_destination(&mut session.config, destination, |config| {
-                runtime.configure(config)
-            })?;
+            refresh_desktop_settings(
+                &mut session.config,
+                destination,
+                sound_enabled,
+                |config| runtime.configure(config),
+            )?;
         }
+        bridge.0.sound_enabled.store(sound_enabled, Ordering::SeqCst);
         settings_current(&bridge, &state, revision, &request.identity)?;
         bridge.0.destination_current(revision, destination_ticket)?;
         let mut result = settings_payload(
@@ -703,6 +853,8 @@ pub(crate) async fn appshots_destination_refresh(
             crate::appshots_entry::Destination::NewChat => "new-chat",
         });
         result["destinationDefaulted"] = json!(destination_defaulted);
+        result["soundEnabled"] = json!(sound_enabled);
+        result["soundEnabledDefaulted"] = json!(sound_enabled_defaulted);
         bridge.0.destination_current(revision, destination_ticket)?;
         Ok(result)
     })
@@ -732,6 +884,15 @@ fn requirements_allowed(response: &Value) -> Option<bool> {
         Some(Value::Bool(value)) => Some(*value),
         _ => None,
     }
+}
+
+fn should_emit_configured_state(
+    inner: &Inner,
+    revision: u64,
+    current_generation: u64,
+    session_generation: u64,
+) -> bool {
+    inner.revision.load(Ordering::SeqCst) == revision && current_generation == session_generation
 }
 
 fn state_payload(state: &EntryState) -> Value {
@@ -858,9 +1019,15 @@ fn manual_capture_payload(
 }
 
 fn failure_payload(id: Option<Uuid>, error: crate::appshots_runtime::RuntimeFailure) -> Value {
-    // Target lookup fails before Route has introduced its flight to the renderer.
-    // Keep that error visible instead of sending an unknown ID it must discard.
-    let id = if matches!(&error, crate::appshots_runtime::RuntimeFailure::Target(_)) {
+    // Target lookup and unroutable-hotkey failures occur before Route has
+    // introduced a flight to the renderer. Keep those errors visible instead
+    // of attaching an unknown ID the renderer must discard.
+    let id = if matches!(
+        &error,
+        crate::appshots_runtime::RuntimeFailure::Target(_)
+            | crate::appshots_runtime::RuntimeFailure::NoOtherWindow
+            | crate::appshots_runtime::RuntimeFailure::RouteUnavailable(_)
+    ) {
         None
     } else {
         id
@@ -993,6 +1160,8 @@ pub(crate) async fn appshots_entry_configure(
     }
     let hotkey = appshots_preferences::read_runtime_hotkey(&state.desktop_state)?;
     let destination = appshots_preferences::read_destination(&config_response)?;
+    let (sound_enabled, _) = appshots_preferences::read_sound_enabled_setting(&config_response)?;
+    bridge.0.sound_enabled.store(sound_enabled, Ordering::SeqCst);
     let intro_accepted = appshots_preferences::read_intro(&state.desktop_state, &identity)?;
     let focused = window.is_focused().map_err(|e| e.to_string())?;
     bridge.0.focused.store(focused, Ordering::SeqCst);
@@ -1015,6 +1184,7 @@ pub(crate) async fn appshots_entry_configure(
         let runtime = AppshotsRuntime::start(root, move |event| {
             if inner.revision.load(Ordering::SeqCst) != revision
                 || event_app.state::<AppState>().chatgpt_service.generation() != event_identity.generation { return; }
+            let mut should_focus_main = false;
             let payload = match event {
                 RuntimeEvent::State(value) => state_payload(&value),
                 RuntimeEvent::Route { id, scope, route, capture_generation, origin, metadata: target } => {
@@ -1023,8 +1193,12 @@ pub(crate) async fn appshots_entry_configure(
                         "account":scope.account,"composer":scope.composer,"route":match route {Route::Current=>"current",Route::NewChat=>"new-chat",Route::Skip=>"skip"},
                         "metadata":metadata(&target),"requestedAt":chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis,true)})
                 }
-                RuntimeEvent::CaptureReady { id, scope, capture_generation, origin, metadata: target, capture } => {
+                RuntimeEvent::CaptureReady { id, scope, capture_generation, origin, metadata: target, capture, sound_enabled } => {
                     if origin != "main" { return; }
+                    if sound_enabled {
+                        play_capture_sound();
+                    }
+                    should_focus_main = true;
                     json!({"type":"capture","id":id.to_string(),"requestId":capture.request_id,"captureGeneration":capture_generation,
                         "account":scope.account,"composer":scope.composer,"metadata":metadata(&target),
                         "imageDataUrl":format!("data:image/png;base64,{}",STANDARD.encode(capture.png)),"axTree":capture.capture.text})
@@ -1033,6 +1207,20 @@ pub(crate) async fn appshots_entry_configure(
                 RuntimeEvent::Failed { id, error } => failure_payload(id, error),
             };
             let _ = event_app.emit_to("main", "appshots:entry", payload);
+            if should_focus_main {
+                let focus_app = event_app.clone();
+                let focus_inner = inner.clone();
+                tauri::async_runtime::spawn_blocking(move || {
+                    if focus_inner.revision.load(Ordering::SeqCst) != revision {
+                        return;
+                    }
+                    if let Some(main_win) = focus_app.get_webview_window("main") {
+                        let _ = main_win.unminimize();
+                        let _ = main_win.show();
+                        let _ = main_win.set_focus();
+                    }
+                });
+            }
         }).map_err(|e| format!("无法启动应用快照管理线程：{e}"))?;
         let config = RuntimeConfiguration {
             scope: Scope {account:account(&identity),composer:request.composer},origin:"main".into(),
@@ -1041,16 +1229,27 @@ pub(crate) async fn appshots_entry_configure(
                 (Some(false),_) | (_,Some(false)) => Some(false),
                 (Some(true),Some(true)) => Some(true),
                 _ => None,
-            },capable:cfg!(windows),hotkey,destination,
+            },capable:cfg!(windows),hotkey,destination,sound_enabled,
             primary:Some(PrimaryWindow { is_primary:true,alive:true,can_accept:request.can_accept,focused,
                 last_active_ms:Some(bridge.0.last_active_ms.load(Ordering::SeqCst)).filter(|value|*value!=0),is_new_chat:request.is_new_chat }),
             // This requires an independent Work projection, not the Appshots gate.
             work_allowed:request.work_allowed,
         };
         let result = runtime.configure(config.clone()).map_err(|e| format!("应用快照注册失败：{e}"))?;
-        *slot = Some(Session {revision,identity,runtime,config});
-        let mut payload = context_payload(&result, &slot.as_ref().unwrap().config);
+        let mut payload = context_payload(&result, &config);
         payload["introAccepted"] = json!(intro_accepted);
+        let session_generation = identity.generation;
+        let state_event = state_payload(&result);
+        *slot = Some(Session {revision,identity,runtime,config});
+        drop(slot);
+        if should_emit_configured_state(
+            &bridge.0,
+            revision,
+            app.state::<AppState>().chatgpt_service.generation(),
+            session_generation,
+        ) {
+            let _ = app.emit_to("main", "appshots:entry", state_event);
+        }
         Ok(payload)
     }).await.map_err(|e| e.to_string())?
 }
@@ -1238,6 +1437,9 @@ pub async fn appshots_capture_target(
     let capture = appshots_host::capture_target(target, &root, Duration::from_secs(12), cancel_rx)
         .await
         .map_err(format_host_error)?;
+    if should_play_manual_capture_sound(&app).await {
+        play_capture_sound();
+    }
     let requested_at = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
     Ok(manual_capture_payload(&target_meta, capture, requested_at))
 }
@@ -1514,6 +1716,7 @@ mod tests {
             capable: true,
             hotkey: Some(Hotkey::DoubleAlt),
             destination: Destination::Automatic,
+            sound_enabled: true,
             primary: None,
             work_allowed: None,
         }
@@ -1843,6 +2046,7 @@ mod tests {
             capable: true,
             hotkey: Some(Hotkey::DoubleAlt),
             destination: Destination::Automatic,
+            sound_enabled: true,
             primary: None,
             work_allowed: None,
         };
@@ -2030,5 +2234,121 @@ mod tests {
         assert!(RuntimeError::Cleanup(Arc::new(HostError::CleanupFailed))
             .to_string()
             .contains("Cleanup"));
+    }
+
+    #[test]
+    fn appshots_capture_sound_wav_is_valid_short_pcm_with_fade_out() {
+        let wav = capture_sound_wav_bytes();
+        assert_eq!(&wav[0..4], b"RIFF");
+        assert_eq!(&wav[8..12], b"WAVE");
+        assert_eq!(&wav[12..16], b"fmt ");
+        assert_eq!(&wav[36..40], b"data");
+        let channels = u16::from_le_bytes([wav[22], wav[23]]);
+        let sample_rate = u32::from_le_bytes([wav[24], wav[25], wav[26], wav[27]]);
+        let bits = u16::from_le_bytes([wav[34], wav[35]]);
+        let data_size = u32::from_le_bytes([wav[40], wav[41], wav[42], wav[43]]) as usize;
+        assert_eq!(channels, 1);
+        assert_eq!(sample_rate, 24_000);
+        assert_eq!(bits, 16);
+        assert_eq!(wav.len(), 44 + data_size);
+        let duration_ms = (data_size / 2) as u32 * 1000 / sample_rate;
+        assert!((40..=60).contains(&duration_ms));
+        let samples: Vec<i16> = wav[44..]
+            .chunks_exact(2)
+            .map(|chunk| i16::from_le_bytes([chunk[0], chunk[1]]))
+            .collect();
+        let peak = samples.iter().map(|s| s.unsigned_abs()).max().unwrap_or(0);
+        assert!(peak > 500, "synthesized tone should be audible");
+        let tail_peak = samples[samples.len() - 48..]
+            .iter()
+            .map(|s| s.unsigned_abs())
+            .max()
+            .unwrap_or(u16::MAX);
+        assert!(tail_peak < peak / 10, "tone should smoothly fade out");
+        // Calling play_capture_sound() in unit tests must be a safe no-op.
+        play_capture_sound();
+    }
+
+    #[test]
+    fn appshots_bridge_sound_setting_defaults_true_and_refreshes_without_redundant_configure() {
+        use std::cell::Cell;
+        let inner = Inner::default();
+        assert!(inner.sound_enabled.load(Ordering::SeqCst));
+
+        let calls = Cell::new(0);
+        let mut config = settings_config();
+        assert!(config.sound_enabled);
+        refresh_desktop_settings(&mut config, Destination::Automatic, true, |candidate| {
+            calls.set(calls.get() + 1);
+            Ok(configured_state(&candidate))
+        })
+        .unwrap();
+        assert_eq!(calls.get(), 0, "unchanged settings must stay read-only");
+
+        refresh_desktop_settings(&mut config, Destination::Automatic, false, |candidate| {
+            calls.set(calls.get() + 1);
+            Ok(configured_state(&candidate))
+        })
+        .unwrap();
+        assert_eq!(calls.get(), 1);
+        assert!(!config.sound_enabled);
+
+        assert!(refresh_desktop_settings(
+            &mut config,
+            Destination::LastChat,
+            true,
+            |_| Err(RuntimeError::Closed),
+        )
+        .is_err());
+        assert_eq!(config.destination, Destination::Automatic);
+        assert!(!config.sound_enabled);
+    }
+
+    #[test]
+    fn appshots_bridge_no_other_window_and_route_unavailable_failures_emit_null_id() {
+        let no_window = failure_payload(
+            Some(Uuid::new_v4()),
+            crate::appshots_runtime::RuntimeFailure::NoOtherWindow,
+        );
+        assert_eq!(no_window["type"], "failed");
+        assert!(no_window["id"].is_null());
+        assert!(no_window["message"]
+            .as_str()
+            .unwrap()
+            .contains("未发现可捕获的其他应用窗口。"));
+
+        let route_hint = failure_payload(
+            Some(Uuid::new_v4()),
+            crate::appshots_runtime::RuntimeFailure::RouteUnavailable(
+                "请切换到聊天页面后再使用应用快照快捷键。",
+            ),
+        );
+        assert_eq!(route_hint["type"], "failed");
+        assert!(route_hint["id"].is_null());
+        assert!(route_hint["message"]
+            .as_str()
+            .unwrap()
+            .contains("请切换到聊天页面后再使用应用快照快捷键。"));
+    }
+
+    #[test]
+    fn appshots_configured_state_emission_checks_revision_and_generation_fence() {
+        let inner = Inner::default();
+        let revision = inner.ticket();
+        assert!(should_emit_configured_state(&inner, revision, 4, 4));
+        assert!(!should_emit_configured_state(&inner, revision, 5, 4));
+        let _next = inner.ticket();
+        assert!(!should_emit_configured_state(&inner, revision, 4, 4));
+
+        let payload = state_payload(&EntryState {
+            eligible: Some(true),
+            supported: true,
+            configured_hotkey: Some(Hotkey::DoubleAlt),
+            registration: Registration::Pending,
+            input_epoch: 0,
+        });
+        assert_eq!(payload["type"], "state");
+        assert_eq!(payload["supported"], true);
+        assert_eq!(payload["registration"], "pending");
     }
 }

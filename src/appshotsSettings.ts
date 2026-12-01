@@ -16,9 +16,18 @@ export interface AppshotsSettingsSnapshot {
 export interface AppshotsDestinationSnapshot extends AppshotsSettingsSnapshot {
   destination: string;
   destinationDefaulted: boolean;
+  soundEnabled: boolean;
+  soundEnabledDefaulted: boolean;
 }
 export interface AppshotsDestinationWriteResult {
   saved: AppshotsDestination;
+  effective: AppshotsDestinationSnapshot;
+  status: "ok" | "okOverridden";
+  overridden: boolean;
+  runtimeApplied: boolean;
+}
+export interface AppshotsSoundWriteResult {
+  saved: boolean;
   effective: AppshotsDestinationSnapshot;
   status: "ok" | "okOverridden";
   overridden: boolean;
@@ -72,6 +81,16 @@ function destination(config: unknown): { destination: string; destinationDefault
     ? { destination: desktop.appshotDestination, destinationDefaulted: false }
     : { destination: "automatic", destinationDefaulted: true };
 }
+function soundEnabled(config: unknown): { soundEnabled: boolean; soundEnabledDefaulted: boolean } {
+  if (!object(config)) throw invalid();
+  if (config.desktop != null && !object(config.desktop)) throw invalid();
+  const desktop = config.desktop as Record<string, unknown> | undefined;
+  if (!desktop || !Object.hasOwn(desktop, "appshotSoundEnabled")) return { soundEnabled: true, soundEnabledDefaulted: true };
+  // Preserve non-boolean raw values by applying the schema default in memory only.
+  return typeof desktop.appshotSoundEnabled === "boolean"
+    ? { soundEnabled: desktop.appshotSoundEnabled, soundEnabledDefaulted: false }
+    : { soundEnabled: true, soundEnabledDefaulted: true };
+}
 function userLayer(config: ConfigReadResult): { file: string; version: string; config: Record<string, unknown> } {
   if (!Array.isArray(config.layers)) throw invalid();
   const users = config.layers.filter(value => object(value) && object(value.name) && value.name.type === "user" && value.name.profile == null && value.disabledReason == null);
@@ -82,11 +101,14 @@ function userLayer(config: ConfigReadResult): { file: string; version: string; c
 }
 async function refreshDestination(identity: ServiceIdentity, signal: AbortSignal, config: ConfigReadResult): Promise<AppshotsDestinationSnapshot> {
   const effective = destination(config.config);
+  const effectiveSound = soundEnabled(config.config);
   const raw = await checked(identity, signal, () => tauriInvoke("appshots_destination_refresh", { request: { identity } }));
   const state = snapshot(raw, identity);
   if (!object(raw) || typeof raw.destination !== "string" || raw.destination !== effective.destination
-    || (raw.destinationDefaulted !== undefined && (typeof raw.destinationDefaulted !== "boolean" || raw.destinationDefaulted !== effective.destinationDefaulted))) throw invalid();
-  return { ...state, ...effective };
+    || (raw.destinationDefaulted !== undefined && (typeof raw.destinationDefaulted !== "boolean" || raw.destinationDefaulted !== effective.destinationDefaulted))
+    || (raw.soundEnabled !== undefined && (typeof raw.soundEnabled !== "boolean" || raw.soundEnabled !== effectiveSound.soundEnabled))
+    || (raw.soundEnabledDefaulted !== undefined && (typeof raw.soundEnabledDefaulted !== "boolean" || raw.soundEnabledDefaulted !== effectiveSound.soundEnabledDefaulted))) throw invalid();
+  return { ...state, ...effective, ...effectiveSound };
 }
 
 export async function readAppshotsSettings(identity: ServiceIdentity, signal: AbortSignal): Promise<AppshotsSettingsSnapshot> {
@@ -125,5 +147,31 @@ export async function writeAppshotsDestination(identity: ServiceIdentity, value:
   } catch (cause) {
     if ((cause as { code?: string })?.code === "account_changed" || signal.aborted) throw cause;
     throw failure("write_readback", "应用快照目标已获写入回执，但保存或生效结果未确认。", cause);
+  }
+}
+export async function writeAppshotsSoundEnabled(identity: ServiceIdentity, value: boolean, signal: AbortSignal): Promise<AppshotsSoundWriteResult> {
+  if (typeof value !== "boolean") throw failure("invalid_input", "应用快照音效设置无效。");
+  const before = await checked(identity, signal, () => configRead(undefined, true));
+  soundEnabled(before.config);
+  const user = userLayer(before);
+  let receipt;
+  try {
+    receipt = await checked(identity, signal, () => configBatchWrite([{ keyPath: "desktop.appshotSoundEnabled", value, mergeStrategy: "replace" }],
+      { filePath: user.file, expectedVersion: user.version, reloadUserConfig: true }));
+  } catch (cause) {
+    if ((cause as { code?: string })?.code === "account_changed" || signal.aborted) throw cause;
+    throw failure("ambiguous", "应用快照音效写入结果未确认。", cause);
+  }
+  if (receipt?.status !== "ok" && receipt?.status !== "okOverridden") throw failure("ambiguous", "服务未确认应用快照音效写入。", receipt);
+  try {
+    const after = await checked(identity, signal, () => configRead(undefined, true));
+    const persisted = userLayer(after), saved = soundEnabled(persisted.config);
+    if (persisted.file !== user.file || saved.soundEnabledDefaulted || saved.soundEnabled !== value) throw invalid();
+    const effective = await refreshDestination(identity, signal, after);
+    return { saved: value, effective, status: receipt.status, overridden: receipt.status === "okOverridden" || effective.soundEnabled !== value,
+      runtimeApplied: effective.ownerState === "active" };
+  } catch (cause) {
+    if ((cause as { code?: string })?.code === "account_changed" || signal.aborted) throw cause;
+    throw failure("write_readback", "应用快照音效已获写入回执，但保存或生效结果未确认。", cause);
   }
 }

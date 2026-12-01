@@ -32,7 +32,7 @@
 }
 
 .nav-rail-avatar.has-identity {
-  background: #5470d6;
+  background: #10a37f;
 }
 
 .nav-rail-avatar.large {
@@ -44,16 +44,17 @@
 .nav-rail-popover {
   position: fixed;
   inset: auto;
-  width: 242px;
+  width: 246px;
   max-height: calc(100vh - 16px);
   overflow-y: auto;
   margin: 0;
   padding: 6px;
   border: 1px solid var(--border-default);
-  border-radius: 10px;
+  border-radius: 14px;
   color: var(--text-primary);
   background: var(--bg-tertiary);
   box-shadow: var(--shadow-lg);
+  animation: popoverFadeIn 0.14s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 .nav-rail-popover::backdrop {
@@ -124,13 +125,17 @@
   color: var(--text-tertiary);
   background: transparent;
   cursor: pointer;
-  opacity: 0.65;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.12s ease, background-color 0.12s ease, color 0.12s ease;
 }
 
 .nav-rail-explore-row:hover .nav-rail-pin-btn,
+.nav-rail-explore-row:focus-within .nav-rail-pin-btn,
 .nav-rail-pin-btn:focus-visible,
 .nav-rail-pin-btn.pinned {
   opacity: 1;
+  pointer-events: auto;
 }
 
 .nav-rail-pin-btn:hover,
@@ -141,7 +146,12 @@
 }
 
 .nav-rail-pin-btn.pinned {
-  color: var(--accent-blue, var(--text-primary));
+  color: var(--text-secondary);
+}
+
+.nav-rail-menu-item.danger:hover,
+.nav-rail-menu-item.danger:focus-visible {
+  color: var(--accent-red);
 }
 
 .nav-rail-menu-item > span:first-of-type {

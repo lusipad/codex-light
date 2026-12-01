@@ -32,6 +32,7 @@ const EXPECTED_26_SLUGS = [
   "keyboard-shortcuts",
   "notifications",
   "plugins-settings",
+  "mcp-settings",
   "hooks-settings",
   "connections",
   "git-settings",
@@ -57,8 +58,8 @@ for (const slug of EXPECTED_26_SLUGS) {
   );
 }
 
-// ST02: 旧 providers-models 仅保留路由别名，不应继续显示无官方依据的导航入口
-for (const slug of EXPECTED_26_SLUGS.filter(slug => slug !== "providers-models" && slug !== "experimental")) {
+// ST02: 旧 providers-models 与重定向别名 mcp-settings 不应在侧栏单独显示
+for (const slug of EXPECTED_26_SLUGS.filter(slug => slug !== "providers-models" && slug !== "experimental" && slug !== "mcp-settings")) {
   assert.ok(
     viewSource.includes(`slug: "${slug}"`),
     `SettingsView.tsx SETTINGS_NAV_GROUPS must define slug: "${slug}"`
@@ -66,7 +67,11 @@ for (const slug of EXPECTED_26_SLUGS.filter(slug => slug !== "providers-models" 
 }
 
 assert.ok(!viewSource.includes('slug: "providers-models"'), 'unsupported providers page must not be in navigation');
+assert.ok(!viewSource.includes('slug: "mcp-settings"'), 'mcp-settings redirects to plugins-settings?tab=mcps when plugins-settings is visible');
 assert.ok(viewSource.includes('initialSection === "providers-models" ? "agent" : initialSection'), 'legacy entry routes to agent');
+assert.ok(viewSource.includes('initialSection === "mcp-settings" ? "plugins-settings"'), 'mcp-settings redirects to plugins-settings');
+assert.ok(viewSource.includes("<RemoteConnectionsSettings"), 'connections section mounts RemoteConnectionsSettings');
+assert.ok(!viewSource.includes("<McpSettings"), 'connections section must not mount McpSettings');
 
 // ST03: 检查 config.ts 中的核心协议 RPC 封装
 assert.ok(
