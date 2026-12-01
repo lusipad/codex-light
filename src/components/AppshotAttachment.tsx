@@ -1,10 +1,15 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { createPortal } from "react-dom";
-import { Download, Minus, Plus, ChevronLeft, ChevronRight, X } from "lucide-react";
-import { savePreviewImageBytes } from "../imageSave";
+import { X } from "lucide-react";
 import type { AppshotContext } from "../appshotContext";
 import { base64ToBytes, getMetadata, readFileBase64 } from "../fsClient";
+import {
+  ImageLightbox,
+  dispatchImagePreviewZoom,
+  type ImagePreviewZoomCommand,
+} from "./ImageLightbox";
 import "./AppshotAttachment.css";
+
+export { dispatchImagePreviewZoom, type ImagePreviewZoomCommand };
 
 const MAX_IMAGE_BYTES = 25 * 1024 * 1024;
 const imageData = (value?: string | null) => value && /^data:image\/(?:png|jpeg);base64,[a-z\d+/]+=*$/i.test(value) ? value : null;
@@ -77,169 +82,6 @@ function useImageSource(context: Pick<AppshotContext, "imageDataUrl" | "imagePat
   };
 }
 
-export type ImagePreviewZoomCommand = { type: "step-zoom"; delta: number } | { type: "reset-zoom" };
-let previewZoomHandler: ((command: ImagePreviewZoomCommand) => void) | null = null;
-export function dispatchImagePreviewZoom(command: ImagePreviewZoomCommand): boolean {
-  if (!previewZoomHandler) return false;
-  previewZoomHandler(command);
-  return true;
-}
-const ZOOM_RAMP = [25, 33, 50, 67, 75, 80, 90, 100, 110, 125, 150, 175, 200, 250, 300, 400, 500];
-
-function AppshotPreview({ id, title, src, text, trigger, onClose, onImageError, onPrevious, onNext, imageDraggable = false }: {
-  id: string; title: string; src: string; text: string; trigger: React.RefObject<HTMLDivElement | null>; onClose: () => void;
-  onImageError?: () => void; onPrevious?: () => void; onNext?: () => void; imageDraggable?: boolean;
-}) {
-  const [showText, setShowText] = useState(false);
-  const [natural, setNatural] = useState<{ src: string; width: number; height: number } | null>(null);
-  const [viewportSize, setViewportSize] = useState({ width: 0, height: 0 });
-  const [explicitZoom, setExplicitZoom] = useState<number | null>(null);
-  const [download, setDownload] = useState({ busy: false, error: false });
-  const dialog = useRef<HTMLDivElement>(null), close = useRef<HTMLButtonElement>(null), viewport = useRef<HTMLDivElement>(null);
-  const pointers = useRef(new Map<number, { x: number; y: number }>());
-  const gesture = useRef<{ x: number; y: number; left: number; top: number; distance?: number; zoom?: number } | null>(null);
-  const animationFrame = useRef<number | null>(null), downloadEpoch = useRef(0), saving = useRef(false), mounted = useRef(false);
-  const hasText = text.trim().length > 0;
-  const dimensions = natural?.src === src ? natural : null;
-  const fit = dimensions && viewportSize.width > 0 && viewportSize.height > 0
-    ? Math.min(1, viewportSize.width / dimensions.width, viewportSize.height / dimensions.height) * 100 : null;
-  const zoom = explicitZoom ?? fit;
-  const ramp = [...ZOOM_RAMP, ...(fit == null || ZOOM_RAMP.includes(fit) ? [] : [fit])].sort((a, b) => a - b);
-  const minimum = ramp[0], maximum = ramp[ramp.length - 1];
-  const zoomAt = (next: number, point?: { x: number; y: number }) => {
-    if (zoom == null || !viewport.current) return;
-    const area = viewport.current, rect = area.getBoundingClientRect();
-    const x = point ? point.x - rect.left : rect.width / 2, y = point ? point.y - rect.top : rect.height / 2;
-    const ratio = Math.max(minimum, Math.min(maximum, next)) / zoom;
-    const left = (area.scrollLeft + x) * ratio - x, top = (area.scrollTop + y) * ratio - y;
-    setExplicitZoom(Math.max(minimum, Math.min(maximum, next)));
-    if (animationFrame.current != null) cancelAnimationFrame(animationFrame.current);
-    animationFrame.current = requestAnimationFrame(() => { animationFrame.current = null; if (viewport.current === area) { area.scrollLeft = left; area.scrollTop = top; } });
-  };
-  const reset = () => { setExplicitZoom(null); if (viewport.current) { viewport.current.scrollLeft = 0; viewport.current.scrollTop = 0; } };
-  const step = (direction: number) => {
-    if (zoom == null) return;
-    const next = direction > 0 ? ramp.find(value => value > zoom) : [...ramp].reverse().find(value => value < zoom);
-    if (next != null) zoomAt(next);
-  };
-  const zoomConsumer = useRef<(command: ImagePreviewZoomCommand) => void>(() => {});
-  zoomConsumer.current = command => { if (showText) return; if (command.type === "reset-zoom") reset(); else step(command.delta); };
-  useEffect(() => {
-    const previous = previewZoomHandler, handler = (command: ImagePreviewZoomCommand) => zoomConsumer.current(command);
-    previewZoomHandler = handler;
-    return () => { if (previewZoomHandler === handler) previewZoomHandler = previous; };
-  }, []);
-  useEffect(() => {
-    mounted.current = true;
-    return () => { mounted.current = false; downloadEpoch.current++; if (animationFrame.current != null) cancelAnimationFrame(animationFrame.current); };
-  }, []);
-  useEffect(() => {
-    downloadEpoch.current++; saving.current = false; setDownload({ busy: false, error: false }); setExplicitZoom(null); setShowText(false);
-  }, [src]);
-  useEffect(() => {
-    const original = trigger.current;
-    close.current?.focus();
-    const containFocus = (event: FocusEvent) => {
-      if (document.hasFocus() && event.target instanceof Node && !dialog.current?.contains(event.target)) close.current?.focus();
-    };
-    document.addEventListener("focusin", containFocus);
-    return () => {
-      document.removeEventListener("focusin", containFocus);
-      if (document.hasFocus() && original?.isConnected && original.getAttribute("data-appshot-id") === id) original.focus({ preventScroll: true });
-    };
-  }, [id, trigger]);
-  useEffect(() => {
-    const area = viewport.current;
-    if (!area) return;
-    const measure = () => { const rect = area.getBoundingClientRect(); setViewportSize({ width: rect.width, height: rect.height }); };
-    measure();
-    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
-    observer?.observe(area); window.addEventListener("resize", measure);
-    return () => { observer?.disconnect(); window.removeEventListener("resize", measure); };
-  }, []);
-  useEffect(() => {
-    const area = viewport.current;
-    if (!area || showText) return;
-    const wheel = (event: WheelEvent) => {
-      if (!event.ctrlKey || zoom == null) return;
-      event.preventDefault(); event.stopPropagation();
-      const delta = event.deltaMode === 1 ? 16 * event.deltaY : event.deltaMode === 2 ? 800 * event.deltaY : event.deltaY;
-      zoomAt(zoom * Math.exp(-delta / 200), { x: event.clientX, y: event.clientY });
-    };
-    area.addEventListener("wheel", wheel, { passive: false });
-    return () => { area.removeEventListener("wheel", wheel); };
-  }, [src, showText, zoom, fit]);
-  useEffect(() => () => {
-    for (const pointer of pointers.current.keys()) if (viewport.current?.hasPointerCapture?.(pointer)) viewport.current.releasePointerCapture(pointer);
-    pointers.current.clear(); gesture.current = null;
-  }, [src, showText]);
-  const downloadImage = async () => {
-    if (saving.current || !dimensions || !/^(?:data:image\/(?:png|jpeg|gif|webp|avif);base64,|blob:)/i.test(src)) return;
-    saving.current = true; const epoch = ++downloadEpoch.current; setDownload({ busy: true, error: false });
-    try { await savePreviewImageBytes(src); }
-    catch { if (mounted.current && downloadEpoch.current === epoch) setDownload({ busy: false, error: true }); return; }
-    finally { if (downloadEpoch.current === epoch) saving.current = false; }
-    if (mounted.current && downloadEpoch.current === epoch) setDownload({ busy: false, error: false });
-  };
-  const releasePointer = (event: React.PointerEvent<HTMLDivElement>) => {
-    pointers.current.delete(event.pointerId);
-    if (event.currentTarget.hasPointerCapture?.(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
-    const remaining = [...pointers.current.values()][0];
-    gesture.current = remaining && viewport.current ? { ...remaining, left: viewport.current.scrollLeft, top: viewport.current.scrollTop } : null;
-  };
-  return createPortal(<div className="appshot-preview-backdrop"><div ref={dialog} role="dialog" aria-modal="true" aria-label={title} className="appshot-preview"
-    onPointerDown={event => { if (event.target === event.currentTarget) onClose(); }} onKeyDown={event => {
-    if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
-    if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); onClose(); }
-    if (!event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
-      if (event.key === "ArrowLeft" && onPrevious) { event.preventDefault(); event.stopPropagation(); onPrevious(); }
-      if (event.key === "ArrowRight" && onNext) { event.preventDefault(); event.stopPropagation(); onNext(); }
-    }
-    if (event.key !== "Tab") return;
-    const buttons = [...(dialog.current?.querySelectorAll<HTMLButtonElement>("button:not(:disabled)") ?? [])];
-    const first = buttons[0], last = buttons.at(-1);
-    if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
-    if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
-  }}>
-    <div className="appshot-preview-toolbar">
-      {hasText && <button type="button" aria-pressed={showText} aria-label={showText ? "显示屏幕截图" : "显示无障碍文本"} onClick={() => setShowText(value => !value)}>查看文本</button>}
-      <button type="button" aria-label="下载图片" disabled={download.busy || !dimensions} onClick={() => void downloadImage()}><Download size={18} aria-hidden="true" /></button>
-      <button ref={close} type="button" aria-label="关闭图片预览" onClick={onClose}><X size={18} aria-hidden="true" /></button>
-    </div>
-    {onPrevious && <button className="appshot-preview-previous" type="button" aria-label="上一张图像" onClick={onPrevious}><ChevronLeft size={18} aria-hidden="true" /></button>}
-    {onNext && <button className="appshot-preview-next" type="button" aria-label="下一张图像" onClick={onNext}><ChevronRight size={18} aria-hidden="true" /></button>}
-    <div ref={viewport} className={"appshot-preview-viewport" + (showText ? " appshot-preview-text-mode" : "")}
-      onPointerDown={event => { if (event.target === event.currentTarget) onClose(); }}
-      onPointerDownCapture={event => {
-        if (showText || event.pointerType !== "touch") return;
-        event.currentTarget.setPointerCapture?.(event.pointerId);
-        pointers.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
-        const points = [...pointers.current.values()];
-        gesture.current = { x: event.clientX, y: event.clientY, left: event.currentTarget.scrollLeft, top: event.currentTarget.scrollTop,
-          ...(points.length === 2 && zoom != null ? { distance: Math.hypot(points[0].x - points[1].x, points[0].y - points[1].y), zoom } : {}) };
-      }} onPointerMoveCapture={event => {
-        if (showText || event.pointerType !== "touch" || !pointers.current.has(event.pointerId) || !gesture.current) return;
-        event.preventDefault(); event.stopPropagation(); pointers.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
-        const points = [...pointers.current.values()], start = gesture.current;
-        if (points.length >= 2 && start.distance && start.zoom) zoomAt(start.zoom * Math.hypot(points[0].x - points[1].x, points[0].y - points[1].y) / start.distance,
-          { x: (points[0].x + points[1].x) / 2, y: (points[0].y + points[1].y) / 2 });
-        else { event.currentTarget.scrollLeft = start.left - (event.clientX - start.x); event.currentTarget.scrollTop = start.top - (event.clientY - start.y); }
-      }} onPointerUpCapture={releasePointer} onPointerCancelCapture={releasePointer}>
-      {showText && hasText ? <div className="appshot-text-preview" onPointerDown={event => event.stopPropagation()}><div className="appshot-text-heading">纯文本</div>
-        <div className="appshot-text-body"><pre>{text.trim()}</pre></div>
-      </div> : <img className="appshot-preview-image" src={src} alt={title} draggable={imageDraggable}
-        style={dimensions && zoom != null ? { width: dimensions.width * zoom / 100, height: dimensions.height * zoom / 100 } : undefined}
-        onPointerDown={event => event.stopPropagation()}
-        onLoad={event => { const image = event.currentTarget; if (image.naturalWidth > 0 && image.naturalHeight > 0) setNatural({ src, width: image.naturalWidth, height: image.naturalHeight }); }}
-        onError={() => { onImageError?.(); onClose(); }} />}
-    </div>
-    {!showText && <div className="appshot-preview-zoom"><button type="button" aria-label="缩小图片" disabled={zoom == null || zoom <= minimum} onClick={() => step(-1)}><Minus size={18} aria-hidden="true" /></button>
-      <span>{zoom == null ? "—" : Math.round(zoom) + "%"}</span>
-      <button type="button" aria-label="放大图片" disabled={zoom == null || zoom >= maximum} onClick={() => step(1)}><Plus size={18} aria-hidden="true" /></button></div>}
-    {download.error && <div className="appshot-preview-error" role="alert">无法保存图片</div>}
-  </div></div>, document.body);
-}
-
 export function AppshotAttachment({ id, context, pending = false, handoffHeightReady, variant = "composer", onRemove }: {
   id: string; context: AppshotContext | null; pending?: boolean; handoffHeightReady?: boolean; variant?: "composer" | "thread"; onRemove?: () => void;
 }) {
@@ -299,7 +141,7 @@ export function AppshotAttachment({ id, context, pending = false, handoffHeightR
         {!pending && error && <span className="appshot-image-error" role="status">无法加载快照图片</span>}
       </div>
     </div>
-    {opened === id && previewable && src && <AppshotPreview key={id} id={id} title={title} src={src} text={context?.axTree ?? ""} trigger={trigger} onClose={() => setOpened(null)} onImageError={onError} />}
+    {opened === id && previewable && src && <ImageLightbox key={id} id={id} title={title} src={src} text={context?.axTree ?? ""} trigger={trigger} onClose={() => setOpened(null)} onImageError={onError} />}
   </>;
 }
 
@@ -317,7 +159,7 @@ function UserImageAttachment({ source, id, open, onOpenChange, onUnavailable, on
       if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
       if (event.key === "Enter" || event.key === " ") { event.preventDefault(); onOpenChange(true); }
     }}><img src={src} alt="用户附件" referrerPolicy="no-referrer" onError={onError} /></div>
-    {open && <AppshotPreview key={source} id={id} title="用户附件" src={src} text="" trigger={trigger} onClose={() => onOpenChange(false)} onImageError={onError} onPrevious={onPrevious} onNext={onNext} imageDraggable />}</>;
+    {open && <ImageLightbox key={source} id={id} title="用户附件" src={src} text="" trigger={trigger} onClose={() => onOpenChange(false)} onImageError={onError} onPrevious={onPrevious} onNext={onNext} imageDraggable />}</>;
 }
 
 export function UserImageAttachments({ sources, id }: { sources: string[]; id: string }) {

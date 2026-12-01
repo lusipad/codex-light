@@ -2,15 +2,15 @@
    Scoped with `div.command-exec-card` to override legacy styles.css rules. */
 
 div.command-exec-card {
-  --cmd-surface: rgba(255, 255, 255, 0.03);
+  --cmd-surface: rgba(255, 255, 255, 0.028);
   --cmd-shell-bar-bg: rgba(255, 255, 255, 0.025);
   --cmd-cmd-bg: rgba(255, 255, 255, 0.015);
   --cmd-bg: var(--bg-main, #181818);
-  --cmd-border: rgba(255, 255, 255, 0.11);
-  --cmd-divider: rgba(255, 255, 255, 0.08);
+  --cmd-border: rgba(255, 255, 255, 0.09);
+  --cmd-divider: rgba(255, 255, 255, 0.07);
   --cmd-text-primary: var(--text-primary, #ffffff);
   --cmd-text-secondary: rgba(255, 255, 255, 0.65);
-  --cmd-text-tertiary: rgba(255, 255, 255, 0.52);
+  --cmd-text-tertiary: rgba(255, 255, 255, 0.5);
   --agent-activity-summary-color: var(--cmd-text-tertiary);
   --cmd-output-fg: rgba(255, 255, 255, 0.78);
   --cmd-hover: rgba(255, 255, 255, 0.07);
@@ -27,23 +27,23 @@ div.command-exec-card {
   overflow: visible;
   color: var(--cmd-text-primary);
   font-family: var(--font-sans);
-  font-size: var(--text-sm, 13px);
+  font-size: calc(14px * var(--font-ui-scale, 1));
   margin: 2px 0;
 }
 
 [data-theme="light"] div.command-exec-card {
-  --cmd-surface: rgba(26, 28, 31, 0.028);
-  --cmd-shell-bar-bg: rgba(26, 28, 31, 0.025);
-  --cmd-cmd-bg: rgba(26, 28, 31, 0.018);
-  --cmd-bg: var(--bg-main, #ffffff);
-  --cmd-border: rgba(26, 28, 31, 0.12);
-  --cmd-divider: rgba(26, 28, 31, 0.08);
+  --cmd-surface: #f8f8f9;
+  --cmd-shell-bar-bg: #f4f4f6;
+  --cmd-cmd-bg: #ffffff;
+  --cmd-bg: #ffffff;
+  --cmd-border: rgba(26, 28, 31, 0.095);
+  --cmd-divider: rgba(26, 28, 31, 0.07);
   --cmd-text-primary: #1a1c1f;
-  --cmd-text-secondary: rgba(26, 28, 31, 0.62);
-  --cmd-text-tertiary: rgba(26, 28, 31, 0.52);
+  --cmd-text-secondary: rgba(26, 28, 31, 0.65);
+  --cmd-text-tertiary: rgba(26, 28, 31, 0.5);
   --agent-activity-summary-color: var(--cmd-text-tertiary);
-  --cmd-output-fg: rgba(26, 28, 31, 0.8);
-  --cmd-hover: rgba(26, 28, 31, 0.06);
+  --cmd-output-fg: rgba(26, 28, 31, 0.84);
+  --cmd-hover: rgba(26, 28, 31, 0.055);
   --cmd-accent: var(--accent-blue, #0285ff);
   --cmd-success: #008635;
   --cmd-danger: #ba2623;
@@ -62,11 +62,12 @@ div.command-exec-card .command-exec-header {
   min-height: 24px;
   padding: 2px 0;
   border: 0;
-  border-radius: 4px;
+  border-radius: 6px;
   background: transparent;
   color: var(--agent-activity-summary-color);
   font-family: var(--font-sans);
-  font-size: var(--text-sm, 13px);
+  font-size: calc(14px * var(--font-ui-scale, 1));
+  font-weight: 430;
   line-height: 1.45;
   text-align: start;
   cursor: pointer;
@@ -166,8 +167,57 @@ div.command-exec-card .command-exec-details {
   margin-top: 6px;
   background: var(--cmd-surface);
   border: 1px solid var(--cmd-border);
-  border-radius: 10px;
+  border-radius: 12px;
   overflow: hidden;
+}
+
+div.command-exec-card .command-exec-live-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 9999px;
+  background: color-mix(in srgb, var(--cmd-accent) 14%, transparent);
+  color: var(--cmd-accent);
+  font-size: calc(11px * var(--font-ui-scale, 1));
+  font-weight: 500;
+}
+
+div.command-exec-card .command-exec-interactions {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 6px 10px;
+  border-top: 1px solid var(--cmd-divider);
+  background: var(--cmd-shell-bar-bg);
+}
+
+div.command-exec-card .command-exec-interaction-header {
+  font-family: var(--font-sans);
+  font-size: calc(11px * var(--font-ui-scale, 1));
+  font-weight: 500;
+  color: var(--cmd-text-tertiary);
+}
+
+div.command-exec-card .command-exec-interaction-line {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  font-family: var(--font-mono);
+  font-size: var(--font-code-size);
+  line-height: 1.5;
+  color: var(--cmd-text-primary);
+}
+
+div.command-exec-card .command-exec-interaction-prompt {
+  flex-shrink: 0;
+  color: var(--cmd-accent);
+  user-select: none;
+}
+
+div.command-exec-card .command-exec-interaction-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-family: inherit;
 }
 
 div.command-exec-card .command-exec-shell-bar {
@@ -342,7 +392,7 @@ div.command-exec-card.command-activity-row {
   border-radius: 0;
   overflow: visible;
   font-family: var(--font-sans);
-  font-size: var(--text-sm, 13px);
+  font-size: calc(14px * var(--font-ui-scale, 1));
   margin: 2px 0;
 }
 

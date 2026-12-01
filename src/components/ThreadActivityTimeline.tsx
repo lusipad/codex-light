@@ -1,4 +1,4 @@
-import React, { useEffect, useId, useMemo, useState } from "react";
+import React, { useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   classifyCommandHeuristic,
   expandCommandItem,
@@ -8,7 +8,14 @@ import {
 import { extractTextFromItem } from "../threadText";
 import type { TurnData, TurnItem } from "../types";
 import { ChevronRightIcon } from "./Icons";
+import {
+  MultiAgentActionItem,
+  SubagentActivityGroup,
+  SubagentActivityRow,
+  type SubagentLookupMap,
+} from "./SubagentActivityItems";
 import "./ThreadActivityTimeline.css";
+import "./OutputActivityCards.css";
 
 export const THREAD_TIMELINE_REVEAL_EVENT = "codex:timeline-reveal-item";
 
@@ -30,6 +37,12 @@ export interface IndexedTurnItem {
 export type ActivityTimelineUnit =
   | {
       kind: "activity-group";
+      key: string;
+      items: IndexedTurnItem[];
+      isRunning: boolean;
+    }
+  | {
+      kind: "subagent-group";
       key: string;
       items: IndexedTurnItem[];
       isRunning: boolean;
@@ -65,6 +78,7 @@ export interface TurnTimelinePartition {
   collapsedUnits: ActivityTimelineUnit[];
   visibleUnits: ActivityTimelineUnit[];
   disclosureLabel: string;
+  stoppedLabel?: string | null;
 }
 
 export interface ThreadActivityTimelineProps {
@@ -79,6 +93,14 @@ export interface ThreadActivityTimelineProps {
   isPendingApproval?: (item: TurnItem) => boolean;
   /** Detail visibility mode aligned with Official 26.1120 (`commands` default vs `prose`). */
   detailMode?: "commands" | "prose";
+  /** Prevent auto-collapsing the turn activity rail while subagents in this turn are active. */
+  hasActiveSubagents?: boolean;
+  /** Prevent auto-collapsing the turn activity rail while any subagent has a pending approval. */
+  hasPendingSubagentApproval?: boolean;
+  /** Optional subagent navigation & enrichment props passed to MultiAgentActionItem / SubagentActivityRow / SubagentActivityGroup. */
+  onOpenSubagent?: (threadId: string, displayName?: string) => void;
+  subagentLookup?: SubagentLookupMap;
+  parentModel?: string | null;
 }
 
 const IGNORED_TYPES = new Set(["userMessage", "user", "patchAutoReviewDenial"]);
@@ -105,6 +127,8 @@ const GROUPABLE_TYPES = new Set([
 
 const ASSISTANT_MESSAGE_TYPES = new Set(["agentMessage", "assistantMessage", "assistant"]);
 
+const SUBAGENT_TYPES = new Set(["collabAgentToolCall", "subAgentActivity"]);
+
 const STANDALONE_NON_MESSAGE_TYPES = new Set([
   "plan",
   "imageView",
@@ -119,6 +143,9 @@ const STANDALONE_NON_MESSAGE_TYPES = new Set([
   "sleep",
 ]);
 
+/** Standalone items that remain persistent outside the `用时 {time} ▸` collapsed work disclosure (Official `lAsD`). */
+const PERSISTENT_STANDALONE_TYPES = new Set(["plan"]);
+
 function truncateText(text: string, maxLength: number): string {
   const clean = text.replace(/\s+/g, " ").trim();
   if (clean.length <= maxLength) return clean;
@@ -130,6 +157,23 @@ function isItemInProgress(item: TurnItem, turnStatus?: string): boolean {
     return false;
   }
   return item.status === "inProgress" || item.status === "running";
+}
+
+function isSubagentItemInProgress(item: TurnItem, turnStatus?: string): boolean {
+  if (turnStatus === "interrupted" || turnStatus === "cancelled" || turnStatus === "aborted") {
+    return false;
+  }
+  if (isItemInProgress(item, turnStatus)) return true;
+  if (item.type === "subAgentActivity") {
+    return item.kind === "started" || item.displayStatus === "active";
+  }
+  if (item.type === "collabAgentToolCall" && item.agentsStates && typeof item.agentsStates === "object") {
+    return Object.values(item.agentsStates).some((state: any) => {
+      const st = state?.status;
+      return st === "running" || st === "pendingInit";
+    });
+  }
+  return false;
 }
 
 function hasMeaningfulReasoningText(item: TurnItem): boolean {
@@ -183,6 +227,7 @@ export function buildActivityUnits(
 ): ActivityTimelineUnit[] {
   const units: ActivityTimelineUnit[] = [];
   let pendingGroup: IndexedTurnItem[] = [];
+  let pendingSubagents: IndexedTurnItem[] = [];
 
   const flushGroup = () => {
     if (pendingGroup.length === 0) return;
@@ -204,6 +249,32 @@ export function buildActivityUnits(
     pendingGroup = [];
   };
 
+  const flushSubagents = () => {
+    if (pendingSubagents.length === 0) return;
+    if (pendingSubagents.length === 1) {
+      const only = pendingSubagents[0];
+      units.push({
+        kind: "standalone",
+        key: only.item.id || `item-${only.index}`,
+        item: only.item,
+        index: only.index,
+        isAssistantMessage: false,
+      });
+    } else {
+      const first = pendingSubagents[0];
+      const isRunning = pendingSubagents.some(({ item }) =>
+        isSubagentItemInProgress(item, options?.turnStatus)
+      );
+      units.push({
+        kind: "subagent-group",
+        key: `subagent-group-${first.item.id || first.index}`,
+        items: pendingSubagents,
+        isRunning,
+      });
+    }
+    pendingSubagents = [];
+  };
+
   for (let index = 0; index < items.length; index += 1) {
     const item = items[index];
     const hasPendingApproval = Boolean(options?.isPendingApproval?.(item));
@@ -211,11 +282,18 @@ export function buildActivityUnits(
 
     if (category === "ignore") continue;
     if (category === "groupable") {
+      flushSubagents();
       pendingGroup.push({ item, index });
       continue;
     }
 
     flushGroup();
+    if (!hasPendingApproval && SUBAGENT_TYPES.has(item.type)) {
+      pendingSubagents.push({ item, index });
+      continue;
+    }
+
+    flushSubagents();
     units.push({
       kind: "standalone",
       key: item.id || `item-${index}`,
@@ -226,29 +304,182 @@ export function buildActivityUnits(
   }
 
   flushGroup();
+  flushSubagents();
   return units;
 }
 
 /**
- * Formats duration in Official zh-CN wording for `用时 {time}` (e.g. `8 秒`, `1 分 12 秒`).
+ * Formats duration in Official 26.1120 compact elapsed wording (`12s`, `1m 15s`, `1h 2m`)
+ * matching official `用时 12s` / `你已停止，已用时 12s` / `已思考 12s`.
  */
-export function formatWorkedDuration(durationMs?: number | null): string | null {
+export function formatCompactElapsed(durationMs?: number | null): string | null {
   if (durationMs == null || !Number.isFinite(durationMs) || durationMs <= 0) return null;
   const totalSeconds = durationMs < 1000 ? 1 : Math.floor(durationMs / 1000);
   if (totalSeconds < 60) {
-    return `${totalSeconds} 秒`;
+    return `${totalSeconds}s`;
   }
   const hours = Math.floor(totalSeconds / 3600);
   const minutes = Math.floor((totalSeconds % 3600) / 60);
   const seconds = totalSeconds % 60;
   if (hours > 0) {
-    const parts = [`${hours} 小时`];
-    if (minutes > 0) parts.push(`${minutes} 分`);
-    if (seconds > 0) parts.push(`${seconds} 秒`);
+    const parts = [`${hours}h`];
+    if (minutes > 0) parts.push(`${minutes}m`);
+    if (seconds > 0) parts.push(`${seconds}s`);
     return parts.join(" ");
   }
-  return seconds > 0 ? `${minutes} 分 ${seconds} 秒` : `${minutes} 分钟`;
+  return seconds > 0 ? `${minutes}m ${seconds}s` : `${minutes}m`;
 }
+
+/**
+ * Formats duration in Official 26.1120 zh-CN wording for `用时 {time}` (e.g. `12s`, `1m 15s`).
+ */
+export const formatWorkedDuration = formatCompactElapsed;
+
+/**
+ * Official 26.1120 `localConversation.userStopped` / `userStoppedAfter` wording.
+ */
+export function formatInterruptedTurnLabel(durationMs?: number | null): string {
+  const worked = formatCompactElapsed(durationMs);
+  return worked ? `你已停止，已用时 ${worked}` : "你已停止";
+}
+
+/**
+ * Extracts the latest Markdown bold heading (`**Title**`) from streaming reasoning text,
+ * matching Official 26.1120 `toTV` streaming title extraction.
+ */
+export function extractReasoningHeading(text: string): string | null {
+  if (!text) return null;
+  let match: RegExpExecArray | null;
+  let lastHeading: string | null = null;
+  const headingRe = /\*\*([^*\n]{2,120})\*\*/g;
+  while ((match = headingRe.exec(text)) !== null) {
+    const candidate = match[1].trim();
+    if (candidate) lastHeading = candidate;
+  }
+  return lastHeading;
+}
+
+/**
+ * Official 26.1120 `reasoningItem.thinking` / `thoughtWithElapsed` / `thought` label.
+ */
+export function formatReasoningLabel(options: {
+  isThinking?: boolean;
+  durationMs?: number | null;
+  title?: string | null;
+}): string {
+  if (options.isThinking) {
+    const cleanTitle = options.title?.trim();
+    return cleanTitle || "正在思考";
+  }
+  const elapsed = formatCompactElapsed(options.durationMs);
+  return elapsed ? `已思考 ${elapsed}` : "已完成思考";
+}
+
+export interface ReasoningActivityBlockProps {
+  text: string;
+  isThinking?: boolean;
+  durationMs?: number | null;
+  defaultExpanded?: boolean;
+  renderContent?: (text: string) => React.ReactNode;
+}
+
+/**
+ * Official 26.1120 borderless Reasoning/Thinking block (`toTV`):
+ * - Streaming: shows active heading/shimmer + `max-h: 140px` fade preview auto-scrolled to bottom.
+ * - Completed: shows `已思考 {elapsed}` / `已完成思考`, borderless toggle expand.
+ */
+export const ReasoningActivityBlock: React.FC<ReasoningActivityBlockProps> = ({
+  text,
+  isThinking = false,
+  durationMs,
+  defaultExpanded = false,
+  renderContent,
+}) => {
+  const [expanded, setExpanded] = useState(defaultExpanded);
+  const bodyId = useId();
+  const previewRef = useRef<HTMLDivElement | null>(null);
+  const trimmed = text.trim();
+  const streamingHeading = isThinking ? extractReasoningHeading(trimmed) : null;
+  const label = formatReasoningLabel({
+    isThinking,
+    durationMs,
+    title: streamingHeading,
+  });
+
+  useEffect(() => {
+    if (isThinking && previewRef.current) {
+      previewRef.current.scrollTop = previewRef.current.scrollHeight;
+    }
+  }, [isThinking, trimmed]);
+
+  if (!isThinking && !trimmed) {
+    return null;
+  }
+
+  const showStreamingPreview = isThinking && trimmed.length > 0 && !expanded;
+  const showExpandedBody = expanded && trimmed.length > 0;
+  const canToggle = trimmed.length > 0;
+
+  return (
+    <div
+      className="reasoning-activity-block"
+      data-reasoning-block="true"
+      data-reasoning-streaming={isThinking ? "true" : "false"}
+      data-expanded={expanded ? "true" : "false"}
+    >
+      <button
+        type="button"
+        className="reasoning-activity-trigger"
+        data-reasoning-toggle="true"
+        aria-expanded={expanded}
+        aria-controls={canToggle ? bodyId : undefined}
+        disabled={!canToggle}
+        onClick={() => {
+          if (canToggle) setExpanded((prev) => !prev);
+        }}
+      >
+        <span
+          className={`reasoning-activity-label${isThinking ? " activity-shimmer" : ""}`}
+        >
+          {label}
+        </span>
+        {canToggle && (
+          <span
+            className={`reasoning-activity-chevron${expanded ? " expanded" : ""}`}
+            aria-hidden="true"
+          >
+            <ChevronRightIcon size={12} />
+          </span>
+        )}
+      </button>
+
+      {showStreamingPreview && (
+        <div
+          id={bodyId}
+          ref={previewRef}
+          className="reasoning-activity-body is-streaming-preview"
+          data-reasoning-streaming-preview="true"
+        >
+          {renderContent ? (
+            renderContent(trimmed)
+          ) : (
+            <div className="reasoning-activity-prose">{trimmed}</div>
+          )}
+        </div>
+      )}
+
+      {showExpandedBody && (
+        <div id={bodyId} className="reasoning-activity-body" data-reasoning-body="true">
+          {renderContent ? (
+            renderContent(trimmed)
+          ) : (
+            <div className="reasoning-activity-prose">{trimmed}</div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+};
 
 /**
  * Pure zh-CN assistant turn status badge aligned with Official 26.1120 (no bilingual parentheses).
@@ -508,9 +739,11 @@ export function summarizeActivityGroup(
   }
 
   if (counts.thoughts > 0) {
-    const worked = formatWorkedDuration(options?.durationMs);
     return {
-      label: worked ? `用时 ${worked}` : "已思考",
+      label: formatReasoningLabel({
+        isThinking: false,
+        durationMs: options?.durationMs,
+      }),
       isRunning: false,
       counts,
     };
@@ -547,6 +780,8 @@ export function partitionTurnTimeline(
     isStreaming?: boolean;
     isPendingApproval?: (item: TurnItem) => boolean;
     detailMode?: "commands" | "prose";
+    hasActiveSubagents?: boolean;
+    hasPendingSubagentApproval?: boolean;
   }
 ): TurnTimelinePartition {
   const units = buildActivityUnits(turn.items ?? [], {
@@ -559,9 +794,11 @@ export function partitionTurnTimeline(
   const isTurnInProgress =
     Boolean(options?.isStreaming) || turn.status === "running" || turn.status === "inProgress";
 
-  const hasPendingApproval = units.some(
-    (unit) => unit.kind === "standalone" && Boolean(options?.isPendingApproval?.(unit.item))
-  );
+  const hasPendingApproval =
+    Boolean(options?.hasPendingSubagentApproval) ||
+    units.some(
+      (unit) => unit.kind === "standalone" && Boolean(options?.isPendingApproval?.(unit.item))
+    );
 
   // Locate final non-empty assistant answer
   let lastFinalAnswerIndex = -1;
@@ -577,19 +814,55 @@ export function partitionTurnTimeline(
     }
   }
 
-  const preFinalHasRunning =
-    lastFinalAnswerIndex > 0 &&
-    units
-      .slice(0, lastFinalAnswerIndex)
-      .some((unit) => unit.kind === "activity-group" && unit.isRunning);
+  const preFinalUnits = lastFinalAnswerIndex > 0 ? units.slice(0, lastFinalAnswerIndex) : [];
+  const collapsiblePreFinal: ActivityTimelineUnit[] = [];
+  const persistentPreFinal: ActivityTimelineUnit[] = [];
+  for (const unit of preFinalUnits) {
+    if (unit.kind === "standalone" && PERSISTENT_STANDALONE_TYPES.has(unit.item.type)) {
+      persistentPreFinal.push(unit);
+    } else {
+      collapsiblePreFinal.push(unit);
+    }
+  }
+
+  const preFinalHasRunning = collapsiblePreFinal.some(
+    (unit) =>
+      (unit.kind === "activity-group" && unit.isRunning) ||
+      (unit.kind === "subagent-group" && unit.isRunning) ||
+      (unit.kind === "standalone" &&
+        SUBAGENT_TYPES.has(unit.item.type) &&
+        isSubagentItemInProgress(unit.item, turn.status))
+  );
+
+  const hasRunningSubagent =
+    Boolean(options?.hasActiveSubagents) ||
+    units.some(
+      (unit) =>
+        (unit.kind === "subagent-group" && unit.isRunning) ||
+        (unit.kind === "standalone" &&
+          SUBAGENT_TYPES.has(unit.item.type) &&
+          isSubagentItemInProgress(unit.item, turn.status))
+    );
 
   const hasFinalAnswer =
     lastFinalAnswerIndex >= 0 &&
     (!isTurnInProgress || (lastFinalAnswerIndex === units.length - 1 && !preFinalHasRunning));
 
-  const hasCollapsibleWork = lastFinalAnswerIndex > 0;
+  const onlyContextCompaction =
+    collapsiblePreFinal.length === 1 &&
+    collapsiblePreFinal[0].kind === "standalone" &&
+    collapsiblePreFinal[0].item.type === "contextCompaction";
+  const hasCollapsibleWork = collapsiblePreFinal.length > 0 && !onlyContextCompaction;
   const shouldAllowCollapse =
-    hasFinalAnswer && !isTurnCancelled && !hasPendingApproval && hasCollapsibleWork;
+    hasFinalAnswer &&
+    !isTurnCancelled &&
+    !hasPendingApproval &&
+    !hasRunningSubagent &&
+    hasCollapsibleWork;
+
+  const durationMs = resolveTurnDurationMs(turn);
+  const workedTime = formatWorkedDuration(durationMs);
+  const stoppedLabel = isTurnCancelled ? formatInterruptedTurnLabel(durationMs) : null;
 
   if (!shouldAllowCollapse) {
     return {
@@ -597,14 +870,12 @@ export function partitionTurnTimeline(
       collapsedUnits: [],
       visibleUnits: units,
       disclosureLabel: "",
+      stoppedLabel,
     };
   }
 
-  const collapsedUnits = units.slice(0, lastFinalAnswerIndex);
-  const visibleUnits = units.slice(lastFinalAnswerIndex);
-
-  const durationMs = resolveTurnDurationMs(turn);
-  const workedTime = formatWorkedDuration(durationMs);
+  const collapsedUnits = collapsiblePreFinal;
+  const visibleUnits = [...persistentPreFinal, ...units.slice(lastFinalAnswerIndex)];
 
   let disclosureLabel: string;
   if (workedTime) {
@@ -629,6 +900,7 @@ export function partitionTurnTimeline(
     collapsedUnits,
     visibleUnits,
     disclosureLabel,
+    stoppedLabel,
   };
 }
 
@@ -647,6 +919,9 @@ function collectCommandsFromUnit(unit: ActivityTimelineUnit): HiddenCommandAncho
     }
     return anchors;
   }
+  if (unit.kind === "subagent-group") {
+    return [];
+  }
   if (COMMAND_TYPES.has(unit.item.type) && unit.item.id) {
     return [{ commandId: unit.item.id, groupKey: null }];
   }
@@ -661,6 +936,103 @@ interface ActivityGroupBlockProps {
   expanded: boolean;
   onToggle: () => void;
   renderItem: (item: TurnItem, index: number) => React.ReactNode;
+}
+
+function ActivityGroupIcon({ counts }: { counts: ActivityGroupCounts }) {
+  // Priority matches Official 26.1120 expanded-activity-dark: edit pencil > web globe > command terminal > read/search > mcp tool > thought
+  if (counts.editedFiles > 0) {
+    return (
+      <svg
+        width={13}
+        height={13}
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.8"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        aria-hidden="true"
+      >
+        <path d="M12 20h9" />
+        <path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z" />
+      </svg>
+    );
+  }
+  if (counts.webSearches > 0) {
+    return (
+      <svg
+        width={13}
+        height={13}
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.8"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        aria-hidden="true"
+      >
+        <circle cx="12" cy="12" r="9" />
+        <path d="M3.6 9h16.8" />
+        <path d="M3.6 15h16.8" />
+        <path d="M12 3a13 13 0 0 0 0 18" />
+        <path d="M12 3a13 13 0 0 1 0 18" />
+      </svg>
+    );
+  }
+  if (counts.commands > 0) {
+    return (
+      <svg
+        width={13}
+        height={13}
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.8"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        aria-hidden="true"
+      >
+        <polyline points="4 17 10 11 4 5" />
+        <line x1="12" y1="19" x2="20" y2="19" />
+      </svg>
+    );
+  }
+  if (counts.readFiles > 0 || counts.searches > 0 || counts.listFiles > 0) {
+    return (
+      <svg
+        width={13}
+        height={13}
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.8"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        aria-hidden="true"
+      >
+        <circle cx="11" cy="11" r="7" />
+        <line x1="20" y1="20" x2="16.65" y2="16.65" />
+      </svg>
+    );
+  }
+  if (counts.mcpTools > 0) {
+    return (
+      <svg
+        width={13}
+        height={13}
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.8"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        aria-hidden="true"
+      >
+        <path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76Z" />
+      </svg>
+    );
+  }
+  return null;
 }
 
 const ActivityGroupBlock: React.FC<ActivityGroupBlockProps> = ({
@@ -687,6 +1059,8 @@ const ActivityGroupBlock: React.FC<ActivityGroupBlockProps> = ({
     [group.items, group.isRunning, turnStatus, detailMode, durationMs]
   );
 
+  const leadingIcon = ActivityGroupIcon({ counts: summary.counts });
+
   return (
     <div
       className="activity-group-block"
@@ -702,6 +1076,11 @@ const ActivityGroupBlock: React.FC<ActivityGroupBlockProps> = ({
         aria-controls={stepsId}
         onClick={onToggle}
       >
+        {leadingIcon && (
+          <span className="activity-group-icon" aria-hidden="true">
+            {leadingIcon}
+          </span>
+        )}
         <span
           className={`activity-group-summary${summary.isRunning ? " activity-shimmer" : ""}`}
         >
@@ -735,6 +1114,11 @@ export const ThreadActivityTimeline: React.FC<ThreadActivityTimelineProps> = ({
   renderItem,
   isPendingApproval,
   detailMode = "commands",
+  hasActiveSubagents = false,
+  hasPendingSubagentApproval = false,
+  onOpenSubagent,
+  subagentLookup,
+  parentModel,
 }) => {
   const [internalTurnExpanded, setInternalTurnExpanded] = useState(false);
   const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({});
@@ -758,8 +1142,10 @@ export const ThreadActivityTimeline: React.FC<ThreadActivityTimelineProps> = ({
         isStreaming,
         isPendingApproval,
         detailMode,
+        hasActiveSubagents,
+        hasPendingSubagentApproval,
       }),
-    [turn, isStreaming, isPendingApproval, detailMode]
+    [turn, isStreaming, isPendingApproval, detailMode, hasActiveSubagents, hasPendingSubagentApproval]
   );
 
   // Single pre-final activity group renders steps directly inside the turn disclosure rail (1-click)
@@ -874,11 +1260,53 @@ export const ThreadActivityTimeline: React.FC<ThreadActivityTimelineProps> = ({
     return anchors;
   }, [partition, isTurnExpanded, singleCollapsedGroup, expandedGroups]);
 
+  const hasSubagentProps =
+    onOpenSubagent !== undefined || subagentLookup !== undefined || parentModel !== undefined;
+
   const renderUnit = (unit: ActivityTimelineUnit, insideTurnDisclosure: boolean) => {
+    if (unit.kind === "subagent-group") {
+      return (
+        <div key={unit.key} className="timeline-subagent-group">
+          <SubagentActivityGroup
+            items={unit.items.map((entry) => entry.item)}
+            subagentLookup={subagentLookup}
+            parentModel={parentModel}
+            onOpenSubagent={onOpenSubagent}
+            defaultExpanded={insideTurnDisclosure || unit.isRunning}
+          />
+        </div>
+      );
+    }
+
     if (unit.kind === "standalone") {
+      if (hasSubagentProps && unit.item.type === "collabAgentToolCall") {
+        return (
+          <div key={unit.key} className="timeline-standalone-item">
+            <MultiAgentActionItem
+              item={unit.item}
+              subagentLookup={subagentLookup}
+              parentModel={parentModel}
+              onOpenSubagent={onOpenSubagent}
+            />
+          </div>
+        );
+      }
+      if (hasSubagentProps && unit.item.type === "subAgentActivity") {
+        return (
+          <div key={unit.key} className="timeline-standalone-item">
+            <SubagentActivityRow
+              item={unit.item}
+              subagentLookup={subagentLookup}
+              onOpenSubagent={onOpenSubagent}
+            />
+          </div>
+        );
+      }
+      const rendered = renderItem(unit.item, unit.index);
+      if (rendered == null || rendered === false) return null;
       return (
         <div key={unit.key} className="timeline-standalone-item">
-          {renderItem(unit.item, unit.index)}
+          {rendered}
         </div>
       );
     }
@@ -886,9 +1314,11 @@ export const ThreadActivityTimeline: React.FC<ThreadActivityTimelineProps> = ({
     // Single groupable item outside a multi-step cluster renders directly without redundant wrapper
     if (unit.items.length === 1) {
       const only = unit.items[0];
+      const rendered = renderItem(only.item, only.index);
+      if (rendered == null || rendered === false) return null;
       return (
         <div key={unit.key} className="timeline-single-activity">
-          {renderItem(only.item, only.index)}
+          {rendered}
         </div>
       );
     }
@@ -974,6 +1404,16 @@ export const ThreadActivityTimeline: React.FC<ThreadActivityTimelineProps> = ({
       )}
 
       {partition.visibleUnits.map((unit) => renderUnit(unit, false))}
+
+      {partition.stoppedLabel && (
+        <div
+          className="thread-turn-stopped-status"
+          data-turn-stopped-status="true"
+          role="status"
+        >
+          {partition.stoppedLabel}
+        </div>
+      )}
     </div>
   );
 };

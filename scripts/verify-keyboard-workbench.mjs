@@ -32,7 +32,10 @@ function mount() {
   const events = [];
   const context = {
     shortcutRequest: null, handledShortcutRef: { current: null }, open: true, cwd: "A",
-    activeTabId: "changes", activeKind: "changes", openTabs: [{ id: "changes" }, { id: "files" }, { id: "summary" }],
+    activeTabId: "changes", activeKind: "changes",
+    openTabs: [{ id: "changes" }, { id: "files" }, { id: "summary" }],
+    visibleTabs: [{ id: "changes" }, { id: "files" }, { id: "summary" }],
+    onSelectSideChatTab: id => events.push(["selectSideChat", id]),
     filePreview: null, isDirty: false, savingFile: false, lastTurnOnly: false,
     gitWriteBusy: false, creatingPr: false, gitPreferences: { "git-create-pull-request-as-draft": false },
     shortcutFocus: null, fileTreeWidth: 250,

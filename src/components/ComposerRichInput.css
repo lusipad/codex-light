@@ -1,0 +1,155 @@
+/* ============================================================================
+   ComposerRichInput — Official 26.1120.6357.0 Atomic Mention Chip & Rich Input
+   ============================================================================ */
+
+.composer-rich-input {
+  position: relative;
+  width: 100%;
+  min-height: 24px;
+  font-family: var(--font-content, var(--font-sans, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif));
+  font-size: calc(14px * var(--font-ui-scale, 1));
+  line-height: 1.5;
+}
+
+.composer-rich-mirror,
+.composer-rich-textarea {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 24px;
+  margin: 0;
+  padding: 2px 0;
+  border: none;
+  background: transparent;
+  font-family: inherit;
+  font-size: inherit;
+  line-height: inherit;
+  letter-spacing: inherit;
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+
+.composer-rich-mirror {
+  pointer-events: none;
+  color: var(--color-text, var(--text-primary, #ffffff));
+  overflow: hidden;
+  user-select: none;
+}
+
+.composer-rich-placeholder {
+  color: var(--color-text-secondary, rgba(255, 255, 255, 0.45));
+}
+
+:root[data-theme="light"] .composer-rich-placeholder,
+html.light .composer-rich-placeholder,
+[data-theme="light"] .composer-rich-placeholder {
+  color: rgba(26, 28, 31, 0.45);
+}
+
+.composer-rich-textarea {
+  position: absolute;
+  inset: 0;
+  height: 100%;
+  resize: none;
+  outline: none;
+  overflow-y: auto;
+  color: transparent;
+  caret-color: var(--color-text, var(--text-primary, #ffffff));
+}
+
+.composer-rich-input.is-plain-text .composer-rich-textarea {
+  position: relative;
+  inset: auto;
+  height: auto;
+  color: var(--color-text, var(--text-primary, #ffffff));
+}
+
+.composer-rich-textarea::placeholder {
+  color: transparent;
+}
+
+.composer-rich-input.is-plain-text .composer-rich-textarea::placeholder {
+  color: var(--color-text-secondary, rgba(255, 255, 255, 0.45));
+}
+
+:root[data-theme="light"] .composer-rich-textarea,
+html.light .composer-rich-textarea,
+[data-theme="light"] .composer-rich-textarea {
+  caret-color: #1a1c1f;
+}
+
+:root[data-theme="light"] .composer-rich-input.is-plain-text .composer-rich-textarea,
+html.light .composer-rich-input.is-plain-text .composer-rich-textarea,
+[data-theme="light"] .composer-rich-input.is-plain-text .composer-rich-textarea {
+  color: #1a1c1f;
+}
+
+/* Official Atomic Mention Pill (`Mention-hIgCkC`) */
+.composer-mention-chip {
+  display: inline;
+  padding: 1px 4px;
+  border-radius: 5px;
+  background: rgba(77, 163, 255, 0.14);
+  color: var(--mention-brand-color, #60a5fa);
+  font-weight: 500;
+}
+
+.composer-mention-chip.mention-kind-skill {
+  background: rgba(168, 85, 247, 0.15);
+  color: var(--mention-brand-color, #c084fc);
+}
+
+.composer-mention-chip.mention-kind-plugin,
+.composer-mention-chip.mention-kind-app {
+  background: rgba(56, 189, 248, 0.14);
+  color: var(--mention-brand-color, #38bdf8);
+}
+
+:root[data-theme="light"] .composer-mention-chip,
+html.light .composer-mention-chip,
+[data-theme="light"] .composer-mention-chip {
+  background: rgba(9, 105, 218, 0.1);
+  color: var(--mention-brand-color, #0969da);
+}
+
+:root[data-theme="light"] .composer-mention-chip.mention-kind-skill,
+html.light .composer-mention-chip.mention-kind-skill,
+[data-theme="light"] .composer-mention-chip.mention-kind-skill {
+  background: rgba(126, 34, 206, 0.1);
+  color: var(--mention-brand-color, #7e22ce);
+}
+
+.composer-mention-icon {
+  display: inline-block;
+  vertical-align: -2px;
+  margin-right: 3px;
+}
+
+.composer-mention-text {
+  text-decoration: none;
+}
+
+.composer-mention-chip:hover .composer-mention-text {
+  text-decoration: underline;
+}
+
+/* Live `#RRGGBB` inline color preview inside composer */
+.composer-inline-hex-token {
+  display: inline;
+}
+
+.composer-inline-hex-swatch {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-left: 3px;
+  border-radius: 2.5px;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  vertical-align: -1px;
+}
+
+:root[data-theme="light"] .composer-inline-hex-swatch,
+html.light .composer-inline-hex-swatch,
+[data-theme="light"] .composer-inline-hex-swatch {
+  border-color: rgba(26, 28, 31, 0.25);
+}

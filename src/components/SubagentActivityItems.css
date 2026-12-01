@@ -1,0 +1,285 @@
+/* ==========================================================================
+   Official 26.1120 Parent-Thread Subagent Activity Items (Chunk 407859)
+   Borderless lightweight activity rows aligned with P10 OutputActivityCards.
+   ========================================================================== */
+
+.subagent-action-block,
+.subagent-group-block {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  min-width: 0;
+  margin: 2px 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font-family: var(--font-sans);
+  font-size: calc(14px * var(--font-ui-scale, 1));
+  line-height: 1.45;
+}
+
+.subagent-activity-trigger {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: 6px;
+  max-width: 100%;
+  min-height: 24px;
+  padding: 2px 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--oa-text-tertiary, rgba(255, 255, 255, 0.52));
+  font: inherit;
+  font-weight: 430;
+  text-align: start;
+  cursor: pointer;
+  user-select: none;
+  transition: color 120ms ease;
+}
+
+.subagent-activity-trigger:hover {
+  color: var(--oa-text-primary, #ffffff);
+}
+
+.subagent-activity-trigger:focus:not(:focus-visible),
+.subagent-activity-row-btn:focus:not(:focus-visible),
+.subagent-inline-agent-btn:focus:not(:focus-visible) {
+  outline: none;
+}
+
+.subagent-activity-trigger:focus-visible,
+.subagent-activity-row-btn:focus-visible,
+.subagent-inline-agent-btn:focus-visible {
+  outline: 1.5px solid var(--oa-accent, #3a83f7);
+  outline-offset: 2px;
+}
+
+.subagent-activity-icon {
+  flex-shrink: 0;
+  opacity: 0.78;
+}
+
+.subagent-activity-verb {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.subagent-activity-count {
+  color: var(--oa-text-tertiary, rgba(255, 255, 255, 0.4));
+  white-space: nowrap;
+}
+
+.subagent-activity-chevron {
+  flex-shrink: 0;
+  opacity: 0.65;
+  transform: rotate(0deg);
+  transition: transform 150ms ease, opacity 120ms ease;
+}
+
+.subagent-activity-chevron.is-expanded {
+  transform: rotate(90deg);
+  opacity: 0.9;
+}
+
+.subagent-action-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 4px;
+  margin-left: 6px;
+  padding-left: 12px;
+  border-inline-start: 1px solid var(--oa-border-default, rgba(255, 255, 255, 0.1));
+  min-width: 0;
+}
+
+.subagent-action-row {
+  min-width: 0;
+  color: var(--oa-text-secondary, rgba(255, 255, 255, 0.62));
+  font-size: calc(13.5px * var(--font-ui-scale, 1));
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.subagent-action-row--flex {
+  display: flex;
+  align-items: baseline;
+  gap: 2px;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.subagent-action-prefix {
+  flex-shrink: 0;
+}
+
+.subagent-action-prompt {
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--oa-text-tertiary, rgba(255, 255, 255, 0.42));
+}
+
+.subagent-inline-agent {
+  display: inline;
+}
+
+.subagent-inline-agent-btn {
+  display: inline;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--oa-text-primary, #ffffff);
+  font: inherit;
+  font-weight: 500;
+  vertical-align: baseline;
+  cursor: pointer;
+  transition: color 120ms ease;
+}
+
+.subagent-inline-agent-btn:hover {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.subagent-inline-agent-name {
+  font-weight: 500;
+  color: var(--oa-text-primary, #ffffff);
+}
+
+.subagent-inline-agent-role {
+  color: var(--oa-text-tertiary, rgba(255, 255, 255, 0.48));
+}
+
+.subagent-action-state-suffix {
+  color: var(--oa-text-tertiary, rgba(255, 255, 255, 0.5));
+}
+
+.subagent-action-meta-prompt {
+  color: var(--oa-text-tertiary, rgba(255, 255, 255, 0.5));
+}
+
+.subagent-action-meta-prompt-text {
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.subagent-activity-row-wrap {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  margin: 2px 0;
+}
+
+.subagent-activity-row-btn {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  min-height: 24px;
+  padding: 2px 4px 2px 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--oa-text-tertiary, rgba(255, 255, 255, 0.55));
+  font-family: var(--font-sans);
+  font-size: calc(14px * var(--font-ui-scale, 1));
+  font-weight: 430;
+  line-height: 1.45;
+  text-align: start;
+  cursor: pointer;
+  user-select: none;
+  transition: color 120ms ease;
+}
+
+.subagent-activity-row-btn:hover {
+  color: var(--oa-text-primary, #ffffff);
+}
+
+.subagent-activity-row-inner {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.subagent-activity-row-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.subagent-group-avatars {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.subagent-group-summary {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Shimmer text animation matching Official `loading-shimmer-pure-text` */
+@keyframes subagentShimmerSweep {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+
+.subagent-shimmer-text {
+  background: linear-gradient(
+    90deg,
+    var(--oa-text-tertiary, rgba(255, 255, 255, 0.45)) 0%,
+    var(--oa-text-primary, #ffffff) 50%,
+    var(--oa-text-tertiary, rgba(255, 255, 255, 0.45)) 100%
+  );
+  background-size: 200% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: subagentShimmerSweep 2.2s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .subagent-shimmer-text {
+    animation: none;
+    background: none;
+    color: var(--oa-text-secondary, rgba(255, 255, 255, 0.72));
+  }
+}
+
+[data-theme="light"] .subagent-activity-trigger,
+[data-theme="light"] .subagent-activity-row-btn {
+  color: var(--oa-text-tertiary, rgba(26, 28, 31, 0.52));
+}
+
+[data-theme="light"] .subagent-activity-trigger:hover,
+[data-theme="light"] .subagent-activity-row-btn:hover,
+[data-theme="light"] .subagent-inline-agent-btn,
+[data-theme="light"] .subagent-inline-agent-name {
+  color: var(--oa-text-primary, #1a1c1f);
+}
+
+[data-theme="light"] .subagent-action-row {
+  color: var(--oa-text-secondary, rgba(26, 28, 31, 0.65));
+}
+
+[data-theme="light"] .subagent-action-prompt,
+[data-theme="light"] .subagent-activity-count,
+[data-theme="light"] .subagent-inline-agent-role,
+[data-theme="light"] .subagent-action-state-suffix {
+  color: var(--oa-text-tertiary, rgba(26, 28, 31, 0.46));
+}

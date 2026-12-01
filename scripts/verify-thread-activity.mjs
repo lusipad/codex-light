@@ -117,6 +117,7 @@ const menuContext = {
   keyboardState: { bindings: [], primaryNumberShortcutTarget: "tabs" },
   ...context, pinnedThreadIds: [], sidebarProjectMembership: { localProjects: [] }, projectMoveBusy: false,
   shareAvailable: false,
+  canOpenSideChat: true,
   workspaceOpenTargets: { items: null },
   React: { createElement: () => null },
 };

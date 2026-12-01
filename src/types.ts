@@ -167,6 +167,16 @@ export interface ThreadSummary {
   projectId?: string | null;
   /** Durable local receipt from thread/list.readStates; absent means unsupported/ineligible. */
   readState?: ThreadReadState | null;
+  /** Thread origin (`cli` | `vscode` | `exec` | `appServer` | `{ custom }` | `{ subAgent }`). */
+  source?: unknown;
+  /** Assigned subagent nickname (Official `Thread.agentNickname`). */
+  agentNickname?: string | null;
+  /** Assigned subagent role (Official `Thread.agentRole`). */
+  agentRole?: string | null;
+  /** Source thread ID when forked (Official `Thread.forkedFromId`). */
+  forkedFromId?: string | null;
+  /** Whether thread is ephemeral / not persisted to disk (Official `Thread.ephemeral`). */
+  ephemeral?: boolean;
 }
 
 export interface TurnItem {
@@ -266,6 +276,21 @@ export interface SkillInfoItem {
   dirPath: string;
   installed: boolean;
   content: string;
+  enabled?: boolean;
+  isPublic?: boolean;
+  scope?: "system" | "plugin" | "repo" | "admin" | "user" | string;
+  pluginId?: string | null;
+  pluginName?: string | null;
+  displayName?: string | null;
+  shortDescription?: string | null;
+}
+
+export interface CustomPromptItem {
+  id: string;
+  description?: string | null;
+  argumentHint?: string | null;
+  content?: string;
+  path?: string;
 }
 
 export interface AutomationItem {

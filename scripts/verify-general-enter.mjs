@@ -17,13 +17,23 @@ const shortcuts = { exports: {} };
 vm.runInNewContext(ts.transpileModule(fs.readFileSync("src/shortcuts.ts", "utf8"), {
   compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
 }).outputText, { exports: shortcuts.exports });
+const keymapMod = { exports: {} };
+vm.runInNewContext(ts.transpileModule(fs.readFileSync("src/composerKeymap.ts", "utf8"), {
+  compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
+}).outputText, { exports: keymapMod.exports, require: id => id.includes("shortcuts") ? shortcuts.exports : {} });
 const context = {
   submissionDisabled: false, keyBindings: [],
   commandId: shortcuts.exports.commandId,
   acceleratorFromEvent: shortcuts.exports.acceleratorFromEvent,
   normalizeAccelerator: shortcuts.exports.normalizeAccelerator,
+  resolveComposerKeyAction: keymapMod.exports.resolveComposerKeyAction,
+  composingRef: { current: false }, activeSubmenu: null, isDictating: false, openMenu: null,
+  planMode: false, queuedCount: 0, hasActiveApproval: false, cloudActive: false, followUpMode: "steer",
   composerEnterBehavior: "cmdAlways", promptInput: "hello", isStreaming: false, autocompleteMode: null,
   autocompleteItems: [], autocompleteIndex: 0, onSendMessage: () => sent++, onQueueMessage: () => queued++,
+  onInterruptTurn: () => {}, onTogglePlanMode: () => {}, onEditLastQueued: () => {},
+  closeComposerMenu: () => {}, closeAutocomplete: () => {}, stopDictation: () => {},
+  actualTextareaRef: { current: { blur() {} } },
   handleAutocompleteSelect: () => selected++, setAutocompleteMode: () => {}, setAutocompleteIndex: () => {},
   localStorage: { getItem: () => null },
 };

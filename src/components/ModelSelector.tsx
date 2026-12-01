@@ -4,33 +4,33 @@ import { findModel, getDefaultModel, getPickerModels, getSupportedEfforts, getMo
 import { ModelInfo } from "../types";
 import "./ModelSelector.css";
 
-function FastBoltIcon({ size = 14 }: { size?: number }) {
+function FastBoltIcon({ size = 14, className = "" }: { size?: number; className?: string }) {
   return (
-    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
       <path d="M9.2 1.8 3.6 9h4.1l-.9 5.2L12.4 7H8.3l.9-5.2Z" />
     </svg>
   );
 }
 
-function RecentHistoryIcon({ size = 14 }: { size?: number }) {
+function ResetDefaultIcon({ size = 14 }: { size?: number }) {
   return (
-    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.45" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       <path d="M3.2 8a4.8 4.8 0 1 0 1.4-3.4L2.8 6.4" />
       <path d="M2.8 3.2v3.2h3.2" />
     </svg>
   );
 }
 
-const EFFORT_LABELS: Record<string, string> = {
+export const EFFORT_LABELS: Record<string, string> = {
   none: "无",
-  minimal: "最少",
-  light: "轻",
-  low: "低",
+  minimal: "极低",
+  light: "轻度",
+  low: "轻度",
   medium: "中",
   high: "高",
   xhigh: "极高",
-  max: "最高",
-  ultra: "极限",
+  max: "Max",
+  ultra: "Ultra",
   persistent: "持续",
 };
 
@@ -65,6 +65,7 @@ export interface ModelSelectorProps {
   recentOpen?: boolean;
   onSelectServiceTier?: (tier: string | null) => void;
   onSelectConfiguration?: (configuration: ModelConfiguration, useDefault?: boolean) => void;
+  onResetToDefault?: () => void;
 }
 
 export const ModelSelector: React.FC<ModelSelectorProps> = ({
@@ -93,6 +94,7 @@ export const ModelSelector: React.FC<ModelSelectorProps> = ({
   recentOpen = false,
   onSelectServiceTier,
   onSelectConfiguration,
+  onResetToDefault,
 }) => {
   const [view, setView] = useState<"compact" | "models" | "recent">("compact");
   useEffect(() => { if (readOnlyReason && open) onOpenChange(false); }, [readOnlyReason, open, onOpenChange]);
@@ -139,6 +141,46 @@ export const ModelSelector: React.FC<ModelSelectorProps> = ({
     ? resolveServiceTier(activeModel, fastTierOption.id, serviceTierAccess)
     : null;
   const isFastTierActive = Boolean(fastTierOption && (serviceTier || null) === fastTierOption.id);
+  const showFastTriggerBolt = Boolean(isFastTierActive || fastMode);
+  const defaultSupportedEfforts = useMemo(
+    () => getSupportedEfforts(defaultModel, modelEligibilityContext),
+    [defaultModel, modelEligibilityContext],
+  );
+  const defaultEffortValue =
+    defaultModel?.defaultReasoningEffort ||
+    defaultSupportedEfforts[0]?.reasoningEffort ||
+    null;
+  const isAtDefaultConfiguration = Boolean(
+    defaultModel &&
+      (defaultModelSelected ||
+        activeModelKey === (defaultModel.model || defaultModel.id)) &&
+      (!defaultEffortValue || confirmedEffort?.reasoningEffort === defaultEffortValue) &&
+      !serviceTier &&
+      !fastMode,
+  );
+  const handleResetToDefault = () => {
+    if (unavailable || !defaultModel || isAtDefaultConfiguration) return;
+    stagedEffortRef.current = null;
+    pendingCommitRef.current = null;
+    setStagedEffort(null);
+    if (onResetToDefault) {
+      onResetToDefault();
+      return;
+    }
+    const defaultConfig: ModelConfiguration = {
+      model: defaultModel.model || defaultModel.id,
+      reasoningEffort: defaultEffortValue,
+      serviceTier: null,
+    };
+    if (onSelectConfiguration) {
+      onSelectConfiguration(defaultConfig, true);
+    } else {
+      onSelectModel(defaultModel.id, true);
+      if (defaultEffortValue) onSelectReasoningEffort(defaultEffortValue);
+      if (onSelectServiceTier) onSelectServiceTier(null);
+      else if (fastMode) onToggleFastMode();
+    }
+  };
   const showingRecent = recentOpen || view === "recent";
   const currentConfiguration: ModelConfiguration = {
     model: activeModelKey,
@@ -347,6 +389,7 @@ export const ModelSelector: React.FC<ModelSelectorProps> = ({
         ref={triggerRef}
         type="button"
         className={`composer-inline-pill model-effort-pill ${open ? "active" : ""}`}
+        data-composer-navigation-target="reasoning"
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={open ? menuId : undefined}
@@ -363,6 +406,9 @@ export const ModelSelector: React.FC<ModelSelectorProps> = ({
           <span className="model-selector-open-label">选择推理强度</span>
         ) : (
           <>
+            {showFastTriggerBolt && (
+              <FastBoltIcon size={13} className="model-selector-fast-icon" />
+            )}
             <span className="model-selector-name">{formatModelName(activeModel)}</span>
             {activeEffort && (
               <span className="model-selector-effort">
@@ -465,6 +511,7 @@ export const ModelSelector: React.FC<ModelSelectorProps> = ({
                   <button
                     type="button"
                     role="menuitem"
+                    aria-label="选择模型"
                     className="model-compact-current"
                     onClick={() => {
                       setView("models");
@@ -482,26 +529,20 @@ export const ModelSelector: React.FC<ModelSelectorProps> = ({
                 <button
                   type="button"
                   role="menuitem"
-                  aria-label="最近模型配置"
-                  title="最近模型配置"
-                  data-tooltip="最近配置"
-                  className="model-recent-toggle"
-                  disabled={unavailable}
-                  onClick={() => {
-                    setView("recent");
-                    requestAnimationFrame(() => {
-                      const searchEl = menuRef.current?.querySelector<HTMLInputElement>(".model-search");
-                      searchEl?.focus({ preventScroll: true });
-                    });
-                  }}
+                  aria-label="重置为默认"
+                  title={isAtDefaultConfiguration ? "已为默认配置" : "重置为默认"}
+                  data-tooltip="重置为默认"
+                  className="model-recent-toggle model-reset-default-btn"
+                  disabled={unavailable || !defaultModel || isAtDefaultConfiguration}
+                  onClick={handleResetToDefault}
                 >
-                  <RecentHistoryIcon size={14} />
+                  <ResetDefaultIcon size={14} />
                 </button>
               </div>
 
               <div className="model-compact-controls">
                 <label className="model-effort-slider-label">
-                  <span className="sr-only">推理强度</span>
+                  <span className="sr-only">强度</span>
                   {supportedEfforts.length > 1 && (
                     <span className="model-effort-dots" aria-hidden="true">
                       {supportedEfforts.map((effort, idx) => (
@@ -514,6 +555,7 @@ export const ModelSelector: React.FC<ModelSelectorProps> = ({
                   )}
                   <input
                     type="range"
+                    aria-label="强度"
                     min={0}
                     max={Math.max(0, supportedEfforts.length - 1)}
                     step={1}

@@ -246,3 +246,161 @@ aside.diff-drawer .fe-file-row .file-size-tag {
   color: var(--wb-text-secondary, var(--text-secondary));
   text-align: center;
 }
+
+/* OUT-05 File Preview Pane Focus Ring & Header Bar Non-Overlapping Layout */
+aside.diff-drawer .file-editor-pane,
+aside.diff-drawer .file-editor-pane:focus,
+aside.diff-drawer .file-editor-pane:focus-visible {
+  outline: none;
+  border-color: var(--wb-divider, var(--border-subtle));
+}
+
+aside.diff-drawer .file-editor-header {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  min-width: 0;
+}
+
+aside.diff-drawer .file-editor-header .file-editor-title {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+aside.diff-drawer .file-editor-header .file-editor-search-wrap {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: 1 1 92px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+aside.diff-drawer .file-editor-header .in-file-search-input {
+  flex: 1 1 0;
+  width: 100%;
+  min-width: 0;
+  max-width: 168px;
+  box-sizing: border-box;
+}
+
+aside.diff-drawer .file-editor-header .file-editor-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  margin-left: auto;
+}
+
+aside.diff-drawer .file-editor-header .file-editor-actions > button {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+/* OUT-05 Line-Numbered Syntax-Highlighted File Viewer + Target Line-Range Highlight */
+.fe-code-preview {
+  --color-codex-syntax-comment: #9b9ba3;
+  --color-codex-syntax-keyword: #f8a6c8;
+  --color-codex-syntax-literal: #f1a275;
+  --color-codex-syntax-string: #83d197;
+  --color-codex-syntax-variable: #b897f4;
+  --color-codex-syntax-attribute: #f9dc78;
+  --color-codex-syntax-name: #63a8f8;
+  --color-codex-syntax-error: #fca5a5;
+
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  padding: 8px 0 16px;
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
+  font-size: calc(12.5px * var(--font-ui-scale, 1));
+  line-height: 1.6;
+  color: var(--wb-text-primary, var(--text-primary, #ececec));
+  background: var(--wb-bg, var(--bg-primary));
+}
+
+:root[data-theme="light"] .fe-code-preview,
+html.light .fe-code-preview,
+[data-theme="light"] .fe-code-preview {
+  --color-codex-syntax-comment: #6e6e77;
+  --color-codex-syntax-keyword: #ab4f7a;
+  --color-codex-syntax-literal: #ac4f23;
+  --color-codex-syntax-string: #3a843f;
+  --color-codex-syntax-variable: #643cae;
+  --color-codex-syntax-attribute: #b8802b;
+  --color-codex-syntax-name: #1f4e94;
+  --color-codex-syntax-error: #dc2626;
+}
+
+.fe-code-line {
+  display: grid;
+  grid-template-columns: 48px minmax(0, 1fr);
+  align-items: baseline;
+  min-height: 20px;
+  padding-right: 14px;
+}
+
+.fe-code-line:hover {
+  background: rgba(255, 255, 255, 0.03);
+}
+
+:root[data-theme="light"] .fe-code-line:hover {
+  background: rgba(26, 28, 31, 0.035);
+}
+
+.fe-code-line.is-highlighted {
+  background: rgba(77, 163, 255, 0.16);
+  box-shadow: inset 3px 0 0 #4da3ff;
+}
+
+:root[data-theme="light"] .fe-code-line.is-highlighted,
+html.light .fe-code-line.is-highlighted,
+[data-theme="light"] .fe-code-line.is-highlighted {
+  background: rgba(9, 105, 218, 0.12);
+  box-shadow: inset 3px 0 0 #0969da;
+}
+
+.fe-code-gutter {
+  padding: 0 12px 0 8px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  color: var(--wb-text-tertiary, rgba(255, 255, 255, 0.38));
+  user-select: none;
+}
+
+:root[data-theme="light"] .fe-code-gutter,
+html.light .fe-code-gutter,
+[data-theme="light"] .fe-code-gutter {
+  color: rgba(26, 28, 31, 0.42);
+}
+
+.fe-code-line.is-highlighted .fe-code-gutter {
+  color: #4da3ff;
+  font-weight: 600;
+}
+
+:root[data-theme="light"] .fe-code-line.is-highlighted .fe-code-gutter {
+  color: #0969da;
+}
+
+.fe-code-text {
+  white-space: pre;
+  tab-size: 2;
+}
+
+.fe-code-preview .hljs-comment {
+  color: var(--color-codex-syntax-comment);
+  font-style: italic;
+}
+.fe-code-preview .hljs-keyword { color: var(--color-codex-syntax-keyword); }
+.fe-code-preview .hljs-literal { color: var(--color-codex-syntax-literal); }
+.fe-code-preview .hljs-string { color: var(--color-codex-syntax-string); }
+.fe-code-preview .hljs-variable { color: var(--color-codex-syntax-variable); }
+.fe-code-preview .hljs-attribute { color: var(--color-codex-syntax-attribute); }
+.fe-code-preview .hljs-name { color: var(--color-codex-syntax-name); }
+.fe-code-preview .hljs-deletion { color: var(--color-codex-syntax-error); }

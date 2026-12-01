@@ -95,7 +95,7 @@ picker.props.recentModelConfigurations = [
 picker.render();
 let recent = picker.all().filter(n => n.props.role === "menuitem");
 assert.equal(recent.length, 3, "history + current + valid catalog defaults, de-duplicated and capped at three");
-assert.equal(text(recent[0]), "Model A低"); assert.equal(text(recent[1]), "Model A高 · fast");
+assert.equal(text(recent[0]), "Model A轻度"); assert.equal(text(recent[1]), "Model A高 · fast");
 recent[0].props.onClick(); assert.equal(chosen.at(-1).model, "a-wire"); assert.equal(chosen.at(-1).reasoningEffort, "low");
 assert.equal(picker.props.recentModelConfigurations.length, 4, "picker must not mutate history");
 picker.props.open = true; picker.render();

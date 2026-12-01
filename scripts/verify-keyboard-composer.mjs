@@ -25,8 +25,9 @@ function mount(name, initial) {
     const code = ts.transpileModule(fs.readFileSync(file, "utf8"), { fileName: file, compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.React, esModuleInterop: true } }).outputText;
     vm.runInNewContext(code, { exports, document: doc, console, Promise,
       window: { addEventListener(type, fn) { if (type === "codex:keyboard-command") listeners.add(fn); }, removeEventListener(type, fn) { listeners.delete(fn); } },
-      require: id => id === "react" ? react : id === "lucide-react" || id.endsWith("Icons") ? new Proxy({}, { get: (_, key) => String(key) }) :
-        id.includes("ComposerAutocomplete") ? { getAutocompleteItems: () => [] } :
+      require: id => id === "react" ? react : id.endsWith(".css") ? {} :
+        id === "lucide-react" || id.endsWith("Icons") ? new Proxy({}, { get: (_, key) => String(key) }) :
+        id.includes("ComposerAutocomplete") ? { getAutocompleteItems: () => [], getSubmenuAutocompleteItems: () => [] } :
         id.includes("AppshotAttachment") ? { AppshotAttachment: () => null } :
         id.includes("ModelSelector") || id.includes("WorkModelPicker") || id.includes("AttachmentChip") ? {} :
         id.endsWith("/bridge") ? { isTauriRuntime: () => false } : id.endsWith("/fsClient") ? { baseNameFsPath: p => p.split("/").at(-1) } :
@@ -128,6 +129,10 @@ request.responseDeliveryUnknown = false;
 const key = approval.find(n => n.props["data-keyboard-approval"]).props["data-keyboard-approval"];
 approval.props.responseStates = { [key]: { sending: true } }; approval.render(); approval.focus(n => n.props["data-keyboard-approval"]);
 assert.equal(approval.command("approval-approve"), false, "sending response cannot repeat");
-approval.props.responseStates = {}; request.params.proposedExecpolicyAmendment = ["echo"]; approval.render(); approval.focus(n => n.type === "input");
-assert.equal(approval.command("approval-approve"), false, "approval text/form controls keep their own keys");
+const userInputApproval = mount("ApprovalCenter", {
+  requests: [{ id: 20, generation: 10, method: "item/tool/requestUserInput", params: { threadId: "chat-a", questions: [{ id: "q1", question: "输入备注", options: [] }] } }],
+  onRespond: (...args) => responses.push(args), onRespondError() {}, responseStates: {},
+});
+userInputApproval.focus(n => n.type === "input" || n.type === "textarea");
+assert.equal(userInputApproval.command("approval-approve"), false, "approval text/form controls keep their own keys");
 console.log("PASS production ApprovalCenter commands: focused card only, actual decision/generation, duplicate/sending/unknown/input guards");

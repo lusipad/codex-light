@@ -14,7 +14,13 @@ import {
   type HookRuntimeSourceSelection,
   type TurnHookStats,
 } from "./hooksRuntime";
-import { listInstalledPlugins } from "./plugins";
+import {
+  flattenSkills,
+  listApps,
+  listInstalledApps,
+  listInstalledPlugins,
+  listSkills,
+} from "./plugins";
 import { createEnvironmentWorktree, type WorktreeCreationOptions } from "./worktreeCreation";
 import { installWorktreeCleanup } from "./worktreeCleanup";
 import { activityCanMarkRead, activityRecentGroups, activityThreadIsRunning, beginActivitySession, clearReadActivityThreads, excludeActivityThreads, mergeActivitySession, restoreActivityThreads, threadHasActivity, threadNeedsAttention, type ActivitySession } from "./threadActivity";
@@ -69,15 +75,21 @@ import { ShareThreadDialog } from "./components/ShareThreadDialog";
 import { readShareAccess } from "./shareAccess";
 import { installDeepLinkReceiver } from "./deepLinks";
 import { normalizeComposerEnterBehavior, normalizeFollowUpMode, type ComposerEnterBehavior, type FollowUpMode } from "./composerPreferences";
-import { CommandExecutionCard } from "./components/CommandExecutionCard";
-import { ThreadActivityTimeline, formatTurnStatusLabel } from "./components/ThreadActivityTimeline";
-import { ThreadHeaderToolbar, THREAD_HEADER_MORE_BUTTON_CLASS } from "./components/ThreadHeaderToolbar";
+import { CommandExecutionCard, parseTerminalInteractionStdin } from "./components/CommandExecutionCard";
+import {
+  ThreadActivityTimeline,
+  ReasoningActivityBlock,
+  formatInterruptedTurnLabel,
+} from "./components/ThreadActivityTimeline";
+import {
+  ThreadHeaderToolbar,
+  THREAD_HEADER_MORE_BUTTON_CLASS,
+  type ActiveSubagentHeaderMeta,
+} from "./components/ThreadHeaderToolbar";
 import { mergeTimelineItem, recordPatchAutoReviewDenial, ThreadHistoryBuffer, isCurrentThreadRequest } from "./threadTimeline";
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { Bookmark } from "lucide-react";
 import {
-  OpenAIIcon,
   CodexHomeIcon,
   BranchIcon,
   TerminalIcon,
@@ -115,7 +127,7 @@ import {
 } from "./threadAttachments";
 import { callAppServer, tauriInvoke, tauriListen, isTauriRuntime } from "./bridge";
 import { getSchedulerStatus, markActivityRunsRead } from "./automationsClient";
-import { baseNameFsPath, joinFsPath } from "./fsClient";
+import { baseNameFsPath, getMetadata as fsGetMetadata, joinFsPath } from "./fsClient";
 import { FileChangeCard } from "./components/FileChangeCard";
 import type { AccountReadResult } from "./config";
 import { createShortcutMatcher, shortcutEventAllowed, SHORTCUTS, effectiveBindings } from "./shortcuts";
@@ -138,6 +150,7 @@ import {
   QueuedFollowupPrompt,
   SettingsSectionSlug,
   SkillInfoItem,
+  CustomPromptItem,
   ThreadSummary,
   TurnData,
   TurnItem,
@@ -151,8 +164,41 @@ import {
   GitCommitInfo,
 } from "./types";
 import { MarkdownView } from "./components/MarkdownView";
+import { parseMarkdownDocument, type MarkdownBlockNode } from "./markdownParser";
 import { UserMessageBubble } from "./components/UserMessageBubble";
-import { DiffDrawer } from "./components/DiffDrawer";
+import { AssistantTurnFooter } from "./components/AssistantTurnFooter";
+import {
+  ThreadScrollToBottomButton,
+  shouldShowScrollToBottom,
+} from "./components/ThreadScrollToBottomButton";
+import {
+  dismissPlanConfirmation,
+  editUserMessageTurn,
+  forkFromTurn,
+  implementPlanTurn,
+  submitPlanFeedbackTurn,
+} from "./threadOutputActions";
+import {
+  DiffDrawer,
+  backgroundAgentTabId,
+  type BackgroundAgentTabRecord,
+} from "./components/DiffDrawer";
+import { ComposerBackgroundSubagentsTray } from "./components/ComposerBackgroundSubagentsTray";
+import {
+  CLOSED_SUBAGENT_ERROR_MESSAGE,
+  applySubagentNotification,
+  deriveSubagentRows,
+  extractSubagentParentId,
+  isClosedSubagentThread,
+  isSubagentThread,
+  resolveSubagentDisplayName,
+  resolveSubagentRole,
+  selectFirstBackgroundSubagentApproval,
+  setSubagentThreadHistory,
+  upsertSubagentThreadMetadata,
+  type SubagentRow,
+  type SubagentStore,
+} from "./subagents";
 import { BOTTOM_PANEL_LAUNCHER_KEY, TerminalDock, type TerminalPanelRequest } from "./components/TerminalDock";
 import type { EnvironmentActionRunRequest } from "./environmentActions";
 import { AutomationsView } from "./components/AutomationsView";
@@ -167,6 +213,26 @@ import { NavigationRail } from "./components/NavigationRail";
 import { KeyboardShortcutsDialog } from "./components/KeyboardShortcutsDialog";
 import { CodexSidebar } from "./components/CodexSidebar";
 import { ComposerBox } from "./components/ComposerBox";
+import { ComposerQueuedTray } from "./components/ComposerQueuedTray";
+import { ComposerStatusDialog, type StatusRateLimitRow } from "./components/ComposerStatusDialog";
+import { ComposerMemoriesDialog } from "./components/ComposerMemoriesDialog";
+import { ComposerFeedbackDialog } from "./components/ComposerFeedbackDialog";
+import type { ContextAgentItem, ContextAppItem, ContextPluginItem } from "./components/ComposerAutocomplete";
+import {
+  buildCollaborationModePayload,
+  buildComposerTurnInput,
+  type ComposerDiffCommentAttachment,
+  type ComposerMentionRef,
+  type ComposerPastedTextChip,
+} from "./composerInputSerialization";
+import {
+  executeSlashCommand,
+  fetchMcpServerStatusList,
+  parseInlineSlashSubmit,
+  setThreadMemoryMode,
+  type McpServerStatusEntry,
+} from "./composerSlashController";
+import { getSideSlashUnavailableReason, type AutoReviewDenialItem, type SlashCommandContext } from "./slashCommands";
 import { ProjectsIndexView } from "./components/ProjectsIndexView";
 import { ActivityArchiveDialog, ProjectEditDialog } from "./components/ProjectEditDialog";
 import { InboxView } from "./components/InboxView";
@@ -181,11 +247,15 @@ import { parseRemotePullRequestUrl } from "./remoteReview";
 import { ArchiveView } from "./components/ArchiveView";
 import { ThreadGoalBanner } from "./components/ThreadGoalBanner";
 import { ThreadGoalModal } from "./components/ThreadGoalModal";
-import { ApprovalCenter } from "./components/ApprovalCenter";
-import { PlanPanel } from "./components/PlanPanel";
+import { ApprovalCenter, type PendingPlanConfirmation } from "./components/ApprovalCenter";
+import { PlanPanel, ProposedPlanCard } from "./components/PlanPanel";
 import { TurnDiffPanel } from "./components/TurnDiffPanel";
 import { ComposerContextUsage } from "./components/TokenUsageMeter";
-import { ToolCallCards } from "./components/ToolCallCards";
+import {
+  ToolCallCards,
+  WebSearchActivityRow,
+  SystemEventActivityRow,
+} from "./components/ToolCallCards";
 import { TextSelectionToolbar } from "./components/TextSelectionToolbar";
 import { TooltipLayer } from "./components/TooltipLayer";
 import { HotkeyWindow } from "./components/HotkeyWindow";
@@ -205,6 +275,38 @@ import { CloudNewChatView } from "./components/CloudNewChatView";
 import { useHomeCloudComposer } from "./useHomeCloudComposer";
 import type { PublishedCloudTarget } from "./cloudPublishedChat";
 import type { CloudDraftSession } from "./cloudDraftSession";
+import {
+  SIDE_CHAT_COPY,
+  aggregateParentSideChatRollup,
+  applySideChatNotification,
+  archiveSideChat,
+  createEmptySideChatStore,
+  deleteThreadWithAttachedSideChats,
+  deriveSideChatTabTitle,
+  findSideChatTabByThreadId,
+  listAttachedSideChats,
+  markSideChatTabRead,
+  nextSideChatIndex,
+  openSideChatSession,
+  removeSideChatTab,
+  renameSideChat,
+  resumeSideChat,
+  selectReusableSideChatTab,
+  sideChatLoadingTabId,
+  sideChatTabIdForThread,
+  unarchiveSideChat,
+  unsubscribeSideChat,
+  upsertSideChatTab,
+  type SideChatStoreState,
+  type SideChatTabRecord,
+} from "./sideChatProtocol";
+import {
+  createSelectedTextAttachment,
+  type SelectedTextAttachment,
+} from "./selectedTextSerialization";
+import type { SummarySideChatItem } from "./components/ProjectSourcesPopover";
+import type { SideChatSendPayload } from "./components/SideChatPanel";
+import type { ComposerSelectedTextItem } from "./components/ComposerContextQuoteChips";
 import { applyCloudRecentAction, readCloudRecentChats, sameCloudRecentIdentity, type CloudRecentAction, type CloudRecentChat } from "./cloudRecentChats";
 import { serviceErrorMessage, serviceIdentity, type ServiceIdentity } from "./chatgptService";
 import { ThreadActionsMenu, ThreadActionItem } from "./components/ThreadActionsMenu";
@@ -234,6 +336,40 @@ const ACTIVITY_SCHEDULED_KEY = "sidebar-priority-show-scheduled-v1";
 const LOCALE_OVERRIDE_KEY = "localeOverride";
 const CONFIRM_BEFORE_CLOSE_KEY = "confirm-before-close";
 const DEFAULT_WORKSPACE_FULL_VIEW_KEY = "default-workspace-full-view";
+const COMPOSER_PLAIN_TEXT_MODE_KEY = "codex:composer-plain-text-mode:v1";
+
+function findLastCodeBlockInNodes(nodes: readonly MarkdownBlockNode[]): string | null {
+  for (let i = nodes.length - 1; i >= 0; i -= 1) {
+    const node = nodes[i];
+    if (node.type === "code") return node.code;
+    if (node.type === "blockquote" || node.type === "details") {
+      const nested = findLastCodeBlockInNodes(node.children);
+      if (nested !== null) return nested;
+    }
+    if (node.type === "list") {
+      for (let li = node.items.length - 1; li >= 0; li -= 1) {
+        const nested = findLastCodeBlockInNodes(node.items[li].children);
+        if (nested !== null) return nested;
+      }
+    }
+  }
+  return null;
+}
+
+export function extractLastCodeBlockFromTurns(turnsList: readonly TurnData[]): string | null {
+  for (let ti = turnsList.length - 1; ti >= 0; ti -= 1) {
+    const items = turnsList[ti]?.items ?? [];
+    for (let ii = items.length - 1; ii >= 0; ii -= 1) {
+      const item = items[ii];
+      if (!item || (item.type !== "agentMessage" && item.type !== "plan")) continue;
+      const md = extractTextFromItem(item);
+      if (!md) continue;
+      const found = findLastCodeBlockInNodes(parseMarkdownDocument(md));
+      if (found !== null) return found;
+    }
+  }
+  return null;
+}
 
 function normalizeLocaleOverride(value: unknown): string | null {
   if (typeof value !== "string") return null;
@@ -1047,6 +1183,8 @@ const AppWorkspace: React.FC = () => {
   const activityGenerationRef = useRef(0);
   const activityScopeRef = useRef("");
   const [showRightDrawer, setShowRightDrawer] = useState<boolean>(false);
+  const showRightDrawerRef = useRef<boolean>(showRightDrawer);
+  showRightDrawerRef.current = showRightDrawer;
   const [showTerminal, setShowTerminal] = useState<boolean>(false);
   const [bottomPanelVisible, setBottomPanelVisible] = useState(false);
   const [bottomPanelLauncherVisible, setBottomPanelLauncherVisible] = useState<boolean | null>(null);
@@ -1169,6 +1307,7 @@ const AppWorkspace: React.FC = () => {
   const [selectedReviewFinding, setSelectedReviewFinding] = useState<ModelReviewComment | null>(null);
   const [previewRequestId, setPreviewRequestId] = useState(0);
   const [previewLine, setPreviewLine] = useState<number>();
+  const [previewLineRange, setPreviewLineRange] = useState<{ start: number; end?: number } | null>(null);
   const [directoryReveal, setDirectoryReveal] = useState<{ cwd: string; root?: string; path: string } | null>(null);
   const skillFilePreviewHandlerRef = useRef<((path: string) => Promise<boolean>) | null>(null);
   const registerSkillFilePreviewHandler = useCallback((handler: ((path: string) => Promise<boolean>) | null) => {
@@ -1179,11 +1318,12 @@ const AppWorkspace: React.FC = () => {
       setSelectedReviewFinding(null);
       setSelectedPreviewFile(null);
       setPreviewLine(undefined);
+      setPreviewLineRange(null);
       setShowRightDrawer(true);
     });
     return await skillFilePreviewHandlerRef.current?.(path) ?? false;
   }, []);
-  const openPreviewFile = useCallback((filePath: string, line?: number) => {
+  const openPreviewFile = useCallback((filePath: string, line?: number, endLine?: number) => {
     const trimmed = filePath.trim();
     const isAbsolute = /^(?:[a-zA-Z]:[\\/]|\\\\|\/)/.test(trimmed);
     const baseCwd =
@@ -1193,6 +1333,13 @@ const AppWorkspace: React.FC = () => {
     setSelectedReviewFinding(null);
     setSelectedPreviewFile(resolvedPath);
     setPreviewLine(line);
+    if (typeof setPreviewLineRange === "function") {
+      setPreviewLineRange(
+        line !== undefined
+          ? { start: line, end: endLine !== undefined && endLine >= line ? endLine : line }
+          : null
+      );
+    }
     setPreviewRequestId(current => current + 1);
     setShowRightDrawer(true);
   }, []);
@@ -1229,6 +1376,11 @@ const AppWorkspace: React.FC = () => {
   const showThreadSchedule = activeRoute === "thread" && threadScheduleTask?.threadId === activeThreadId;
   const [activeTurnId, setActiveTurnId] = useState<string | null>(null);
   const [turns, setTurns] = useState<TurnData[]>([]);
+  const turnsRef = useRef<TurnData[]>(turns);
+  turnsRef.current = turns;
+  const [showScrollToBottom, setShowScrollToBottom] = useState<boolean>(false);
+  const [pendingPlanConfirmation, setPendingPlanConfirmation] = useState<PendingPlanConfirmation | null>(null);
+  const terminalStdinBuffersRef = useRef<Map<string, string>>(new Map());
   const [turnsCursor, setTurnsCursor] = useState<string | null>(null);
   const [hasMoreTurns, setHasMoreTurns] = useState<boolean>(false);
   const [loadingEarlierTurns, setLoadingEarlierTurns] = useState<boolean>(false);
@@ -1254,8 +1406,60 @@ const AppWorkspace: React.FC = () => {
   const steerSendPendingRef = useRef(new Set<string>());
   const sendStartPendingRef = useRef(new Set<number>());
   const [requestResponses, setRequestResponses] = useState<Record<string, RequestResponseState>>({});
-  const activePendingRequests = useMemo(() => requestsForThread(pendingRequests, activeThreadId), [pendingRequests, activeThreadId]);
+  // ── Unit P14: Subagents store, per-parent workbench tabs & main-view breadcrumb state ──
+  const [childThreadsStore, setChildThreadsStore] = useState<SubagentStore>({});
+  const childThreadsStoreRef = useRef<SubagentStore>({});
+  childThreadsStoreRef.current = childThreadsStore;
+  const [subagentDiscoveryCompleteFor, setSubagentDiscoveryCompleteFor] = useState<string | null>(null);
+  const [subagentLoadingIds, setSubagentLoadingIds] = useState<string[]>([]);
+  const subagentHydratingRef = useRef<Set<string>>(new Set());
+  const fetchedSubagentMetaIdsRef = useRef<Set<string>>(new Set());
+  const [backgroundAgentTabsByParent, setBackgroundAgentTabsByParent] = useState<
+    Record<string, BackgroundAgentTabRecord[]>
+  >({});
+  const backgroundAgentTabsByParentRef = useRef(backgroundAgentTabsByParent);
+  backgroundAgentTabsByParentRef.current = backgroundAgentTabsByParent;
+  const [activeBackgroundAgentId, setActiveBackgroundAgentId] = useState<string | null>(null);
+  const [backgroundAgentFocusToken, setBackgroundAgentFocusToken] = useState<number>(0);
+  const [selectedSubagentPanelId, setSelectedSubagentPanelId] = useState<string | null>(null);
+  const [selectedSubagentPanelName, setSelectedSubagentPanelName] = useState<string | null>(null);
+  const [activeThreadSubagentParentId, setActiveThreadSubagentParentId] = useState<string | null>(null);
+  const [activeThreadSubagentRecord, setActiveThreadSubagentRecord] = useState<{
+    threadId: string;
+    displayName: string;
+    role: string | null;
+    status: string;
+    canInteract: boolean;
+    isClosed: boolean;
+  } | null>(null);
+  const derivedSubagentRowsRef = useRef<SubagentRow[]>([]);
+  const knownSubagentRowMetaRef = useRef<
+    Map<
+      string,
+      {
+        canInteract: boolean;
+        isClosed: boolean;
+        parentThreadId: string | null;
+        displayName: string;
+        role: string | null;
+        status: string;
+      }
+    >
+  >(new Map());
   const [threadUsage, setThreadUsage] = useState<{ threadId: string; usage: TokenUsageSnapshot | null } | null>(null);
+  // ── Unit P13: Multi-tab Side Chats store, persisted discovery & focus state ──
+  const [sideChatStore, setSideChatStore] = useState<SideChatStoreState>(createEmptySideChatStore);
+  const sideChatStoreRef = useRef<SideChatStoreState>(sideChatStore);
+  sideChatStoreRef.current = sideChatStore;
+  const [attachedSideChatsByParent, setAttachedSideChatsByParent] = useState<Record<string, ThreadSummary[]>>({});
+  const attachedSideChatsByParentRef = useRef<Record<string, ThreadSummary[]>>(attachedSideChatsByParent);
+  attachedSideChatsByParentRef.current = attachedSideChatsByParent;
+  const [sideChatsLoadingByParent, setSideChatsLoadingByParent] = useState<Record<string, boolean>>({});
+  const [sideChatsErrorByParent, setSideChatsErrorByParent] = useState<Record<string, string | null>>({});
+  const [sideChatFocusToken, setSideChatFocusToken] = useState<number>(0);
+  const sideChatDiscoverySeqRef = useRef<Record<string, number>>({});
+  const knownSideChatIdsRef = useRef<Set<string>>(new Set());
+  const consumedSideChatHashRef = useRef<string | null>(null);
   const tokenUsage = threadUsage?.threadId === activeThreadId ? threadUsage.usage : null;
   const [planSteps, setPlanSteps] = useState<Array<{ step: string; status: string }>>([]);
   const [planExplanation, setPlanExplanation] = useState<string | null>(null);
@@ -1486,17 +1690,22 @@ const AppWorkspace: React.FC = () => {
   });
   const [showAgentsMdModal, setShowAgentsMdModal] = useState<boolean>(false);
 
-  // Workspace Files & Skills for @ Mention Autocomplete
+  // Workspace Files & Skills for @ / $ / + Mention Autocomplete
   const [workspaceFiles, setWorkspaceFiles] = useState<string[]>([]);
   const [workspaceFileHits, setWorkspaceFileHits] = useState<WorkspaceFileHit[]>([]);
   const [skills, setSkills] = useState<SkillInfoItem[]>([]);
+  const [skillsLoading, setSkillsLoading] = useState<boolean>(false);
+  const skillsRequestRef = useRef<number>(0);
+  const [customPrompts, setCustomPrompts] = useState<CustomPromptItem[]>([]);
+  const [composerPlugins, setComposerPlugins] = useState<ContextPluginItem[]>([]);
+  const [composerApps, setComposerApps] = useState<ContextAppItem[]>([]);
 
   // Phase 2, 4, 5: Follow-up Queue, Interactive AskUserInput, Pet Widget & Toolbar
   const [followupQueue, setFollowupQueue] = useState<QueuedFollowupPrompt[]>([]);
   const queueListRequestRef = useRef(0);
   const queueMutationThreadsRef = useRef(new Set<string>());
   const steeredQueueItemsRef = useRef(new Map<string, "accepted" | "unknown">());
-  const [, setQueueMutationVersion] = useState(0);
+  const [queueMutationVersion, setQueueMutationVersion] = useState(0);
   const [queueNotice, setQueueNotice] = useState("");
   const queueBusy = activeThreadId ? queueMutationThreadsRef.current.has(activeThreadId) : false;
   const [userInputAnswers, setUserInputAnswers] = useState<Record<string, string>>({});
@@ -1505,13 +1714,28 @@ const AppWorkspace: React.FC = () => {
   const [showSessionParamsPopover, setShowSessionParamsPopover] = useState<boolean>(false);
   const [showExportPopover, setShowExportPopover] = useState<boolean>(false);
   const [showSourcesPopover, setShowSourcesPopover] = useState<boolean>(false);
-  const [initialWorkbenchTab, setInitialWorkbenchTab] = useState<"newTab" | "changes" | "files" | "summary" | "browser" | "sideChat">("changes");
+  const [initialWorkbenchTab, setInitialWorkbenchTab] = useState<
+    "newTab" | "changes" | "files" | "summary" | "browser" | "sideChat" | "subagents" | "backgroundAgent"
+  >("changes");
   const [initialWorkbenchTabKey, setInitialWorkbenchTabKey] = useState<number>(0);
-  const openWorkbenchTab = useCallback((tab: "newTab" | "changes" | "files" | "summary" | "browser" | "sideChat") => {
-    setInitialWorkbenchTab(tab);
-    setInitialWorkbenchTabKey((k) => k + 1);
-    setShowRightDrawer(true);
-  }, []);
+  const openWorkbenchTab = useCallback(
+    (
+      tab:
+        | "newTab"
+        | "changes"
+        | "files"
+        | "summary"
+        | "browser"
+        | "sideChat"
+        | "subagents"
+        | "backgroundAgent"
+    ) => {
+      setInitialWorkbenchTab(tab);
+      setInitialWorkbenchTabKey((k) => k + 1);
+      setShowRightDrawer(true);
+    },
+    []
+  );
   const [findBarFocusToken, setFindBarFocusToken] = useState<number>(0);
   const [revertConfirmTurnId, setRevertConfirmTurnId] = useState<string | null>(null);
   const [revertSubmitting, setRevertSubmitting] = useState<boolean>(false);
@@ -1519,7 +1743,6 @@ const AppWorkspace: React.FC = () => {
   const activeWorkspacePathRef = useRef<string>("");
   const [workbenchShortcutRequest, setWorkbenchShortcutRequest] = useState<{ id: string; requestId: number; cwd: string; wasOpen: boolean } | null>(null);
   const workbenchShortcutSequence = useRef(0);
-  const [sideChatPrompt, setSideChatPrompt] = useState<string>("");
   const [showPopoutModal, setShowPopoutModal] = useState<boolean>(() => window.location.pathname.startsWith("/hotkey-window") || window.location.hash.includes("hotkey-window"));
   const [pinnedSummaryVisible, setPinnedSummaryVisible] = useState<boolean>(false);
   const [settingsInitialSection, setSettingsInitialSection] = useState<SettingsSectionSlug>(() =>
@@ -1539,33 +1762,102 @@ const AppWorkspace: React.FC = () => {
     setActiveHookStatsDialog(null);
   }, [activeThreadId]);
   useEffect(() => {
-    if (activeRoute !== "settings" || !appServerStatus.connected || isThreadWindow || isQuickChatWindow) return;
+    if (!appServerStatus.connected || isThreadWindow) {
+      setComposerPlugins([]);
+      setComposerApps([]);
+      return;
+    }
     let cancelled = false;
     const roots = workspaces.map((workspace) => workspace.path).filter(Boolean);
     void listInstalledPlugins(roots.length > 0 ? roots : undefined)
       .then((res) => {
         if (cancelled) return;
         const summary: Array<{ id: string; displayName: string; logoPath?: string | null; logoDarkPath?: string | null }> = [];
+        const pluginItems: ContextPluginItem[] = [];
         const seen = new Set<string>();
         for (const marketplace of res.marketplaces) {
           for (const plugin of marketplace.plugins) {
             if (!plugin.installed || seen.has(plugin.id)) continue;
             seen.add(plugin.id);
+            const displayName = plugin.interface?.displayName?.trim() || plugin.name;
             summary.push({
               id: plugin.id,
-              displayName: plugin.interface?.displayName?.trim() || plugin.name,
+              displayName,
               logoPath: plugin.interface?.logoUrl || plugin.interface?.logo || null,
               logoDarkPath: plugin.interface?.logoUrlDark || plugin.interface?.logoDark || null,
             });
+            if (plugin.enabled !== false) {
+              pluginItems.push({
+                id: plugin.id,
+                name: displayName,
+                description: plugin.interface?.shortDescription || plugin.interface?.longDescription || undefined,
+                source: marketplace.interface?.displayName || marketplace.name,
+              });
+            }
           }
         }
         setInstalledPluginsSummary(summary);
+        setComposerPlugins(pluginItems);
       })
       .catch(() => {});
+
+    void listApps({ forceRefetch: false })
+      .then((res) => {
+        if (cancelled) return;
+        const items: ContextAppItem[] = res.data.map((app) => ({
+          id: app.id,
+          name: app.name,
+          description: app.description ?? undefined,
+          developer: app.branding?.developer ?? app.appMetadata?.developer ?? null,
+          isAccessible: app.isAccessible,
+          isEnabled: app.isEnabled,
+        }));
+        setComposerApps(items);
+      })
+      .catch(() =>
+        listInstalledApps()
+          .then((installed) => {
+            if (cancelled) return;
+            setComposerApps(
+              installed.map((app) => ({
+                id: app.id,
+                name: app.runtimeName?.trim() || app.id,
+                isAccessible: app.callable,
+                isEnabled: app.enabled,
+              }))
+            );
+          })
+          .catch(() => {
+            if (!cancelled) setComposerApps([]);
+          })
+      );
     return () => {
       cancelled = true;
     };
   }, [activeRoute, appServerStatus.connected, appServerStatus.binaryPath, workspaces, isThreadWindow, isQuickChatWindow]);
+
+  // P11 B05: Scan `<CODEX_HOME>/prompts/*.md` on mount & window focus for `/prompts:<id>`
+  const refreshCustomPrompts = useCallback(async () => {
+    if (!isTauriRuntime()) return;
+    try {
+      const prompts = await tauriInvoke<CustomPromptItem[]>("prompts_list_local");
+      if (Array.isArray(prompts)) {
+        setCustomPrompts(prompts);
+      }
+    } catch {
+      // Best-effort local prompt scan
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshCustomPrompts();
+    if (typeof window === "undefined") return;
+    const onFocus = () => {
+      void refreshCustomPrompts();
+    };
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, [refreshCustomPrompts]);
 
   // Project Script Commands Detection
   const [projectScripts, setProjectScripts] = useState<ProjectScriptCommands>({
@@ -1756,6 +2048,154 @@ const AppWorkspace: React.FC = () => {
   const serverGoalRef = useRef<ThreadGoal | null>(null);
   serverGoalRef.current = serverGoal;
   const handleSaveGoalRef = useRef<((objective: string) => Promise<void>) | null>(null);
+
+  // P09 Composer Input State (pasted text chips, inline mentions, queue edit/pause, /status, /memories, /mcp)
+  const [pastedTextsByScope, setPastedTextsByScope] = useState<Record<string, ComposerPastedTextChip[]>>({});
+  const composerPastedTexts = pastedTextsByScope[promptDraftKey] ?? [];
+  const composerPastedTextsRef = useRef<ComposerPastedTextChip[]>(composerPastedTexts);
+  composerPastedTextsRef.current = composerPastedTexts;
+  const trackedMentionsRef = useRef<ComposerMentionRef[]>([]);
+  const [queuePausedByInterrupt, setQueuePausedByInterrupt] = useState(false);
+  const [editingQueuedItemId, setEditingQueuedItemId] = useState<string | null>(null);
+  const [showStatusDialog, setShowStatusDialog] = useState(false);
+  const [showMemoriesDialog, setShowMemoriesDialog] = useState(false);
+  const [showFeedbackDialog, setShowFeedbackDialog] = useState(false);
+  const [threadUseMemories, setThreadUseMemories] = useState(true);
+  const [threadGenerateMemories, setThreadGenerateMemories] = useState(true);
+  useEffect(() => {
+    setThreadGenerateMemories(true);
+    if (!activeThreadId) {
+      setThreadUseMemories(true);
+    }
+  }, [activeThreadId]);
+  const [mcpSubmenuState, setMcpSubmenuState] = useState<{
+    servers: McpServerStatusEntry[];
+    loading: boolean;
+    error: string | null;
+  }>({ servers: [], loading: false, error: null });
+  const [approvedDenialIds, setApprovedDenialIds] = useState<string[]>([]);
+  const handleAddPastedText = useCallback((chip: ComposerPastedTextChip) => {
+    setPastedTextsByScope((prev) => ({
+      ...prev,
+      [promptDraftKey]: [...(prev[promptDraftKey] ?? []), chip],
+    }));
+  }, [promptDraftKey]);
+  const handleRemovePastedText = useCallback((id: string) => {
+    setPastedTextsByScope((prev) => ({
+      ...prev,
+      [promptDraftKey]: (prev[promptDraftKey] ?? []).filter((chip) => chip.id !== id),
+    }));
+  }, [promptDraftKey]);
+  const clearScopedPastedTexts = useCallback((scopeKey?: string) => {
+    const key = scopeKey ?? promptDraftKey;
+    setPastedTextsByScope((prev) => {
+      if (!prev[key]?.length) return prev;
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+  }, [promptDraftKey]);
+  // Unit P13/P12: Scoped structured selected-text attachments for main composer ("添加到对话")
+  const [selectedTextsByScope, setSelectedTextsByScope] = useState<Record<string, SelectedTextAttachment[]>>({});
+  const mainSelectedTextAttachments = selectedTextsByScope[promptDraftKey] ?? [];
+  const mainSelectedTextAttachmentsRef = useRef<SelectedTextAttachment[]>(mainSelectedTextAttachments);
+  mainSelectedTextAttachmentsRef.current = mainSelectedTextAttachments;
+  const composerSelectedTextItems = useMemo<ComposerSelectedTextItem[]>(
+    () =>
+      mainSelectedTextAttachments.map((item) => ({
+        id: item.id,
+        selectedText: item.text,
+        comment: item.annotation,
+        sourceLabel:
+          item.source?.kind === "file" && item.source.path
+            ? item.source.path
+            : item.source?.kind === "response"
+              ? "对话引用"
+              : undefined,
+      })),
+    [mainSelectedTextAttachments]
+  );
+  const handleAddMainSelectedText = useCallback((attachment: SelectedTextAttachment) => {
+    setSelectedTextsByScope((prev) => ({
+      ...prev,
+      [promptDraftKey]: [...(prev[promptDraftKey] ?? []), attachment],
+    }));
+  }, [promptDraftKey]);
+  const handleRemoveMainSelectedText = useCallback((id: string) => {
+    setSelectedTextsByScope((prev) => ({
+      ...prev,
+      [promptDraftKey]: (prev[promptDraftKey] ?? []).filter((item) => item.id !== id),
+    }));
+  }, [promptDraftKey]);
+  const handleUpdateMainSelectedTextComment = useCallback((id: string, comment: string) => {
+    setSelectedTextsByScope((prev) => ({
+      ...prev,
+      [promptDraftKey]: (prev[promptDraftKey] ?? []).map((item) =>
+        item.id === id ? { ...item, annotation: comment } : item
+      ),
+    }));
+  }, [promptDraftKey]);
+  const handleClearMainSelectedTexts = useCallback((scopeKey?: string) => {
+    const key = scopeKey ?? promptDraftKey;
+    setSelectedTextsByScope((prev) => {
+      if (!prev[key]?.length) return prev;
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+  }, [promptDraftKey]);
+  // Unit P12 (IN-12): Scoped Diff inline comment staging ("# 个评论" chip)
+  const [commentAttachmentsByDraft, setCommentAttachmentsByDraft] = useState<
+    Record<string, ComposerDiffCommentAttachment[]>
+  >({});
+  const composerCommentAttachments = commentAttachmentsByDraft[promptDraftKey] ?? [];
+  const composerCommentAttachmentsRef = useRef<ComposerDiffCommentAttachment[]>(composerCommentAttachments);
+  composerCommentAttachmentsRef.current = composerCommentAttachments;
+  const handleAddCommentAttachment = useCallback((comment: ComposerDiffCommentAttachment) => {
+    setCommentAttachmentsByDraft((prev) => ({
+      ...prev,
+      [promptDraftKey]: [...(prev[promptDraftKey] ?? []), comment],
+    }));
+  }, [promptDraftKey]);
+  const handleRemoveCommentAttachment = useCallback((id: string) => {
+    setCommentAttachmentsByDraft((prev) => ({
+      ...prev,
+      [promptDraftKey]: (prev[promptDraftKey] ?? []).filter((item) => item.id !== id),
+    }));
+  }, [promptDraftKey]);
+  const handleClearCommentAttachments = useCallback((scopeKey?: string) => {
+    const key = scopeKey ?? promptDraftKey;
+    setCommentAttachmentsByDraft((prev) => {
+      if (!prev[key]?.length) return prev;
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+  }, [promptDraftKey]);
+  // Unit P12 (IN-01): Composer plain-text mode preference
+  const [composerPlainTextMode, setComposerPlainTextMode] = useState<boolean>(() => {
+    try {
+      return typeof localStorage !== "undefined" && localStorage.getItem(COMPOSER_PLAIN_TEXT_MODE_KEY) === "true";
+    } catch {
+      return false;
+    }
+  });
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === COMPOSER_PLAIN_TEXT_MODE_KEY) {
+        setComposerPlainTextMode(event.newValue === "true");
+      }
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, []);
+  const handleMentionSelected = useCallback((mention: ComposerMentionRef) => {
+    trackedMentionsRef.current = [
+      ...trackedMentionsRef.current.filter((m) => m.token !== mention.token || m.path !== mention.path),
+      mention,
+    ];
+  }, []);
 
   const composerTextareaRef = useRef<HTMLTextAreaElement | null>(null);
   const [composerFocusRequest, setComposerFocusRequest] = useState(0);
@@ -2147,7 +2587,7 @@ const AppWorkspace: React.FC = () => {
     if (summary != null && !["auto", "concise", "detailed", "none"].includes(String(summary))) throw new Error("无法识别推理摘要配置");
     return { policy: permissionMode === "custom" ? resolveConfiguredExecutionPolicy(config, workspaceRoots) : resolvePresetExecutionPolicy(permissionMode, workspaceRoots, sessionAllowNetwork), summary: typeof summary === "string" ? summary : undefined, config };
   }, [permissionMode, sessionAllowNetwork, captureThreadExecutionPolicy, workHostIdentity, appServerStatus.appServerVersion, workCustomInstructions]);
-  const modelSelection = useModelSelection({
+  const rawModelSelection = useModelSelection({
     models, modelsLoading, connected: appServerStatus.connected,
     threadId: activeThreadId, cwd: activeThreadId ? activeWorkspace?.path : homeWorkspace?.path,
     authMethod: accountInfo?.account?.type ?? null,
@@ -2155,14 +2595,1486 @@ const AppWorkspace: React.FC = () => {
   });
   const {
     selectedModelId, defaultModelSelected, reasoningEffort, fastMode,
-    selectModel: handleSelectComposerModel, selectEffort: setReasoningEffort,
+    selectModel: selectComposerModelRaw, selectEffort: setReasoningEffort,
+    selectConfiguration: selectComposerConfigurationRaw,
     toggleFast: toggleFastMode, getConfiguration: getModelConfiguration,
     hydrateThread: hydrateThreadModel, trackTurn: trackModelTurn,
     beginThreadHydration: beginThreadModelHydration,
     applyThreadSettings: applyModelThreadSettings,
     onUserMessageCompleted: recordModelUserMessage,
-  } = modelSelection;
+  } = rawModelSelection;
+  const notifyMidConversationModelChange = useCallback(
+    (nextModelId: string, useDefault?: boolean) => {
+      if (!activeThreadIdRef.current || turnsRef.current.length === 0) return;
+      const prevModel = findModel(models, selectedModelId);
+      const prevId = prevModel?.model || prevModel?.id || selectedModelId;
+      const targetModel = useDefault
+        ? getDefaultModel(models, rawModelSelection.eligibilityContext)
+        : findModel(models, nextModelId);
+      const targetId = targetModel?.model || targetModel?.id || nextModelId;
+      if (!prevId || !targetId || prevId === targetId) return;
+      const previousLabel = prevModel?.displayName || prevId;
+      showAppToast(
+        `在对话中途更改模型会降低性能。为获得最佳体验，请开始新会话，或切换回 ${previousLabel}。`,
+        "info"
+      );
+    },
+    [models, selectedModelId, rawModelSelection.eligibilityContext, showAppToast]
+  );
+  const handleSelectComposerModel = useCallback(
+    (modelId: string, useDefault?: boolean) => {
+      notifyMidConversationModelChange(modelId, useDefault);
+      return selectComposerModelRaw(modelId, useDefault);
+    },
+    [notifyMidConversationModelChange, selectComposerModelRaw]
+  );
+  const handleSelectComposerConfiguration = useCallback(
+    (configuration: ModelConfiguration, useDefault?: boolean) => {
+      notifyMidConversationModelChange(configuration.model, useDefault);
+      return selectComposerConfigurationRaw(configuration, useDefault);
+    },
+    [notifyMidConversationModelChange, selectComposerConfigurationRaw]
+  );
+  const modelSelection = useMemo(
+    () => ({
+      ...rawModelSelection,
+      selectModel: handleSelectComposerModel,
+      selectConfiguration: handleSelectComposerConfiguration,
+    }),
+    [rawModelSelection, handleSelectComposerModel, handleSelectComposerConfiguration]
+  );
   const selectedModelName = modelRequestName(models, selectedModelId);
+
+  // ── Unit P14: Derived subagent rows, child approval surfacing, discovery & live control ──
+  const subagentParentScopeKey = activeThreadId || "__default__";
+  const activeBackgroundAgentTabs = useMemo<ReadonlyArray<BackgroundAgentTabRecord>>(
+    () => backgroundAgentTabsByParent[subagentParentScopeKey] ?? [],
+    [backgroundAgentTabsByParent, subagentParentScopeKey]
+  );
+
+  const derivedSubagentRows = useMemo<SubagentRow[]>(() => {
+    if (!activeThreadId) return [];
+    return deriveSubagentRows({
+      parentConversationId: activeThreadId,
+      parentTurns: turns,
+      childRecords: childThreadsStore,
+      pendingRequests,
+      parentModel: selectedModelName || selectedModelId || null,
+      discoveryComplete: subagentDiscoveryCompleteFor === activeThreadId,
+    });
+  }, [
+    activeThreadId,
+    turns,
+    childThreadsStore,
+    pendingRequests,
+    selectedModelName,
+    selectedModelId,
+    subagentDiscoveryCompleteFor,
+  ]);
+  derivedSubagentRowsRef.current = derivedSubagentRows;
+
+  useEffect(() => {
+    for (const row of derivedSubagentRows) {
+      knownSubagentRowMetaRef.current.set(row.conversationId, {
+        canInteract: row.canInteract,
+        isClosed: row.isClosed,
+        parentThreadId: row.parentConversationId,
+        displayName: row.displayName,
+        role: row.agentRole,
+        status: row.status,
+      });
+    }
+  }, [derivedSubagentRows]);
+
+  const subagentLookup = useMemo(() => {
+    const map: Record<string, any> = {};
+    for (const thread of threads) {
+      map[thread.id] = thread;
+    }
+    for (const [id, rec] of Object.entries(childThreadsStore)) {
+      map[id] = rec;
+    }
+    return map;
+  }, [threads, childThreadsStore]);
+
+  const directPendingRequests = useMemo(
+    () => requestsForThread(pendingRequests, activeThreadId),
+    [pendingRequests, activeThreadId]
+  );
+  const routedSubagentApproval = useMemo(() => {
+    if (directPendingRequests.length > 0) return null;
+    return selectFirstBackgroundSubagentApproval(derivedSubagentRows, pendingRequests);
+  }, [directPendingRequests.length, derivedSubagentRows, pendingRequests]);
+  const activePendingRequests = useMemo(
+    () =>
+      directPendingRequests.length > 0
+        ? directPendingRequests
+        : routedSubagentApproval
+          ? [routedSubagentApproval.request]
+          : [],
+    [directPendingRequests, routedSubagentApproval]
+  );
+  const activeApprovalActorName = routedSubagentApproval
+    ? routedSubagentApproval.mentionLabel
+    : undefined;
+  const activeApprovalActorThreadId = routedSubagentApproval
+    ? routedSubagentApproval.conversationId
+    : null;
+  const hasActiveSubagents = useMemo(
+    () => derivedSubagentRows.some((r) => r.status === "active" || r.status === "waiting"),
+    [derivedSubagentRows]
+  );
+  const hasPendingSubagentApproval = Boolean(routedSubagentApproval) ||
+    derivedSubagentRows.some((r) => r.hasPendingApproval);
+
+  const composerLiveAgents = useMemo<ContextAgentItem[]>(
+    () =>
+      derivedSubagentRows
+        .filter((row) => row.canInteract && !row.isClosed)
+        .map((row) => ({
+          id: row.conversationId,
+          conversationId: row.conversationId,
+          avatarSeed: row.conversationId,
+          name: row.displayName,
+          role: row.agentRole,
+          description: row.statusSummary || row.objective || undefined,
+          status: row.status,
+          kind: "live" as const,
+        })),
+    [derivedSubagentRows]
+  );
+
+  const activeSubagentParentTitle = useMemo(() => {
+    if (!activeThreadSubagentParentId) return null;
+    const parentInSidebar = threads.find((t) => t.id === activeThreadSubagentParentId);
+    if (parentInSidebar?.name) return parentInSidebar.name;
+    const parentInChildStore = childThreadsStore[activeThreadSubagentParentId];
+    return parentInChildStore?.name || parentInChildStore?.agentNickname || null;
+  }, [activeThreadSubagentParentId, threads, childThreadsStore]);
+
+  const activeSubagentHeaderMeta = useMemo<ActiveSubagentHeaderMeta | null>(() => {
+    if (!activeThreadSubagentParentId || !activeThreadId) return null;
+    const rec = childThreadsStore[activeThreadId] ?? null;
+    const displayName =
+      activeThreadSubagentRecord?.displayName ||
+      resolveSubagentDisplayName({ thread: rec, fallbackName: "子智能体" });
+    const role =
+      activeThreadSubagentRecord?.role ?? resolveSubagentRole({ thread: rec });
+    return {
+      threadId: activeThreadId,
+      displayName,
+      role,
+      status: activeThreadStatus?.type || activeThreadSubagentRecord?.status || undefined,
+    };
+  }, [
+    activeThreadSubagentParentId,
+    activeThreadId,
+    childThreadsStore,
+    activeThreadSubagentRecord,
+    activeThreadStatus?.type,
+  ]);
+
+  const activeSubagentReadonly = Boolean(
+    activeThreadSubagentParentId &&
+      activeThreadSubagentRecord &&
+      !activeThreadSubagentRecord.canInteract
+  );
+  const activeSubagentIsClosed = Boolean(
+    activeThreadSubagentParentId && activeThreadSubagentRecord?.isClosed
+  );
+
+  // Descendant discovery when activeThreadId changes (Official `thread/list` ancestorThreadId + parentThreadId BFS fallback)
+  useEffect(() => {
+    if (!activeThreadId || !appServerStatus.connected) {
+      setSubagentDiscoveryCompleteFor(null);
+      return;
+    }
+    const targetParentId = activeThreadId;
+    let cancelled = false;
+    setSelectedSubagentPanelId(null);
+    setSelectedSubagentPanelName(null);
+    void (async () => {
+      const discovered: any[] = [];
+      try {
+        const res = await callAppServer<any>("thread/list", {
+          ancestorThreadId: targetParentId,
+          sourceKinds: ["subAgentThreadSpawn"],
+          archived: false,
+          sortKey: "created_at",
+          sortDirection: "desc",
+          limit: 200,
+          useStateDbOnly: true,
+        });
+        if (cancelled) return;
+        const list = Array.isArray(res) ? res : res?.data || res?.threads || [];
+        discovered.push(...list);
+      } catch {
+        if (cancelled) return;
+        // Fallback BFS via parentThreadId if ancestorThreadId is unsupported
+        const queue: Array<{ id: string; depth: number }> = [{ id: targetParentId, depth: 0 }];
+        const visited = new Set<string>([targetParentId]);
+        while (queue.length > 0 && !cancelled) {
+          const current = queue.shift()!;
+          if (current.depth >= 4) continue;
+          try {
+            const res = await callAppServer<any>("thread/list", {
+              parentThreadId: current.id,
+              sourceKinds: ["subAgentThreadSpawn"],
+              archived: false,
+              limit: 200,
+            });
+            if (cancelled) return;
+            const page = Array.isArray(res) ? res : res?.data || res?.threads || [];
+            for (const item of page) {
+              if (!item?.id || visited.has(item.id)) continue;
+              visited.add(item.id);
+              discovered.push(item);
+              queue.push({ id: item.id, depth: current.depth + 1 });
+            }
+          } catch {
+            break;
+          }
+        }
+      }
+      if (cancelled) return;
+      if (discovered.length > 0) {
+        setChildThreadsStore((prev) => {
+          let next = prev;
+          for (const thread of discovered) {
+            if (thread && typeof thread.id === "string") {
+              next = upsertSubagentThreadMetadata(next, thread);
+            }
+          }
+          return next;
+        });
+      }
+      setSubagentDiscoveryCompleteFor(targetParentId);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [activeThreadId, appServerStatus.connected]);
+
+  // Hydrate metadata (`thread/read` includeTurns:false) for any child IDs seen in parent turns not yet in store
+  useEffect(() => {
+    if (!activeThreadId || !appServerStatus.connected || turns.length === 0) return;
+    const missingIds: string[] = [];
+    for (const turn of turns) {
+      for (const item of turn.items as Array<Record<string, any>>) {
+        if (item?.type === "collabAgentToolCall" && Array.isArray(item.receiverThreadIds)) {
+          for (const cid of item.receiverThreadIds) {
+            if (
+              typeof cid === "string" &&
+              cid &&
+              cid !== activeThreadId &&
+              !fetchedSubagentMetaIdsRef.current.has(cid)
+            ) {
+              missingIds.push(cid);
+            }
+          }
+        } else if (
+          item?.type === "subAgentActivity" &&
+          typeof item.agentThreadId === "string" &&
+          item.agentThreadId &&
+          item.agentThreadId !== activeThreadId &&
+          !fetchedSubagentMetaIdsRef.current.has(item.agentThreadId)
+        ) {
+          missingIds.push(item.agentThreadId);
+        }
+      }
+    }
+    if (missingIds.length === 0) return;
+    let cancelled = false;
+    const uniqueMissing = [...new Set(missingIds)];
+    for (const cid of uniqueMissing) fetchedSubagentMetaIdsRef.current.add(cid);
+    void (async () => {
+      for (const cid of uniqueMissing) {
+        if (cancelled) return;
+        try {
+          const res = await callAppServer<any>("thread/read", {
+            threadId: cid,
+            includeTurns: false,
+          });
+          if (cancelled) return;
+          const threadObj = res?.thread ?? { id: cid, parentThreadId: activeThreadId };
+          setChildThreadsStore((prev) =>
+            upsertSubagentThreadMetadata(prev, {
+              ...threadObj,
+              id: threadObj.id || cid,
+              parentThreadId:
+                extractSubagentParentId(threadObj) || threadObj.parentThreadId || activeThreadId,
+            })
+          );
+        } catch {
+          if (cancelled) return;
+          setChildThreadsStore((prev) =>
+            prev[cid]
+              ? prev
+              : upsertSubagentThreadMetadata(prev, { id: cid, parentThreadId: activeThreadId })
+          );
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [activeThreadId, turns, appServerStatus.connected]);
+
+  const hydrateSubagentThread = useCallback(
+    async (
+      targetThreadId: string,
+      options?: { canInteract?: boolean; isClosed?: boolean }
+    ) => {
+      if (!targetThreadId || subagentHydratingRef.current.has(targetThreadId)) return;
+      subagentHydratingRef.current.add(targetThreadId);
+      setSubagentLoadingIds((prev) =>
+        prev.includes(targetThreadId) ? prev : [...prev, targetThreadId]
+      );
+      try {
+        let metaThread: any = null;
+        try {
+          const readRes = await callAppServer<any>("thread/read", {
+            threadId: targetThreadId,
+            includeTurns: false,
+          });
+          metaThread = readRes?.thread ?? null;
+          if (metaThread) {
+            setChildThreadsStore((prev) => upsertSubagentThreadMetadata(prev, metaThread));
+          }
+        } catch {
+          // Proceed with turns fetch if read failed
+        }
+
+        const existingRec = childThreadsStoreRef.current[targetThreadId];
+        const statusType = String(
+          metaThread?.status?.type ?? metaThread?.status ?? existingRec?.status?.type ?? "notLoaded"
+        );
+        let resumedRes: any = null;
+        let didResume = Boolean(existingRec?.resumed);
+        if (
+          options?.canInteract &&
+          !options?.isClosed &&
+          (statusType === "notLoaded" || !existingRec?.resumed)
+        ) {
+          try {
+            resumedRes = await callAppServer<any>("thread/resume", {
+              threadId: targetThreadId,
+            });
+            didResume = true;
+            if (resumedRes?.thread) {
+              setChildThreadsStore((prev) => upsertSubagentThreadMetadata(prev, resumedRes.thread));
+            }
+          } catch {
+            // Read-only fallback if resume is unavailable
+          }
+        }
+
+        let loadedTurns: TurnData[] = [];
+        try {
+          const page = await callAppServer<any>("thread/turns/list", {
+            threadId: targetThreadId,
+            limit: 50,
+            sortDirection: "desc",
+            itemsView: "full",
+          });
+          loadedTurns = normalizeTurnsFromList(page, true);
+        } catch {
+          if (resumedRes) {
+            loadedTurns = normalizeTurnsFromThread(resumedRes);
+          }
+        }
+
+        const model =
+          resumedRes?.model ??
+          resumedRes?.thread?.model ??
+          metaThread?.model ??
+          existingRec?.model ??
+          null;
+        const reasoningEffort =
+          resumedRes?.reasoningEffort ??
+          resumedRes?.thread?.reasoningEffort ??
+          metaThread?.reasoningEffort ??
+          existingRec?.reasoningEffort ??
+          null;
+
+        setChildThreadsStore((prev) =>
+          setSubagentThreadHistory(prev, targetThreadId, loadedTurns, {
+            resumed: didResume,
+            model,
+            reasoningEffort,
+          })
+        );
+      } finally {
+        subagentHydratingRef.current.delete(targetThreadId);
+        setSubagentLoadingIds((prev) => prev.filter((id) => id !== targetThreadId));
+      }
+    },
+    []
+  );
+
+  const handleOpenSubagentTab = useCallback(
+    (target: string | SubagentRow, explicitName?: string | null) => {
+      const conversationId = typeof target === "string" ? target : target.conversationId;
+      if (!conversationId) return;
+      const row =
+        typeof target === "string"
+          ? derivedSubagentRowsRef.current.find((r) => r.conversationId === conversationId) ?? null
+          : target;
+      const rec = childThreadsStoreRef.current[conversationId] ?? null;
+      const displayName =
+        explicitName?.replace(/^@+/, "").trim() ||
+        row?.displayName ||
+        resolveSubagentDisplayName({ thread: rec, fallbackName: "后台智能体" });
+      const canInteract = row ? row.canInteract : false;
+      const isClosed = row
+        ? row.isClosed
+        : isClosedSubagentThread(turnsRef.current, conversationId);
+
+      void hydrateSubagentThread(conversationId, { canInteract, isClosed });
+
+      if (canInteract) {
+        const parentKey = activeThreadIdRef.current || "__default__";
+        const tabId = backgroundAgentTabId(conversationId);
+        setBackgroundAgentTabsByParent((prev) => {
+          const existing = prev[parentKey] ?? [];
+          if (existing.some((t) => t.conversationId === conversationId)) {
+            return {
+              ...prev,
+              [parentKey]: existing.map((t) =>
+                t.conversationId === conversationId ? { ...t, displayName } : t
+              ),
+            };
+          }
+          return {
+            ...prev,
+            [parentKey]: [...existing, { tabId, conversationId, displayName }],
+          };
+        });
+        setActiveBackgroundAgentId(conversationId);
+        setBackgroundAgentFocusToken((n) => n + 1);
+        openWorkbenchTab("backgroundAgent");
+      } else {
+        setSelectedSubagentPanelId(conversationId);
+        setSelectedSubagentPanelName(displayName);
+        openWorkbenchTab("subagents");
+      }
+    },
+    [hydrateSubagentThread, openWorkbenchTab]
+  );
+
+  const handleOpenSubagentsPanel = useCallback(() => {
+    setSelectedSubagentPanelId(null);
+    setSelectedSubagentPanelName(null);
+    openWorkbenchTab("subagents");
+  }, [openWorkbenchTab]);
+
+  const handleCloseBackgroundAgentTab = useCallback((conversationId: string) => {
+    const parentKey = activeThreadIdRef.current || "__default__";
+    setBackgroundAgentTabsByParent((prev) => ({
+      ...prev,
+      [parentKey]: (prev[parentKey] ?? []).filter((t) => t.conversationId !== conversationId),
+    }));
+    setActiveBackgroundAgentId((cur) => (cur === conversationId ? null : cur));
+  }, []);
+
+  const handleInterruptSubagent = useCallback(
+    async (targetThreadId: string, explicitTurnId?: string | null) => {
+      if (!targetThreadId) return;
+      const rec = childThreadsStoreRef.current[targetThreadId];
+      const pendingForChild = pendingRequestsRef.current.find(
+        (r) => requestThreadId(r) === targetThreadId
+      );
+      const turnId =
+        explicitTurnId ||
+        rec?.activeTurnId ||
+        rec?.turns.find((t) => t.status === "running" || t.status === "inProgress")?.id ||
+        (typeof pendingForChild?.params?.turnId === "string"
+          ? pendingForChild.params.turnId
+          : null);
+      try {
+        await callAppServer(
+          "turn/interrupt",
+          turnId ? { threadId: targetThreadId, turnId } : { threadId: targetThreadId }
+        );
+      } catch (e) {
+        showAppToast(`中断子智能体未确认：${String(e)}`, "error");
+      }
+    },
+    [showAppToast]
+  );
+
+  const handleSendSubagentMessage = useCallback(
+    async (targetThreadId: string, rawMessage: string) => {
+      const text = rawMessage.trim();
+      if (!targetThreadId || !text) return;
+      const row = derivedSubagentRowsRef.current.find((r) => r.conversationId === targetThreadId);
+      const closed =
+        Boolean(row?.isClosed) || isClosedSubagentThread(turnsRef.current, targetThreadId);
+      if (closed) {
+        showAppToast(CLOSED_SUBAGENT_ERROR_MESSAGE, "error");
+        throw new Error(CLOSED_SUBAGENT_ERROR_MESSAGE);
+      }
+      const rec = childThreadsStoreRef.current[targetThreadId];
+      try {
+        if (rec?.activeTurnId) {
+          await callAppServer("turn/steer", {
+            threadId: targetThreadId,
+            expectedTurnId: rec.activeTurnId,
+            clientUserMessageId: crypto.randomUUID(),
+            input: [{ type: "text", text }],
+          });
+        } else {
+          if (!rec?.resumed || rec?.status?.type === "notLoaded") {
+            await callAppServer("thread/resume", { threadId: targetThreadId }).catch(() => {});
+          }
+          await callAppServer("turn/start", {
+            threadId: targetThreadId,
+            input: [{ type: "text", text }],
+          });
+        }
+      } catch (e: any) {
+        showAppToast(`发送给子智能体失败：${e?.message || String(e)}`, "error");
+        throw e;
+      }
+    },
+    [showAppToast]
+  );
+
+  const handleStopAllSubagents = useCallback(async () => {
+    const targets = derivedSubagentRowsRef.current.filter(
+      (r) => r.canInteract && (r.status === "active" || r.status === "waiting")
+    );
+    if (targets.length === 0) return;
+    await Promise.allSettled(targets.map((r) => handleInterruptSubagent(r.conversationId)));
+  }, [handleInterruptSubagent]);
+
+  // ── Unit P13: Official 26.1120 Side Chat lifecycle, discovery, isolation & Side ↔ Main interactions ──
+  const activeThreadIsArchived = useMemo(() => {
+    if (!activeThreadId) return false;
+    const found = threads.find((t) => t.id === activeThreadId);
+    return Boolean((found as any)?.archived || (found as any)?.isArchived);
+  }, [activeThreadId, threads]);
+
+  const sideChatUnavailableReason = useMemo<string | null>(() => {
+    if (activeThreadSubagentParentId) {
+      return SIDE_CHAT_COPY.slashUnavailableHere;
+    }
+    return getSideSlashUnavailableReason({
+      variant: activeRoute === "thread" || Boolean(activeThreadId) ? "thread" : "home",
+      hasActiveThread: Boolean(activeThreadId),
+      hasMaterializedTurns: turns.length > 0,
+      isArchivedThread: activeThreadIsArchived,
+      cloudActive: isCloudChatRoute || homeCloud.active,
+      chatgptMode: activeRoute === "chatgpt-thread",
+      isSideChat: false,
+      placement: "main",
+    });
+  }, [
+    activeThreadSubagentParentId,
+    activeRoute,
+    activeThreadId,
+    turns.length,
+    activeThreadIsArchived,
+    isCloudChatRoute,
+    homeCloud.active,
+  ]);
+  const canOpenSideChat = sideChatUnavailableReason === null;
+  const sideChatUnavailableReasonRef = useRef<string | null>(sideChatUnavailableReason);
+  sideChatUnavailableReasonRef.current = sideChatUnavailableReason;
+
+  const activeSideChatTabs = useMemo<SideChatTabRecord[]>(() => {
+    if (!activeThreadId) return [];
+    const rawTabs = sideChatStore.byParentId[activeThreadId] ?? [];
+    return rawTabs.map((tab) => {
+      const tabReqs = tab.threadId
+        ? pendingRequests.filter((r) => requestThreadId(r) === tab.threadId)
+        : [];
+      if (tabReqs.length === 0 && tab.pendingRequests.length === 0) return tab;
+      return { ...tab, pendingRequests: tabReqs };
+    });
+  }, [activeThreadId, sideChatStore.byParentId, pendingRequests]);
+
+  const activeSideChatTabId = activeThreadId
+    ? sideChatStore.activeTabIdByParentId[activeThreadId] ?? null
+    : null;
+
+  const summarySideChats = useMemo<SummarySideChatItem[]>(() => {
+    if (!activeThreadId) return [];
+    const openTabs = sideChatStore.byParentId[activeThreadId] ?? [];
+    const persisted = attachedSideChatsByParent[activeThreadId] ?? [];
+    const byKey = new Map<string, SummarySideChatItem>();
+
+    for (const thread of persisted) {
+      if (!thread?.id) continue;
+      const updatedMs = (thread.updatedAt ?? thread.createdAt ?? 0) * 1000;
+      byKey.set(thread.id, {
+        id: thread.id,
+        threadId: thread.id,
+        title: thread.name?.trim() || thread.preview?.trim() || SIDE_CHAT_COPY.title,
+        persistent: true,
+        isOpen: false,
+        isStreaming: activityThreadIsRunning(thread),
+        hasUnread: false,
+        updatedAt: Number.isFinite(updatedMs) ? updatedMs : 0,
+      });
+    }
+
+    for (const tab of openTabs) {
+      const key = tab.threadId ?? tab.tabId;
+      const existing = tab.threadId ? byKey.get(tab.threadId) : undefined;
+      byKey.set(key, {
+        id: key,
+        tabId: tab.tabId,
+        threadId: tab.threadId,
+        title: tab.title,
+        persistent: tab.persistent,
+        isOpen: true,
+        isStreaming: tab.isStreaming || tab.status === "loading",
+        hasUnread: tab.hasUnread,
+        updatedAt: Math.max(tab.createdAt, existing?.updatedAt ?? 0),
+      });
+    }
+
+    return Array.from(byKey.values()).sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
+  }, [activeThreadId, sideChatStore.byParentId, attachedSideChatsByParent]);
+
+  const refreshAttachedSideChats = useCallback(async (parentId: string) => {
+    if (!parentId?.trim()) return;
+    const seq = (sideChatDiscoverySeqRef.current[parentId] ?? 0) + 1;
+    sideChatDiscoverySeqRef.current[parentId] = seq;
+    setSideChatsLoadingByParent((prev) => ({ ...prev, [parentId]: true }));
+    setSideChatsErrorByParent((prev) => ({ ...prev, [parentId]: null }));
+    try {
+      const items = await listAttachedSideChats(parentId, { archived: false });
+      if (sideChatDiscoverySeqRef.current[parentId] !== seq) return;
+      for (const item of items) {
+        if (item?.id) knownSideChatIdsRef.current.add(item.id);
+      }
+      setAttachedSideChatsByParent((prev) => ({ ...prev, [parentId]: items }));
+    } catch (err: any) {
+      if (sideChatDiscoverySeqRef.current[parentId] !== seq) return;
+      setSideChatsErrorByParent((prev) => ({
+        ...prev,
+        [parentId]: err?.message || String(err) || SIDE_CHAT_COPY.retryDiscovery,
+      }));
+    } finally {
+      if (sideChatDiscoverySeqRef.current[parentId] === seq) {
+        setSideChatsLoadingByParent((prev) => ({ ...prev, [parentId]: false }));
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    if (
+      !activeThreadId ||
+      !appServerStatus.connected ||
+      activeThreadSubagentParentId ||
+      isCloudChatRoute ||
+      activeRoute === "chatgpt-thread"
+    ) {
+      return;
+    }
+    void refreshAttachedSideChats(activeThreadId);
+  }, [
+    activeThreadId,
+    appServerStatus.connected,
+    activeThreadSubagentParentId,
+    isCloudChatRoute,
+    activeRoute,
+    refreshAttachedSideChats,
+  ]);
+
+  const resolveSideChatLaunchSettings = useCallback(
+    async (parentId: string) => {
+      const parentThread = threadsRef.current.find((t) => t.id === parentId);
+      const cwd =
+        parentThread?.cwd ||
+        workspaceHintsRef.current[parentId] ||
+        activeWorkspace?.path ||
+        "";
+      const model = selectedModelName || selectedModelId || null;
+      const effort = reasoningEffort || null;
+      const tier = modelSelection.serviceTier ?? (fastMode ? "fast" : null);
+      let approvalPolicy: string | null = null;
+      let sandbox: string | null = null;
+      let sandboxPolicy: unknown = undefined;
+      try {
+        const exec = await resolveExecutionContext(
+          parentId,
+          cwd || undefined,
+          cwd ? [cwd] : []
+        );
+        approvalPolicy = (exec?.policy?.approvalPolicy as string | null) ?? null;
+        sandbox = (exec?.policy?.sandbox as string | null) ?? null;
+        sandboxPolicy = exec?.policy?.sandboxPolicy;
+      } catch {
+        // Leave policy undefined so app-server applies thread/profile defaults; never hardcode "never".
+      }
+      return {
+        cwd,
+        model,
+        reasoningEffort: effort,
+        serviceTier: tier,
+        approvalPolicy,
+        sandbox,
+        sandboxPolicy,
+      };
+    },
+    [
+      activeWorkspace?.path,
+      selectedModelName,
+      selectedModelId,
+      reasoningEffort,
+      modelSelection.serviceTier,
+      fastMode,
+      resolveExecutionContext,
+    ]
+  );
+
+  const dispatchSideChatTurn = useCallback(
+    async (
+      parentId: string,
+      tabId: string,
+      sideThreadId: string,
+      input: any[],
+      displayText: string
+    ) => {
+      const pendingTurnId = `pending-side-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      const optimisticUserTurn: TurnData = {
+        id: pendingTurnId,
+        status: "inProgress",
+        startedAt: Date.now(),
+        items: [
+          {
+            id: `side-u-${Date.now()}`,
+            type: "userMessage",
+            text: displayText,
+            content: input,
+          },
+        ],
+      };
+
+      setSideChatStore((prev) => {
+        const tabs = prev.byParentId[parentId] ?? [];
+        const target = tabs.find((t) => t.tabId === tabId || t.threadId === sideThreadId);
+        if (!target) return prev;
+        const nextInitialPrompt = target.initialPrompt || displayText.trim() || null;
+        const nextTitle = deriveSideChatTabTitle({
+          customName: target.customTitle,
+          initialPrompt: nextInitialPrompt,
+          index: target.index,
+        });
+        return upsertSideChatTab(prev, {
+          ...target,
+          initialPrompt: nextInitialPrompt,
+          title: nextTitle,
+          composerDraft: "",
+          selectedTextAttachments: [],
+          turns: [...target.turns, optimisticUserTurn],
+          activeTurnId: pendingTurnId,
+          isStreaming: true,
+          latestTurnStatus: "inProgress",
+          latestTurnError: null,
+        });
+      });
+
+      try {
+        const settings = await resolveSideChatLaunchSettings(parentId);
+        const res = await callAppServer<any>("turn/start", {
+          threadId: sideThreadId,
+          input,
+          ...(settings.cwd ? { cwd: settings.cwd } : {}),
+          ...(settings.model ? { model: settings.model } : {}),
+          ...(settings.reasoningEffort ? { effort: settings.reasoningEffort } : {}),
+          ...(settings.serviceTier ? { serviceTier: settings.serviceTier } : {}),
+          ...(settings.approvalPolicy ? { approvalPolicy: settings.approvalPolicy } : {}),
+          ...(settings.sandboxPolicy ? { sandboxPolicy: settings.sandboxPolicy } : {}),
+        });
+        const startedTurnId = res?.turn?.id || res?.turnId || res?.id || null;
+        if (startedTurnId) {
+          const turnIdStr = String(startedTurnId);
+          setSideChatStore((prev) => {
+            const tabs = prev.byParentId[parentId] ?? [];
+            const target = tabs.find((t) => t.tabId === tabId || t.threadId === sideThreadId);
+            if (!target) return prev;
+            const hasReal = target.turns.some((t) => t.id === turnIdStr);
+            const nextTurns = hasReal
+              ? target.turns.filter((t) => t.id !== pendingTurnId)
+              : target.turns.map((t) =>
+                  t.id === pendingTurnId ? { ...t, id: turnIdStr, status: "inProgress" } : t
+                );
+            return upsertSideChatTab(prev, {
+              ...target,
+              turns: nextTurns,
+              activeTurnId: target.activeTurnId === pendingTurnId ? turnIdStr : target.activeTurnId,
+            });
+          });
+        }
+      } catch (err: any) {
+        const errMsg = err?.message || String(err);
+        setSideChatStore((prev) => {
+          const tabs = prev.byParentId[parentId] ?? [];
+          const target = tabs.find((t) => t.tabId === tabId || t.threadId === sideThreadId);
+          if (!target) return prev;
+          return upsertSideChatTab(prev, {
+            ...target,
+            isStreaming: false,
+            activeTurnId: null,
+            latestTurnStatus: "failed",
+            latestTurnError: errMsg,
+            turns: target.turns.map((t) =>
+              t.id === pendingTurnId ? { ...t, status: "failed", error: errMsg } : t
+            ),
+          });
+        });
+        showAppToast(`侧边聊天发送失败：${errMsg}`, "error");
+        throw err;
+      }
+    },
+    [resolveSideChatLaunchSettings, showAppToast]
+  );
+
+  const handleOpenSideChat = useCallback(
+    async (
+      initialPrompt?: string,
+      options?: {
+        reuseExisting?: boolean;
+        forceNewTab?: boolean;
+        selectedTextAttachment?: SelectedTextAttachment;
+        autoSubmit?: boolean;
+        submittedInputs?: any[];
+        allowRollback?: boolean;
+      }
+    ): Promise<boolean> => {
+      const unavailableReason = sideChatUnavailableReasonRef.current;
+      if (unavailableReason) {
+        showAppToast(unavailableReason, "info");
+        return false;
+      }
+      const parentId = activeThreadIdRef.current;
+      if (!parentId) {
+        showAppToast(SIDE_CHAT_COPY.slashUnavailableBeforeStart, "info");
+        return false;
+      }
+
+      if (options?.reuseExisting) {
+        const reusable = selectReusableSideChatTab(sideChatStoreRef.current, parentId, {
+          forceNewTab: options.forceNewTab,
+        });
+        if (reusable) {
+          setSideChatStore((prev) => {
+            const tabs = prev.byParentId[parentId] ?? [];
+            const current = tabs.find((t) => t.tabId === reusable.tabId);
+            if (!current) return prev;
+            const nextAttachments = options.selectedTextAttachment
+              ? [...current.selectedTextAttachments, options.selectedTextAttachment]
+              : current.selectedTextAttachments;
+            return upsertSideChatTab(
+              prev,
+              {
+                ...current,
+                selectedTextAttachments: nextAttachments,
+                hasUnread: false,
+              },
+              { activate: true }
+            );
+          });
+          openWorkbenchTab("sideChat");
+          setSideChatFocusToken((n) => n + 1);
+          return true;
+        }
+      }
+
+      const tempId =
+        typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+          ? crypto.randomUUID()
+          : `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      const loadingTabId = sideChatLoadingTabId(tempId);
+      const existingTabs = sideChatStoreRef.current.byParentId[parentId] ?? [];
+      const index = nextSideChatIndex(existingTabs);
+      const trimmedPrompt = typeof initialPrompt === "string" ? initialPrompt.trim() : "";
+      const title = deriveSideChatTabTitle({
+        initialPrompt: trimmedPrompt || undefined,
+        index,
+      });
+
+      const optimisticTab: SideChatTabRecord = {
+        tabId: loadingTabId,
+        parentThreadId: parentId,
+        threadId: null,
+        status: "loading",
+        persistent: true,
+        index,
+        title,
+        customTitle: null,
+        initialPrompt: trimmedPrompt || null,
+        errorMessage: null,
+        turns: [],
+        activeTurnId: null,
+        isStreaming: false,
+        hasUnread: false,
+        latestTurnStatus: null,
+        latestTurnError: null,
+        selectedTextAttachments: options?.selectedTextAttachment
+          ? [options.selectedTextAttachment]
+          : [],
+        composerDraft: options?.autoSubmit ? "" : trimmedPrompt,
+        pendingRequests: [],
+        createdAt: Date.now(),
+      };
+
+      setSideChatStore((prev) => upsertSideChatTab(prev, optimisticTab, { activate: true }));
+      openWorkbenchTab("sideChat");
+
+      try {
+        const settings = await resolveSideChatLaunchSettings(parentId);
+        const forked = await openSideChatSession({
+          parentThreadId: parentId,
+          cwd: settings.cwd || undefined,
+          model: settings.model,
+          reasoningEffort: settings.reasoningEffort,
+          serviceTier: settings.serviceTier,
+          approvalPolicy: settings.approvalPolicy,
+          sandbox: settings.sandbox,
+          preferPersistent: true,
+        });
+        knownSideChatIdsRef.current.add(forked.threadId);
+        const realTabId = sideChatTabIdForThread(forked.threadId);
+        setSideChatStore((prev) => {
+          const parentTabs = prev.byParentId[parentId] ?? [];
+          const loadingTab = parentTabs.find((t) => t.tabId === loadingTabId);
+          const mergedTab: SideChatTabRecord = {
+            ...(loadingTab ?? optimisticTab),
+            tabId: realTabId,
+            threadId: forked.threadId,
+            status: "active",
+            persistent: forked.persistent,
+            errorMessage: null,
+          };
+          const replaced = loadingTab
+            ? parentTabs.map((t) => (t.tabId === loadingTabId ? mergedTab : t))
+            : [...parentTabs.filter((t) => t.tabId !== realTabId), mergedTab];
+          const prevActive = prev.activeTabIdByParentId[parentId];
+          return {
+            byParentId: {
+              ...prev.byParentId,
+              [parentId]: replaced,
+            },
+            activeTabIdByParentId: {
+              ...prev.activeTabIdByParentId,
+              [parentId]:
+                prevActive === loadingTabId || !prevActive ? realTabId : prevActive,
+            },
+          };
+        });
+
+        if (forked.persistent) {
+          void refreshAttachedSideChats(parentId);
+        }
+
+        const submitInputs =
+          options?.submittedInputs && options.submittedInputs.length > 0
+            ? options.submittedInputs
+            : trimmedPrompt
+              ? [{ type: "text", text: trimmedPrompt }]
+              : [];
+
+        if (options?.autoSubmit && submitInputs.length > 0) {
+          try {
+            await dispatchSideChatTurn(
+              parentId,
+              realTabId,
+              forked.threadId,
+              submitInputs,
+              trimmedPrompt
+            );
+          } catch {
+            if (options.allowRollback) {
+              setSideChatStore((prev) => removeSideChatTab(prev, parentId, realTabId));
+              if (!forked.persistent) {
+                void unsubscribeSideChat(forked.threadId).catch(() => {});
+              }
+              return false;
+            }
+          }
+        } else if (activeThreadIdRef.current === parentId) {
+          setSideChatFocusToken((n) => n + 1);
+        }
+        return true;
+      } catch (err: any) {
+        const errMsg = err?.message || SIDE_CHAT_COPY.failedToOpen;
+        if (options?.allowRollback) {
+          setSideChatStore((prev) => removeSideChatTab(prev, parentId, loadingTabId));
+        } else {
+          setSideChatStore((prev) => {
+            const tabs = prev.byParentId[parentId] ?? [];
+            const loadingTab = tabs.find((t) => t.tabId === loadingTabId);
+            if (!loadingTab) return prev;
+            return upsertSideChatTab(prev, {
+              ...loadingTab,
+              status: "failed",
+              errorMessage: errMsg,
+            });
+          });
+        }
+        showAppToast(errMsg, "error");
+        return false;
+      }
+    },
+    [
+      showAppToast,
+      openWorkbenchTab,
+      resolveSideChatLaunchSettings,
+      refreshAttachedSideChats,
+      dispatchSideChatTurn,
+    ]
+  );
+
+  const handleSelectSideChatTab = useCallback((tabId: string) => {
+    const parentId = activeThreadIdRef.current;
+    if (!parentId) return;
+    setSideChatStore((prev) => {
+      const readCleared = markSideChatTabRead(prev, parentId, tabId);
+      return {
+        ...readCleared,
+        activeTabIdByParentId: {
+          ...readCleared.activeTabIdByParentId,
+          [parentId]: tabId,
+        },
+      };
+    });
+    setSideChatFocusToken((n) => n + 1);
+  }, []);
+
+  const handleCloseSideChatTab = useCallback((tabId: string) => {
+    const parentId = activeThreadIdRef.current;
+    if (!parentId) return;
+    const tabs = sideChatStoreRef.current.byParentId[parentId] ?? [];
+    const target = tabs.find((t) => t.tabId === tabId);
+    setSideChatStore((prev) => removeSideChatTab(prev, parentId, tabId));
+    if (target && !target.persistent && target.threadId) {
+      void unsubscribeSideChat(target.threadId).catch(() => {});
+    }
+  }, []);
+
+  const handleSendSideChatMessage = useCallback(
+    async (tabId: string, payload: SideChatSendPayload) => {
+      const parentId = activeThreadIdRef.current;
+      if (!parentId) return;
+      const tabs = sideChatStoreRef.current.byParentId[parentId] ?? [];
+      const tab = tabs.find((t) => t.tabId === tabId);
+      if (!tab?.threadId || !payload.serializedText.trim()) return;
+      await dispatchSideChatTurn(
+        parentId,
+        tabId,
+        tab.threadId,
+        [{ type: "text", text: payload.serializedText }],
+        payload.serializedText
+      );
+    },
+    [dispatchSideChatTurn]
+  );
+
+  const handleInterruptSideChat = useCallback(
+    async (tabId: string) => {
+      const parentId = activeThreadIdRef.current;
+      if (!parentId) return;
+      const tab = (sideChatStoreRef.current.byParentId[parentId] ?? []).find(
+        (t) => t.tabId === tabId
+      );
+      if (!tab?.threadId) return;
+      try {
+        await callAppServer(
+          "turn/interrupt",
+          tab.activeTurnId
+            ? { threadId: tab.threadId, turnId: tab.activeTurnId }
+            : { threadId: tab.threadId }
+        );
+      } catch (err: any) {
+        showAppToast(`中断侧边聊天失败：${err?.message || String(err)}`, "error");
+      }
+    },
+    [showAppToast]
+  );
+
+  const handleRetrySideChatOpen = useCallback(
+    async (tabId: string) => {
+      const parentId = activeThreadIdRef.current;
+      if (!parentId) return;
+      const tab = (sideChatStoreRef.current.byParentId[parentId] ?? []).find(
+        (t) => t.tabId === tabId
+      );
+      setSideChatStore((prev) => removeSideChatTab(prev, parentId, tabId));
+      await handleOpenSideChat(tab?.initialPrompt || tab?.composerDraft || undefined, {
+        selectedTextAttachment: tab?.selectedTextAttachments[0],
+      });
+    },
+    [handleOpenSideChat]
+  );
+
+  const handleRecreateSideChat = useCallback(
+    async (tabId: string) => {
+      const parentId = activeThreadIdRef.current;
+      if (!parentId) return;
+      setSideChatStore((prev) => removeSideChatTab(prev, parentId, tabId));
+      const ok = await handleOpenSideChat();
+      if (!ok) {
+        showAppToast(SIDE_CHAT_COPY.recreateError, "error");
+      }
+    },
+    [handleOpenSideChat, showAppToast]
+  );
+
+  const handleSideChatDraftChange = useCallback((tabId: string, draft: string) => {
+    const parentId = activeThreadIdRef.current;
+    if (!parentId) return;
+    setSideChatStore((prev) => {
+      const tabs = prev.byParentId[parentId] ?? [];
+      const tab = tabs.find((t) => t.tabId === tabId);
+      if (!tab || tab.composerDraft === draft) return prev;
+      return upsertSideChatTab(prev, { ...tab, composerDraft: draft });
+    });
+  }, []);
+
+  const handleAddSideChatSelection = useCallback(
+    (tabId: string, attachment: SelectedTextAttachment) => {
+      const parentId = activeThreadIdRef.current;
+      if (!parentId) return;
+      setSideChatStore((prev) => {
+        const tabs = prev.byParentId[parentId] ?? [];
+        const tab = tabs.find((t) => t.tabId === tabId);
+        if (!tab) return prev;
+        return upsertSideChatTab(prev, {
+          ...tab,
+          selectedTextAttachments: [...tab.selectedTextAttachments, attachment],
+        });
+      });
+      setSideChatFocusToken((n) => n + 1);
+    },
+    []
+  );
+
+  const handleRemoveSideChatSelection = useCallback((tabId: string, attachmentId: string) => {
+    const parentId = activeThreadIdRef.current;
+    if (!parentId) return;
+    setSideChatStore((prev) => {
+      const tabs = prev.byParentId[parentId] ?? [];
+      const tab = tabs.find((t) => t.tabId === tabId);
+      if (!tab) return prev;
+      return upsertSideChatTab(prev, {
+        ...tab,
+        selectedTextAttachments: tab.selectedTextAttachments.filter(
+          (item) => item.id !== attachmentId
+        ),
+      });
+    });
+  }, []);
+
+  const handleRenameSideChatTab = useCallback(
+    async (tabId: string) => {
+      const parentId = activeThreadIdRef.current;
+      if (!parentId) return;
+      const tab = (sideChatStoreRef.current.byParentId[parentId] ?? []).find(
+        (t) => t.tabId === tabId
+      );
+      if (!tab?.threadId) return;
+      const input = window.prompt("重命名侧边聊天", tab.title);
+      const nextName = input?.trim();
+      if (!nextName || nextName === tab.title) return;
+      try {
+        await renameSideChat(tab.threadId, nextName);
+        setSideChatStore((prev) => {
+          const current = (prev.byParentId[parentId] ?? []).find((t) => t.tabId === tabId);
+          if (!current) return prev;
+          return upsertSideChatTab(prev, {
+            ...current,
+            customTitle: nextName,
+            title: deriveSideChatTabTitle({
+              customName: nextName,
+              initialPrompt: current.initialPrompt,
+              index: current.index,
+            }),
+          });
+        });
+        setAttachedSideChatsByParent((prev) => ({
+          ...prev,
+          [parentId]: (prev[parentId] ?? []).map((t) =>
+            t.id === tab.threadId ? { ...t, name: nextName } : t
+          ),
+        }));
+      } catch (err: any) {
+        showAppToast(`重命名侧边聊天失败：${err?.message || String(err)}`, "error");
+      }
+    },
+    [showAppToast]
+  );
+
+  const handleOpenSummarySideChatItem = useCallback(
+    async (item: SummarySideChatItem) => {
+      const parentId = activeThreadIdRef.current;
+      if (!parentId) return;
+      const existingTabs = sideChatStoreRef.current.byParentId[parentId] ?? [];
+      const existing = existingTabs.find(
+        (t) =>
+          (item.tabId && t.tabId === item.tabId) ||
+          (item.threadId && t.threadId === item.threadId)
+      );
+      if (existing) {
+        handleSelectSideChatTab(existing.tabId);
+        openWorkbenchTab("sideChat");
+        return;
+      }
+
+      const sideThreadId = item.threadId || item.id;
+      if (!sideThreadId) return;
+      knownSideChatIdsRef.current.add(sideThreadId);
+      const tabId = sideChatTabIdForThread(sideThreadId);
+      const index = nextSideChatIndex(existingTabs);
+      const initialTitle = item.title || deriveSideChatTabTitle({ index });
+      const loadingRecord: SideChatTabRecord = {
+        tabId,
+        parentThreadId: parentId,
+        threadId: sideThreadId,
+        status: "loading",
+        persistent: item.persistent !== false,
+        index,
+        title: initialTitle,
+        customTitle: item.title || null,
+        initialPrompt: null,
+        errorMessage: null,
+        turns: [],
+        activeTurnId: null,
+        isStreaming: false,
+        hasUnread: false,
+        latestTurnStatus: null,
+        latestTurnError: null,
+        selectedTextAttachments: [],
+        composerDraft: "",
+        pendingRequests: [],
+        createdAt: item.updatedAt || Date.now(),
+      };
+      setSideChatStore((prev) => upsertSideChatTab(prev, loadingRecord, { activate: true }));
+      openWorkbenchTab("sideChat");
+
+      try {
+        const resumed = await resumeSideChat(sideThreadId);
+        if (resumed.expired) {
+          setSideChatStore((prev) =>
+            upsertSideChatTab(prev, {
+              ...loadingRecord,
+              persistent: false,
+              status: "expired",
+              errorMessage: SIDE_CHAT_COPY.expiredDescription,
+            })
+          );
+          return;
+        }
+        let loadedTurns = resumed.turns;
+        if (loadedTurns.length === 0) {
+          try {
+            const page = await callAppServer<any>("thread/turns/list", {
+              threadId: sideThreadId,
+              limit: 50,
+              sortDirection: "desc",
+              itemsView: "full",
+            });
+            loadedTurns = normalizeTurnsFromList(page, true);
+          } catch {
+            // Keep resumed.turns if turns/list is unsupported.
+          }
+        }
+        const serverName =
+          typeof resumed.thread?.name === "string" && resumed.thread.name.trim()
+            ? resumed.thread.name.trim()
+            : item.title || null;
+        setSideChatStore((prev) =>
+          upsertSideChatTab(prev, {
+            ...loadingRecord,
+            status: "active",
+            persistent: !Boolean(resumed.thread?.ephemeral),
+            customTitle: serverName,
+            title: deriveSideChatTabTitle({ customName: serverName, index }),
+            turns: loadedTurns,
+            isStreaming: resumed.thread ? activityThreadIsRunning(resumed.thread) : false,
+            hasUnread: false,
+          })
+        );
+        if (activeThreadIdRef.current === parentId) {
+          setSideChatFocusToken((n) => n + 1);
+        }
+      } catch (err: any) {
+        const errMsg = err?.message || SIDE_CHAT_COPY.failedToOpen;
+        setSideChatStore((prev) =>
+          upsertSideChatTab(prev, {
+            ...loadingRecord,
+            status: "failed",
+            errorMessage: errMsg,
+          })
+        );
+        showAppToast(errMsg, "error");
+      }
+    },
+    [handleSelectSideChatTab, openWorkbenchTab, showAppToast]
+  );
+
+  // Restore `#sidechat=<threadId>` hash deep-link when opening a parent thread
+  useEffect(() => {
+    if (!activeThreadId || !appServerStatus.connected || activeThreadSubagentParentId) return;
+    const rawHash = window.location.hash || "";
+    const match = rawHash.match(/(?:^|[#&])sidechat=([^&]+)/i);
+    if (!match) return;
+    const sideThreadId = decodeURIComponent(match[1]).trim();
+    if (!sideThreadId) return;
+    const key = `${activeThreadId}:${sideThreadId}`;
+    if (consumedSideChatHashRef.current === key) return;
+    consumedSideChatHashRef.current = key;
+    void handleOpenSummarySideChatItem({
+      id: sideThreadId,
+      threadId: sideThreadId,
+      title: SIDE_CHAT_COPY.title,
+      persistent: true,
+    });
+  }, [
+    activeThreadId,
+    appServerStatus.connected,
+    activeThreadSubagentParentId,
+    handleOpenSummarySideChatItem,
+  ]);
+
+  const handleArchiveSideChatTab = useCallback(
+    async (tabIdOrThreadId: string) => {
+      const parentId = activeThreadIdRef.current;
+      if (!parentId) return;
+      const openTab = (sideChatStoreRef.current.byParentId[parentId] ?? []).find(
+        (t) => t.tabId === tabIdOrThreadId || t.threadId === tabIdOrThreadId
+      );
+      const attached = (attachedSideChatsByParentRef.current[parentId] ?? []).find(
+        (t) => t.id === tabIdOrThreadId
+      );
+      const sideThreadId = openTab?.threadId ?? attached?.id ?? null;
+      if (!sideThreadId) return;
+      const archivedTitle =
+        openTab?.title || attached?.name || attached?.preview || SIDE_CHAT_COPY.title;
+      try {
+        await archiveSideChat(sideThreadId);
+        if (openTab) {
+          setSideChatStore((prev) => removeSideChatTab(prev, parentId, openTab.tabId));
+        }
+        setAttachedSideChatsByParent((prev) => ({
+          ...prev,
+          [parentId]: (prev[parentId] ?? []).filter((t) => t.id !== sideThreadId),
+        }));
+        showAppToast(SIDE_CHAT_COPY.sideChatArchivedToast, "success", {
+          label: "撤销",
+          onClick: () => {
+            void (async () => {
+              try {
+                await unarchiveSideChat(sideThreadId);
+                await refreshAttachedSideChats(parentId);
+                if (activeThreadIdRef.current === parentId) {
+                  await handleOpenSummarySideChatItem({
+                    id: sideThreadId,
+                    threadId: sideThreadId,
+                    title: archivedTitle,
+                    persistent: true,
+                  });
+                }
+              } catch (undoErr: any) {
+                showAppToast(
+                  `恢复侧边聊天失败：${undoErr?.message || String(undoErr)}`,
+                  "error"
+                );
+              }
+            })();
+          },
+        });
+      } catch (err: any) {
+        showAppToast(`归档侧边聊天失败：${err?.message || String(err)}`, "error");
+      }
+    },
+    [showAppToast, refreshAttachedSideChats, handleOpenSummarySideChatItem]
+  );
+
+  const handleDeleteSideChatTab = useCallback(
+    async (tabId: string) => {
+      const parentId = activeThreadIdRef.current;
+      if (!parentId) return;
+      const tab = (sideChatStoreRef.current.byParentId[parentId] ?? []).find(
+        (t) => t.tabId === tabId
+      );
+      if (!tab?.threadId) return;
+      const confirmed = window.confirm("确定要永久删除此侧边聊天吗？删除后无法恢复。");
+      if (!confirmed) return;
+      try {
+        await callAppServer("thread/delete", { threadId: tab.threadId });
+        setSideChatStore((prev) => removeSideChatTab(prev, parentId, tabId));
+        setAttachedSideChatsByParent((prev) => ({
+          ...prev,
+          [parentId]: (prev[parentId] ?? []).filter((t) => t.id !== tab.threadId),
+        }));
+        showAppToast("侧边聊天已删除", "success");
+      } catch (err: any) {
+        showAppToast(`删除侧边聊天失败：${err?.message || String(err)}`, "error");
+      }
+    },
+    [showAppToast]
+  );
+
+  const cleanupParentSideChats = useCallback((parentId: string) => {
+    const tabs = sideChatStoreRef.current.byParentId[parentId] ?? [];
+    for (const tab of tabs) {
+      if (!tab.persistent && tab.threadId) {
+        void unsubscribeSideChat(tab.threadId).catch(() => {});
+      }
+    }
+    setSideChatStore((prev) => {
+      if (!prev.byParentId[parentId] && !prev.activeTabIdByParentId[parentId]) return prev;
+      const nextByParent = { ...prev.byParentId };
+      const nextActive = { ...prev.activeTabIdByParentId };
+      delete nextByParent[parentId];
+      delete nextActive[parentId];
+      return { byParentId: nextByParent, activeTabIdByParentId: nextActive };
+    });
+    setAttachedSideChatsByParent((prev) => {
+      if (!prev[parentId]) return prev;
+      const next = { ...prev };
+      delete next[parentId];
+      return next;
+    });
+  }, []);
+
+  const focusMainChatOrApproval = useCallback(() => {
+    const approvalTarget = document.querySelector<HTMLElement>(
+      ".codex-main-area .approval-card button:not([disabled]), .codex-main-area [data-approval-card] button:not([disabled])"
+    );
+    if (approvalTarget) {
+      approvalTarget.focus();
+      return true;
+    }
+    if (composerTextareaRef.current) {
+      composerTextareaRef.current.focus();
+      return true;
+    }
+    return false;
+  }, []);
+
+  const focusActiveSideChat = useCallback(() => {
+    const parentId = activeThreadIdRef.current;
+    if (!parentId) return false;
+    const tabs = sideChatStoreRef.current.byParentId[parentId] ?? [];
+    if (tabs.length === 0) {
+      if (!sideChatUnavailableReasonRef.current) {
+        void handleOpenSideChat();
+        return true;
+      }
+      return false;
+    }
+    const activeId = sideChatStoreRef.current.activeTabIdByParentId[parentId];
+    const target = tabs.find((t) => t.tabId === activeId) ?? tabs[0];
+    handleSelectSideChatTab(target.tabId);
+    openWorkbenchTab("sideChat");
+    return true;
+  }, [handleOpenSideChat, handleSelectSideChatTab, openWorkbenchTab]);
 
   const confirmWorkModelPermissions = useCallback(async (input: {
     identity: ServiceIdentity; cwd: string | undefined; policy: ExecutionPolicy; permissionProfileId: string | null | undefined;
@@ -2615,7 +4527,80 @@ const AppWorkspace: React.FC = () => {
     }
   }, [activeWorkspace?.path]);
 
-  // 3. Refresh Workspace Files, AGENTS.md & Installed Skills
+  // 3a. Authoritative `skills/list` RPC loader (runs on Home without workspace AND workspace changes)
+  const installedPluginsSummaryRef = useRef(installedPluginsSummary);
+  installedPluginsSummaryRef.current = installedPluginsSummary;
+  const refreshSkills = useCallback(
+    async (forceReload = false) => {
+      const requestId = ++skillsRequestRef.current;
+      const cwd = activeThreadCwdRef.current || activeWorkspace?.path || null;
+      setSkillsLoading(true);
+      try {
+        if (appServerStatus.connected) {
+          const response = await listSkills(cwd ? [cwd] : undefined, forceReload);
+          if (requestId !== skillsRequestRef.current) return;
+          const { skills: listed } = flattenSkills(response);
+          const pluginNameById = new Map<string, string>();
+          for (const plugin of installedPluginsSummaryRef.current) {
+            pluginNameById.set(plugin.id, plugin.displayName);
+          }
+          const dirOfPath = (filePath: string): string => {
+            const trimmed = filePath.replace(/[\\/]+$/, "");
+            const idx = Math.max(trimmed.lastIndexOf("/"), trimmed.lastIndexOf("\\"));
+            return idx > 0 ? trimmed.slice(0, idx) : trimmed;
+          };
+          setSkills(
+            listed.map((skill) => ({
+              id: skill.name,
+              name: skill.name,
+              displayName: skill.interface?.displayName?.trim() || null,
+              description: skill.description || "",
+              shortDescription:
+                skill.interface?.shortDescription?.trim() ||
+                skill.shortDescription?.trim() ||
+                null,
+              path: skill.path || "",
+              dirPath: skill.path ? dirOfPath(skill.path) : "",
+              installed: true,
+              content: "",
+              enabled: skill.enabled,
+              isPublic: true,
+              scope: skill.scope,
+              pluginId: skill.pluginId ?? null,
+              pluginName: skill.pluginId ? (pluginNameById.get(skill.pluginId) ?? null) : null,
+            }))
+          );
+          return;
+        }
+      } catch (err) {
+        if (requestId !== skillsRequestRef.current) return;
+        console.warn("skills/list RPC failed, falling back to local scan:", err);
+      } finally {
+        if (requestId === skillsRequestRef.current && appServerStatus.connected) {
+          setSkillsLoading(false);
+        }
+      }
+
+      if (isTauriRuntime()) {
+        try {
+          const localList = await tauriInvoke<SkillInfoItem[]>("skills_list_local", {
+            workspaceRoot: cwd,
+          });
+          if (requestId === skillsRequestRef.current && Array.isArray(localList)) {
+            setSkills(localList);
+          }
+        } catch {
+          // Keep existing skill list on local scan error
+        }
+      }
+      if (requestId === skillsRequestRef.current) {
+        setSkillsLoading(false);
+      }
+    },
+    [appServerStatus.connected, activeWorkspace?.path]
+  );
+
+  // 3b. Refresh Workspace Files & AGENTS.md
   const refreshWorkspaceContext = useCallback(async () => {
     if (!activeWorkspace?.path) return;
     const cwd = activeWorkspace.path;
@@ -2633,11 +4618,6 @@ const AppWorkspace: React.FC = () => {
         showHidden: false,
       }).then((entries) => {
         if (entries) setWorkspaceFiles(entries.map((e) => e.name || e.path));
-      }),
-      tauriInvoke<SkillInfoItem[]>("skills_list_local", {
-        workspaceRoot: cwd,
-      }).then((skillList) => {
-        if (Array.isArray(skillList)) setSkills(skillList);
       }),
       tauriInvoke<ProjectScriptCommands>("detect_project_scripts", {
         cwd,
@@ -2690,6 +4670,7 @@ const AppWorkspace: React.FC = () => {
         if (generation !== refreshThreadsGenerationRef.current) return null;
         const page = Array.isArray(response) ? response : response.data || response.threads || [];
         for (const thread of page) {
+          if (isSubagentThread(thread)) continue;
           if (!items.has(thread.id)) {
             const receipt = Array.isArray(response) ? undefined : response.readStates?.[thread.id];
             items.set(thread.id, receipt !== undefined && isThreadReadState(receipt)
@@ -2721,6 +4702,20 @@ const AppWorkspace: React.FC = () => {
 
   const readStateWritesRef = useRef(new Set<string>());
   const handleSetThreadReadState = useCallback(async (threadId: string, expectedRevision: string, unread: boolean) => {
+    if (!unread) {
+      setSideChatStore((prev) => {
+        const tabs = prev.byParentId[threadId];
+        if (!tabs?.some((t) => t.hasUnread)) return prev;
+        return {
+          ...prev,
+          byParentId: {
+            ...prev.byParentId,
+            [threadId]: tabs.map((t) => (t.hasUnread ? { ...t, hasUnread: false } : t)),
+          },
+        };
+      });
+      if (expectedRevision === "__sidechat_rollup__") return;
+    }
     if (readStateWritesRef.current.has(threadId)) return;
     readStateWritesRef.current.add(threadId);
     try {
@@ -2795,6 +4790,15 @@ const AppWorkspace: React.FC = () => {
       }
     } catch (e) {
       console.warn("config_read failed:", e);
+    }
+  }, []);
+
+  const refreshRateLimits = useCallback(async () => {
+    try {
+      const limits = await callAppServer<any>("account/rateLimits/read", {});
+      setRateLimits(limits ?? null);
+    } catch (e) {
+      console.warn("account/rateLimits/read failed:", e);
     }
   }, []);
 
@@ -3430,9 +5434,128 @@ const AppWorkspace: React.FC = () => {
             console.warn("最近模型记录未保存", error);
           });
         }
+        // Unit P14: Handle live thread/started for subagents without polluting sidebar threads[]
+        if (!replay && method === NOTIFICATION.THREAD_STARTED) {
+          const startedThread = params?.thread;
+          if (startedThread && typeof startedThread.id === "string" && isSubagentThread(startedThread)) {
+            setChildThreadsStore((prev) => applySubagentNotification(prev, payload));
+            return;
+          }
+          // Unit P13: Suppress attached/ephemeral side chats from polluting sidebar threads[]
+          if (
+            startedThread &&
+            typeof startedThread.id === "string" &&
+            (Boolean(startedThread.attachedToThreadId) ||
+              (Boolean(startedThread.forkedFromId) && Boolean(startedThread.ephemeral)) ||
+              knownSideChatIdsRef.current.has(startedThread.id) ||
+              Boolean(findSideChatTabByThreadId(sideChatStoreRef.current, startedThread.id)))
+          ) {
+            knownSideChatIdsRef.current.add(startedThread.id);
+            return;
+          }
+        }
+        // [P13 Step 3 hook]: Strictly isolate side-chat notifications into sideChatStore (zero cross-thread/inbox/sidebar pollution)
+        if (
+          !replay &&
+          typeof eventThreadId === "string" &&
+          eventThreadId &&
+          eventThreadId !== activeThreadIdRef.current
+        ) {
+          const sideMatch = findSideChatTabByThreadId(sideChatStoreRef.current, eventThreadId);
+          if (sideMatch) {
+            const normalizedSidePayload =
+              method === "codex/event/agent_message_delta"
+                ? { ...payload, method: "item/agentMessage/delta" }
+                : payload;
+            setSideChatStore((prev) =>
+              applySideChatNotification(prev, normalizedSidePayload, {
+                activeParentThreadId: activeThreadIdRef.current,
+                visibleTabId: prev.activeTabIdByParentId[sideMatch.parentThreadId] ?? null,
+                rightDrawerOpen: showRightDrawerRef.current,
+              }).store
+            );
+            if (method === NOTIFICATION.THREAD_NAME_UPDATED) {
+              const updatedName =
+                typeof params?.threadName === "string"
+                  ? params.threadName.trim()
+                  : typeof params?.name === "string"
+                    ? params.name.trim()
+                    : "";
+              if (updatedName) {
+                setAttachedSideChatsByParent((prev) => ({
+                  ...prev,
+                  [sideMatch.parentThreadId]: (prev[sideMatch.parentThreadId] ?? []).map((t) =>
+                    t.id === eventThreadId ? { ...t, name: updatedName } : t
+                  ),
+                }));
+              }
+            } else if (
+              method === NOTIFICATION.THREAD_ARCHIVED ||
+              method === NOTIFICATION.THREAD_DELETED
+            ) {
+              setAttachedSideChatsByParent((prev) => ({
+                ...prev,
+                [sideMatch.parentThreadId]: (prev[sideMatch.parentThreadId] ?? []).filter(
+                  (t) => t.id !== eventThreadId
+                ),
+              }));
+            }
+            return;
+          }
+          if (knownSideChatIdsRef.current.has(eventThreadId)) {
+            if (
+              method === NOTIFICATION.THREAD_ARCHIVED ||
+              method === NOTIFICATION.THREAD_DELETED
+            ) {
+              setAttachedSideChatsByParent((prev) => {
+                let changed = false;
+                const next: Record<string, ThreadSummary[]> = {};
+                for (const [pid, list] of Object.entries(prev)) {
+                  const filtered = list.filter((t) => t.id !== eventThreadId);
+                  if (filtered.length !== list.length) changed = true;
+                  next[pid] = filtered;
+                }
+                return changed ? next : prev;
+              });
+            }
+            return;
+          }
+        }
+        // Unit P14: Route non-active child subagent notifications into childThreadsStore (zero cross-thread pollution)
+        if (
+          !replay &&
+          typeof eventThreadId === "string" &&
+          eventThreadId &&
+          eventThreadId !== activeThreadIdRef.current
+        ) {
+          const isTrackedSubagent =
+            Boolean(childThreadsStoreRef.current[eventThreadId]) ||
+            derivedSubagentRowsRef.current.some((r) => r.conversationId === eventThreadId) ||
+            Object.values(backgroundAgentTabsByParentRef.current).some((list) =>
+              list.some((t) => t.conversationId === eventThreadId)
+            );
+          if (isTrackedSubagent) {
+            const isSubagentRoutableEvent =
+              method === NOTIFICATION.THREAD_STATUS_CHANGED ||
+              method === NOTIFICATION.THREAD_NAME_UPDATED ||
+              method === NOTIFICATION.TURN_DIFF_UPDATED ||
+              method === "codex/event/agent_message_delta" ||
+              method.startsWith("turn/") ||
+              method.startsWith("item/");
+            if (isSubagentRoutableEvent) {
+              setChildThreadsStore((prev) =>
+                applySubagentNotification(prev, payload, {
+                  watchedThreadIds: new Set([eventThreadId]),
+                })
+              );
+              return;
+            }
+          }
+        }
         const scopedEvent = method.startsWith("item/") || method.startsWith("turn/") ||
           method === NOTIFICATION.HOOK_STARTED || method === NOTIFICATION.HOOK_COMPLETED ||
           method === "codex/event/agent_message_delta" ||
+          method === NOTIFICATION.MODEL_REROUTED ||
           method === NOTIFICATION.THREAD_COMPACTED || method === NOTIFICATION.THREAD_TOKEN_USAGE;
         if (scopedEvent && eventThreadId !== activeThreadIdRef.current && method !== "turn/completed") return;
         if (scopedEvent && eventThreadId === activeThreadIdRef.current &&
@@ -3442,6 +5565,7 @@ const AppWorkspace: React.FC = () => {
           const turnId = params?.turn?.id || params?.turnId || `turn-${Date.now()}`;
           if (finishedTurnIdsRef.current.has(turnId)) return;
           turnLifecycleRef.current += 1;
+          setPendingPlanConfirmation(null);
           setIsStreaming(true);
           setActiveTurnId(turnId);
           setTurns((prev) => {
@@ -3490,6 +5614,8 @@ const AppWorkspace: React.FC = () => {
           const completedItems = Array.isArray(params?.turn?.items)
             ? params.turn.items
             : null;
+          const completedStatus = params?.turn?.status ?? "completed";
+          let completedPlanContent: string | null = null;
           if (isVisibleThread) setTurns((prev) => {
             const filtered = prev.filter((t) => !(t.id.startsWith("pending-") || t.id.startsWith("user-")) || t.id === turnId);
             return filtered.map((t) => {
@@ -3523,9 +5649,20 @@ const AppWorkspace: React.FC = () => {
                 for (const it of localItems) if (!it?.id) merged.push(it);
                 items = merged;
               }
+              if (completedStatus === "completed") {
+                for (let pIdx = items.length - 1; pIdx >= 0; pIdx -= 1) {
+                  if (items[pIdx]?.type === "plan") {
+                    const planText = extractTextFromItem(items[pIdx]).trim();
+                    if (planText) {
+                      completedPlanContent = planText;
+                      break;
+                    }
+                  }
+                }
+              }
               return {
                 ...t,
-                status: params?.turn?.status ?? "completed",
+                status: completedStatus,
                 completedAt: Date.now(),
                 durationMs: duration,
                 items,
@@ -3533,6 +5670,19 @@ const AppWorkspace: React.FC = () => {
               } as TurnData;
             });
           });
+          if (isVisibleThread && eventThreadId && completedStatus === "completed") {
+            const candidatePlan = completedPlanContent
+              ?? (Array.isArray(completedItems)
+                ? [...completedItems].reverse().filter((it: any) => it?.type === "plan").map(extractTextFromItem).find((txt) => txt.trim().length > 0)?.trim() ?? null
+                : null);
+            if (candidatePlan && (planModeRef.current || Boolean(candidatePlan))) {
+              setPendingPlanConfirmation({
+                threadId: eventThreadId,
+                turnId: turnId || `plan-${Date.now()}`,
+                planContent: candidatePlan,
+              });
+            }
+          }
           refreshGitStatus();
           refreshThreads();
           if (turnId && !isThreadWindow) {
@@ -3606,9 +5756,86 @@ const AppWorkspace: React.FC = () => {
             ...item, type: "commandExecution", command: item.command || params?.command || "command",
             aggregatedOutput: (item.aggregatedOutput ?? item.output ?? "") + (params?.delta || params?.output || ""),
           })));
+        } else if (method === NOTIFICATION.TERMINAL_INTERACTION) {
+          const itemKey = String(params?.itemId ?? params?.callId ?? "terminal");
+          const stdin = typeof params?.stdin === "string" ? params.stdin : "";
+          const prevBuf = terminalStdinBuffersRef.current.get(itemKey) ?? "";
+          const parsed = parseTerminalInteractionStdin(prevBuf, stdin);
+          terminalStdinBuffersRef.current.set(itemKey, parsed.inputBuffer);
+          setTurns((prev) => mergeTimelineItem(prev, eventTurnId, params?.itemId ?? params?.callId, (item) => {
+            const existingList: string[] = Array.isArray(item.terminalInteractions) ? item.terminalInteractions : [];
+            const nextList = parsed.commands.length > 0 ? [...existingList, ...parsed.commands] : existingList;
+            return {
+              ...item,
+              type: item.type || "commandExecution",
+              hasTerminalInteraction: true,
+              terminalInteractions: nextList,
+            };
+          }));
+        } else if (method === NOTIFICATION.FILE_CHANGE_OUTPUT_DELTA) {
+          const delta = typeof params?.delta === "string" ? params.delta : "";
+          if (delta) {
+            setTurns((prev) => mergeTimelineItem(prev, eventTurnId, params?.itemId, (item) => ({
+              ...item,
+              type: "fileChange",
+              status: item.status || "inProgress",
+              output: (item.output || "") + delta,
+            })));
+          }
+        } else if (method === NOTIFICATION.MODEL_REROUTED) {
+          const toModel = String(params?.toModel ?? params?.model ?? "");
+          const rerouteId = `model-rerouted-${eventTurnId || Date.now()}-${toModel}`;
+          setTurns((prev) => mergeTimelineItem(prev, eventTurnId, rerouteId, () => ({
+            id: rerouteId,
+            type: "modelRerouted",
+            fromModel: params?.fromModel ?? null,
+            toModel,
+            reason: params?.reason ?? null,
+          })));
         } else if (method === "item/started" || method === "item/completed") {
           const item = params?.item;
           if (!item) return;
+          // Unit P14: Immediately seed newly referenced child subagent IDs so live child deltas are never dropped
+          if (item.type === "collabAgentToolCall" && Array.isArray(item.receiverThreadIds)) {
+            const seedIds = (item.receiverThreadIds as unknown[]).filter(
+              (cid): cid is string =>
+                typeof cid === "string" &&
+                cid.length > 0 &&
+                cid !== activeThreadIdRef.current &&
+                !childThreadsStoreRef.current[cid]
+            );
+            if (seedIds.length > 0) {
+              setChildThreadsStore((prev) => {
+                let next = prev;
+                for (const cid of seedIds) {
+                  if (!next[cid]) {
+                    next = upsertSubagentThreadMetadata(next, {
+                      id: cid,
+                      parentThreadId: activeThreadIdRef.current,
+                      model: typeof item.model === "string" ? item.model : null,
+                    });
+                  }
+                }
+                return next;
+              });
+            }
+          } else if (
+            item.type === "subAgentActivity" &&
+            typeof item.agentThreadId === "string" &&
+            item.agentThreadId &&
+            item.agentThreadId !== activeThreadIdRef.current &&
+            !childThreadsStoreRef.current[item.agentThreadId]
+          ) {
+            const seedId = item.agentThreadId;
+            setChildThreadsStore((prev) =>
+              prev[seedId]
+                ? prev
+                : upsertSubagentThreadMetadata(prev, {
+                    id: seedId,
+                    parentThreadId: activeThreadIdRef.current,
+                  })
+            );
+          }
           setTurns((prev) => mergeTimelineItem(prev, eventTurnId, item.id, (existing) => {
             const merged = {
               ...existing,
@@ -3707,6 +5934,9 @@ const AppWorkspace: React.FC = () => {
                   ? params.status.activeFlags
                   : [],
               });
+              if (childThreadsStoreRef.current[tid]) {
+                setChildThreadsStore((prev) => applySubagentNotification(prev, payload));
+              }
             }
           }
         } else if (method === "thread/attachment/updated") {
@@ -3787,8 +6017,7 @@ const AppWorkspace: React.FC = () => {
               items: [
                 {
                   id: `compaction-item-${Date.now()}`,
-                  type: "agentMessage",
-                  text: "🗜️ 上下文已压缩（Context compacted）",
+                  type: "contextCompaction",
                 },
               ],
             },
@@ -3803,6 +6032,7 @@ const AppWorkspace: React.FC = () => {
             }, 400);
           }
         } else if (method === NOTIFICATION.SKILLS_CHANGED) {
+          void refreshSkills(true);
           refreshWorkspaceContext();
         } else if (method === "remoteControl/status/changed") {
           if (typeof window !== "undefined" && typeof CustomEvent === "function") {
@@ -3969,6 +6199,7 @@ const AppWorkspace: React.FC = () => {
     refreshGitStatus,
     refreshPendingRequests,
     refreshAccount,
+    refreshSkills,
     refreshWorkspaceContext,
   ]);
 
@@ -3976,6 +6207,10 @@ const AppWorkspace: React.FC = () => {
     refreshGitStatus();
     refreshWorkspaceContext();
   }, [refreshGitStatus, refreshWorkspaceContext]);
+
+  useEffect(() => {
+    void refreshSkills(false);
+  }, [refreshSkills, activeThreadId]);
 
   // 工作区文件系统实时监听：fs/watch + fs/changed → 防抖刷新文件树/Git 状态
   useEffect(() => {
@@ -4813,8 +7048,33 @@ const AppWorkspace: React.FC = () => {
     setActiveRoute("thread");
     setActiveTurnId(null);
     setActiveThreadStatus(null);
+    const knownSubMeta = knownSubagentRowMetaRef.current.get(threadId) ?? null;
+    const knownSubRec = childThreadsStoreRef.current[threadId] ?? null;
+    const preParentId =
+      knownSubMeta?.parentThreadId ??
+      knownSubRec?.parentThreadId ??
+      extractSubagentParentId(knownSubRec?.source) ??
+      null;
+    setActiveThreadSubagentParentId(preParentId);
+    setActiveThreadSubagentRecord(
+      preParentId
+        ? {
+            threadId,
+            displayName:
+              knownSubMeta?.displayName ||
+              resolveSubagentDisplayName({ thread: knownSubRec, fallbackName: "子智能体" }),
+            role: knownSubMeta?.role ?? resolveSubagentRole({ thread: knownSubRec }),
+            status: knownSubMeta?.status || knownSubRec?.status?.type || "idle",
+            canInteract: knownSubMeta ? knownSubMeta.canInteract : true,
+            isClosed: knownSubMeta ? knownSubMeta.isClosed : false,
+          }
+        : null
+    );
     setPlanSteps([]);
     setTurnDiffFiles([]);
+    setPendingPlanConfirmation(null);
+    setShowScrollToBottom(false);
+    terminalStdinBuffersRef.current.clear();
     setTurnsCursor(null);
     setHasMoreTurns(false);
     setWorkThreadRestoreState(null);
@@ -4865,6 +7125,41 @@ const AppWorkspace: React.FC = () => {
       });
       if (!isCurrent()) return;
       hydrateThreadModel(threadId, fullRes, modelHydration);
+      // Unit P14: Detect when viewing a subagent thread directly in the main view
+      const readThreadObj = fullRes?.thread ?? null;
+      const detectedParentId =
+        extractSubagentParentId(readThreadObj) ??
+        knownSubagentRowMetaRef.current.get(threadId)?.parentThreadId ??
+        childThreadsStoreRef.current[threadId]?.parentThreadId ??
+        null;
+      if (readThreadObj && (isSubagentThread(readThreadObj) || detectedParentId)) {
+        setChildThreadsStore((prev) =>
+          upsertSubagentThreadMetadata(prev, {
+            ...readThreadObj,
+            id: readThreadObj.id || threadId,
+            ...(detectedParentId ? { parentThreadId: detectedParentId } : {}),
+          })
+        );
+        const cachedMeta = knownSubagentRowMetaRef.current.get(threadId) ?? null;
+        setActiveThreadSubagentParentId(detectedParentId);
+        setActiveThreadSubagentRecord({
+          threadId,
+          displayName:
+            cachedMeta?.displayName ||
+            resolveSubagentDisplayName({ thread: readThreadObj, fallbackName: "子智能体" }),
+          role: cachedMeta?.role ?? resolveSubagentRole({ thread: readThreadObj }),
+          status: String(
+            readThreadObj?.status?.type ?? readThreadObj?.status ?? cachedMeta?.status ?? "idle"
+          ),
+          canInteract: cachedMeta ? cachedMeta.canInteract : true,
+          isClosed: cachedMeta
+            ? cachedMeta.isClosed
+            : String(readThreadObj?.status?.type ?? readThreadObj?.status ?? "") === "shutdown",
+        });
+      } else {
+        setActiveThreadSubagentParentId(null);
+        setActiveThreadSubagentRecord(null);
+      }
       try {
         const revision = threadExecutionRevisionsRef.current.get(threadId) ?? 0;
         const permissionRevision = workPermissionRevision.current;
@@ -4955,6 +7250,10 @@ const AppWorkspace: React.FC = () => {
       }
 
       // 同步工作区关联状态：优先按项目 ID / 归属匹配，再按目录匹配已知项目或直接同步会话 cwd
+      const threadMemoryMode = fullRes?.thread?.memoryMode ?? fullRes?.memoryMode;
+      if (threadMemoryMode === "disabled" || threadMemoryMode === "enabled") {
+        setThreadGenerateMemories(threadMemoryMode === "enabled");
+      }
       const threadSummary = threadsRef.current.find((t) => t.id === threadId);
       const candidateProjectId = fullRes?.thread?.projectId || threadSummary?.projectId || null;
       const candidateCwd = (
@@ -5091,29 +7390,73 @@ const AppWorkspace: React.FC = () => {
 
   // Fork / Revert / Compact — official thread lifecycle via app-server
   const handleForkThread = useCallback(
-    async (fromTurnId?: string) => {
+    async (fromTurnId?: string, forkMode: "local" | "worktree" = "local") => {
       if (!activeThreadId) {
         showAppToast("请先打开一个会话再派生", "info");
         return;
       }
       try {
-        const res = await callAppServer<any>("thread/fork", {
+        let forkCwd: string | undefined = activeThreadCwdRef.current || activeWorkspace?.path || undefined;
+        if (forkMode === "worktree") {
+          const sourceCwd = activeWorkspace?.path || activeThreadCwdRef.current || "";
+          if (!sourceCwd || !gitStatus?.isGitRepo) {
+            showAppToast("当前项目不是 Git 仓库，无法在新工作树中创建分支", "error");
+            return;
+          }
+          showAppToast("正在为派生会话创建新工作树…", "info");
+          const created = await createWorktree({
+            sourceCwd,
+            startingMode: "HEAD",
+            branchName: null,
+            ownerThreadId: null,
+          });
+          if (!created?.path) {
+            throw new Error("新工作树创建未返回目录");
+          }
+          forkCwd = created.path;
+        }
+        const res = await forkFromTurn({
+          request: callAppServer,
           threadId: activeThreadId,
-          cwd: activeWorkspace?.path || undefined,
-          lastTurnId: fromTurnId || activeTurnId || undefined,
+          turns: turnsRef.current,
+          targetTurnId: fromTurnId ?? null,
+          forkParams: forkCwd ? { cwd: forkCwd } : undefined,
         });
-        const newThreadId = res?.threadId || res?.thread?.id;
-        if (newThreadId) setSidebarCreatedThread({ id: String(newThreadId), cwd: res?.thread?.cwd || activeWorkspace?.path, projectId: res?.thread?.projectId });
+        const newThreadId = res.threadId;
+        if (newThreadId) {
+          const resolvedCwd = res.thread?.cwd || forkCwd;
+          if (resolvedCwd) {
+            setWorkspaceHints((prev) => ({ ...prev, [String(newThreadId)]: resolvedCwd }));
+          }
+          setSidebarCreatedThread({
+            id: String(newThreadId),
+            cwd: resolvedCwd,
+            projectId: res.thread?.projectId,
+          });
+        }
         await refreshThreads();
         if (newThreadId) {
           await selectThread(String(newThreadId));
-          showAppToast("✓ 已从当前会话派生新会话", "success");
+          showAppToast(
+            forkMode === "worktree"
+              ? "✓ 已在新工作树中创建聊天分支"
+              : "✓ 已从当前会话派生新会话",
+            "success"
+          );
         }
       } catch (e: any) {
         showAppToast(`派生会话失败：${e?.message || e}`, "error");
       }
     },
-    [activeThreadId, activeTurnId, activeWorkspace?.path, refreshThreads, selectThread, showAppToast]
+    [
+      activeThreadId,
+      activeWorkspace?.path,
+      gitStatus?.isGitRepo,
+      createWorktree,
+      refreshThreads,
+      selectThread,
+      showAppToast,
+    ]
   );
 
   const handleRevertToTurn = useCallback(
@@ -5447,9 +7790,42 @@ const AppWorkspace: React.FC = () => {
       showAppToast("会话配置尚未恢复，输入已保留，请重新读取。", "error");
       return;
     }
+    if (activeSubagentReadonly) {
+      showAppToast("只读子智能体由父代理自动托管，无法直接发送消息。", "info");
+      return;
+    }
+    if (activeSubagentIsClosed) {
+      showAppToast(CLOSED_SUBAGENT_ERROR_MESSAGE, "error");
+      return;
+    }
     const rawText = (typeof overrideText === "string" ? overrideText : promptInput).trim();
+    const activePastedChips =
+      typeof overrideText === "string"
+        ? []
+        : typeof composerPastedTextsRef !== "undefined"
+          ? composerPastedTextsRef.current
+          : [];
+    const activeSelectedTexts =
+      typeof overrideText === "string"
+        ? []
+        : typeof mainSelectedTextAttachmentsRef !== "undefined"
+          ? mainSelectedTextAttachmentsRef.current
+          : [];
+    const activeCommentAttachments =
+      typeof overrideText === "string"
+        ? []
+        : typeof composerCommentAttachmentsRef !== "undefined"
+          ? composerCommentAttachmentsRef.current
+          : [];
     const sendAppshotGeneration = appshotCaptureGenerations.current[appshotScope] ?? 0;
-    if (!rawText && attachedFiles.length === 0 && appshots.length === 0) return;
+    if (
+      !rawText &&
+      attachedFiles.length === 0 &&
+      appshots.length === 0 &&
+      activePastedChips.length === 0 &&
+      activeSelectedTexts.length === 0 &&
+      activeCommentAttachments.length === 0
+    ) return;
     if (workSendPreparing.current) return;
     let preparedWork: Extract<WorkLocalMessagePreparation, { status: "ready" }> | null = null;
     let existingWork: WorkThreadContext | null = null;
@@ -5526,42 +7902,176 @@ const AppWorkspace: React.FC = () => {
       return;
     }
 
-    // Direct /goal command detection (官方 goal 走 thread/goal/* 协议)
-    if ((preparedWork || existingWork) && /^\/goal(?:\s|$)/.test(rawText)) {
-      showAppToast("Work 目标执行尚未就绪，输入已保留。", "error");
-      return;
-    }
-    if (rawText === "/goal") {
-      setShowGoalModal(true);
-      setPromptInput("");
-      return;
-    }
-
-    const effectiveRawText = rawText;
-    if (rawText.startsWith("/goal ") && handleSaveGoalRef.current) {
-      const goalObjective = rawText.slice(6).trim();
-      if (goalObjective) {
+    // Official inline slash submit interception (`/rename`, `/goal`/`/goooal`, `/side`, `/prompts:<id>`, `/compact`)
+    let effectiveRawText = rawText;
+    const inlineSlash = parseInlineSlashSubmit(rawText, customPrompts);
+    if (inlineSlash) {
+      if (inlineSlash.kind === "rename") {
+        if (!activeThreadId) {
+          showAppToast("请先打开一个会话再重命名", "info");
+          return;
+        }
+        if (inlineSlash.title) {
+          const prevDraft = rawText;
+          setPromptInput("");
+          try {
+            await callAppServer("thread/name/set", {
+              threadId: activeThreadId,
+              name: inlineSlash.title,
+            });
+            setThreads((prev) =>
+              prev.map((t) =>
+                t.id === activeThreadId ? { ...t, name: inlineSlash.title } : t
+              )
+            );
+            showAppToast(`✓ 已重命名为“${inlineSlash.title}”`, "success");
+          } catch (e: any) {
+            setPromptInput((cur) => (cur === "" ? prevDraft : cur));
+            showAppToast(`无法保存更改：${e?.message || e}`, "error");
+          }
+          return;
+        }
         setPromptInput("");
-        await handleSaveGoalRef.current(goalObjective);
+        const currentThread = threadsRef.current.find((t) => t.id === activeThreadId);
+        if (currentThread) {
+          setThreadTitleInput(currentThread.name || currentThread.preview || "本地聊天");
+          setEditingThreadTitle(true);
+        }
         return;
+      }
+      if (inlineSlash.kind === "goal") {
+        if (preparedWork || existingWork) {
+          showAppToast("Work 目标执行尚未就绪，输入已保留。", "error");
+          return;
+        }
+        if (planModeRef.current) {
+          await handleTogglePlanMode();
+        }
+        setPromptInput("");
+        if (inlineSlash.objective && handleSaveGoalRef.current) {
+          await handleSaveGoalRef.current(inlineSlash.objective);
+        } else {
+          setShowGoalModal(true);
+        }
+        return;
+      }
+      if (inlineSlash.kind === "side") {
+        if (sideChatUnavailableReasonRef.current) {
+          showAppToast(sideChatUnavailableReasonRef.current, "info");
+          return;
+        }
+        const prevPrompt = promptInput;
+        const prevFiles = attachedFiles;
+        const prevPasted = activePastedChips;
+        const prevSelections = activeSelectedTexts;
+        const prevComments = activeCommentAttachments;
+        const sidePromptText = inlineSlash.prompt?.trim() ?? "";
+        const sideAppshotContexts = appshots.map((item) => item.context);
+        const sideHasAttachments =
+          prevFiles.length > 0 ||
+          prevPasted.length > 0 ||
+          prevSelections.length > 0 ||
+          prevComments.length > 0 ||
+          sideAppshotContexts.length > 0;
+        const sideInputs =
+          sidePromptText || sideHasAttachments
+            ? buildComposerTurnInput({
+                text: buildAppshotPrompt(sidePromptText, sideAppshotContexts),
+                attachedFiles: prevFiles,
+                pastedTextChips: prevPasted,
+                diffCommentAttachments: prevComments,
+                selectedTextAttachments: prevSelections,
+                trackedMentions: typeof trackedMentionsRef !== "undefined" ? trackedMentionsRef.current : [],
+                workspaceFileHits: typeof workspaceFileHits !== "undefined" ? workspaceFileHits : [],
+                workspaceFiles: typeof workspaceFiles !== "undefined" ? workspaceFiles : [],
+                workspaceRoot: activeWorkspace?.path ?? null,
+                skills: typeof skills !== "undefined" ? skills : [],
+                extraInputs: appshotImageInputs(sideAppshotContexts) as any[],
+              })
+            : undefined;
+        setPromptInput("");
+        if (sideHasAttachments) {
+          setAttachedFiles([]);
+          if (typeof clearScopedPastedTexts === "function") clearScopedPastedTexts();
+          if (typeof handleClearMainSelectedTexts === "function") handleClearMainSelectedTexts();
+          if (typeof handleClearCommentAttachments === "function") handleClearCommentAttachments();
+          if (typeof trackedMentionsRef !== "undefined") trackedMentionsRef.current = [];
+        }
+        const opened = await handleOpenSideChat(sidePromptText || undefined, {
+          autoSubmit: Boolean(sidePromptText || (sideInputs && sideInputs.length > 0)),
+          submittedInputs: sideInputs,
+          allowRollback: true,
+        });
+        if (!opened) {
+          setPromptInput((cur) => (cur === "" ? prevPrompt : cur));
+          if (prevFiles.length > 0) setAttachedFiles((cur) => (cur.length === 0 ? prevFiles : cur));
+          if (prevPasted.length > 0) {
+            setPastedTextsByScope((prev) =>
+              (prev[promptDraftKey]?.length ?? 0) === 0 ? { ...prev, [promptDraftKey]: prevPasted } : prev
+            );
+          }
+          if (prevSelections.length > 0) {
+            setSelectedTextsByScope((prev) =>
+              (prev[promptDraftKey]?.length ?? 0) === 0 ? { ...prev, [promptDraftKey]: prevSelections } : prev
+            );
+          }
+          if (prevComments.length > 0 && typeof setCommentAttachmentsByDraft === "function") {
+            setCommentAttachmentsByDraft((prev) =>
+              (prev[promptDraftKey]?.length ?? 0) === 0 ? { ...prev, [promptDraftKey]: prevComments } : prev
+            );
+          }
+        }
+        return;
+      }
+      if (inlineSlash.kind === "compact") {
+        if (!activeThreadId) {
+          showAppToast("请先打开一个会话再压缩上下文", "info");
+          return;
+        }
+        if (isStreaming) {
+          showAppToast("聊天期间无法使用 Compact", "error");
+          return;
+        }
+        setPromptInput("");
+        await handleCompactThread();
+        return;
+      }
+      if (inlineSlash.kind === "custom-prompt") {
+        effectiveRawText = inlineSlash.expandedText;
       }
     }
 
     const appshotContexts = appshots.map(item => item.context);
     const inputText = buildAppshotPrompt(effectiveRawText, appshotContexts);
-    const nativeInputs: any[] = inputText
-      ? [{ type: "text", text: inputText }]
-      : [];
-    for (const file of attachedFiles) {
-      if (file.imageDataUrl) {
-        nativeInputs.push({ type: "image", url: file.imageDataUrl });
-      } else if (file.kind === "image" || /\.(png|jpe?g|gif|webp|svg|bmp)$/i.test(file.name)) {
-        nativeInputs.push({ type: "localImage", path: file.path });
-      } else {
-        nativeInputs.push({ type: "mention", name: file.name, path: file.path });
-      }
-    }
-    nativeInputs.push(...appshotImageInputs(appshotContexts));
+    const appshotExtras = appshotImageInputs(appshotContexts) as any[];
+    const nativeInputs: any[] = typeof buildComposerTurnInput === "function"
+      ? buildComposerTurnInput({
+          text: inputText,
+          attachedFiles,
+          pastedTextChips: activePastedChips,
+          diffCommentAttachments: activeCommentAttachments,
+          selectedTextAttachments: activeSelectedTexts,
+          trackedMentions: typeof trackedMentionsRef !== "undefined" ? trackedMentionsRef.current : [],
+          workspaceFileHits: typeof workspaceFileHits !== "undefined" ? workspaceFileHits : [],
+          workspaceFiles: typeof workspaceFiles !== "undefined" ? workspaceFiles : [],
+          workspaceRoot: activeWorkspace?.path ?? null,
+          skills: typeof skills !== "undefined" ? skills : [],
+          extraInputs: appshotExtras,
+        })
+      : (() => {
+          const fallback: any[] = inputText ? [{ type: "text", text: inputText }] : [];
+          for (const file of attachedFiles) {
+            if (file.imageDataUrl) {
+              fallback.push({ type: "image", url: file.imageDataUrl });
+            } else if (file.kind === "image" || /\.(png|jpe?g|gif|webp|svg|bmp)$/i.test(file.name)) {
+              fallback.push({ type: "localImage", path: file.path });
+            } else {
+              fallback.push({ type: "mention", name: file.name, path: file.path });
+            }
+          }
+          fallback.push(...appshotExtras);
+          return fallback;
+        })();
 
     if (!preparedWork) setActiveRoute("thread");
 
@@ -5600,6 +8110,10 @@ const AppWorkspace: React.FC = () => {
         if (!overrideText) {
           setPromptInput(current => current === promptInput ? "" : current);
           setAttachedFiles(current => current === attachedFiles ? [] : current);
+          if (typeof clearScopedPastedTexts === "function") clearScopedPastedTexts();
+          if (typeof handleClearMainSelectedTexts === "function") handleClearMainSelectedTexts();
+          if (typeof handleClearCommentAttachments === "function") handleClearCommentAttachments();
+          if (typeof trackedMentionsRef !== "undefined") trackedMentionsRef.current = [];
           clearSentAppshots(appshotScope, appshots, sendAppshotGeneration);
         }
         return true;
@@ -5763,6 +8277,20 @@ const AppWorkspace: React.FC = () => {
           files: attachedFiles,
         };
       }
+      const collaborationMode = typeof buildCollaborationModePayload === "function"
+        ? buildCollaborationModePayload({
+            planMode,
+            model: configuration.model,
+            reasoningEffort: configuration.reasoningEffort,
+          })
+        : {
+            mode: planMode ? "plan" : "default",
+            settings: {
+              model: configuration.model ?? null,
+              reasoning_effort: configuration.reasoningEffort ?? null,
+              developer_instructions: null,
+            },
+          };
       const turnParams = {
         threadId: currentThreadId,
         cwd: targetCwd || undefined,
@@ -5775,6 +8303,7 @@ const AppWorkspace: React.FC = () => {
         approvalsReviewer,
         sandboxPolicy,
         serviceTier: configuration.serviceTier,
+        collaborationMode,
       };
       if (existingWork && draftPolicyTicket !== committedWorkDraftPolicy.current) throw Error("发送前权限或项目已变化，输入已保留，请重新发送。");
       const workFollowUp = existingWork ? projectWorkThreadFollowUp({ scope: existingWork.scope, context: existingWork,
@@ -5823,6 +8352,12 @@ const AppWorkspace: React.FC = () => {
         pendingTurnIdRef.current = null;
         if (!overrideText && attachedFiles.length === 0) {
           setThreadPrompt(currentThreadId, value => value === promptInput ? "" : value);
+        }
+        if (!overrideText) {
+          if (typeof clearScopedPastedTexts === "function") clearScopedPastedTexts();
+          if (typeof handleClearMainSelectedTexts === "function") handleClearMainSelectedTexts();
+          if (typeof handleClearCommentAttachments === "function") handleClearCommentAttachments();
+          if (typeof trackedMentionsRef !== "undefined") trackedMentionsRef.current = [];
         }
       } else {
         pendingAttachmentSaveRef.current = null;
@@ -5886,6 +8421,17 @@ const AppWorkspace: React.FC = () => {
     sessionVerbosity,
     fastMode,
     refreshThreads,
+    customPrompts,
+    activeSubagentReadonly,
+    activeSubagentIsClosed,
+    handleTogglePlanMode,
+    handleOpenSideChat,
+    handleCompactThread,
+    showAppToast,
+    promptDraftKey,
+    clearScopedPastedTexts,
+    handleClearMainSelectedTexts,
+    handleClearCommentAttachments,
   ]);
 
   // ── Thread Goal（官方 thread/goal/*，服务端驱动自主推进）──
@@ -6188,6 +8734,9 @@ const AppWorkspace: React.FC = () => {
     if (!threadId || !turnId || work && turnId === pendingTurnIdRef.current) return;
     try {
       await callAppServer("turn/interrupt", { threadId, turnId });
+      if (typeof followupQueue !== "undefined" && followupQueue.length > 0 && typeof setQueuePausedByInterrupt === "function") {
+        setQueuePausedByInterrupt(true);
+      }
     } catch (e) {
       if (isCurrentThreadRequest(request, threadRequestRef.current, threadId, activeThreadIdRef.current)) {
         showAppToast(`中断请求未确认，请检查运行状态：${String(e)}`, "error");
@@ -6195,6 +8744,21 @@ const AppWorkspace: React.FC = () => {
     }
     // 不在这里强制 setIsStreaming(false)：真实状态由 turn/completed 通知驱动
   }, [showAppToast]);
+
+  // Unit P14: Escape / interrupt on ApprovalCenter routes to the child subagent's threadId when a child approval is surfaced
+  const handleInterruptActiveApprovalTurn = useCallback(async () => {
+    if (routedSubagentApproval && directPendingRequests.length === 0) {
+      const childTid =
+        requestThreadId(routedSubagentApproval.request) || routedSubagentApproval.conversationId;
+      const childTurnId =
+        typeof routedSubagentApproval.request.params?.turnId === "string"
+          ? routedSubagentApproval.request.params.turnId
+          : null;
+      await handleInterruptSubagent(childTid, childTurnId);
+      return;
+    }
+    await handleInterruptTurn();
+  }, [routedSubagentApproval, directPendingRequests.length, handleInterruptSubagent, handleInterruptTurn]);
 
   const handleSteerTurn = useCallback(
     async (text: string, queued?: QueuedFollowupPrompt) => {
@@ -6246,7 +8810,18 @@ const AppWorkspace: React.FC = () => {
   const submitServerResponse = useCallback(
     async (requestId: any, generation: number, result: any, error: any, notificationNonce?: string) => {
       const request = pendingRequestsRef.current.find(r => r.id === requestId && r.generation === generation);
-      if (!request || requestThreadId(request) !== activeThreadIdRef.current) return;
+      const reqTid = request ? requestThreadId(request) : null;
+      const isActiveOrDescendantSubagent =
+        reqTid === activeThreadIdRef.current ||
+        (typeof reqTid === "string" &&
+          reqTid.length > 0 &&
+          (Boolean(childThreadsStoreRef.current[reqTid]) ||
+            derivedSubagentRowsRef.current.some((r) => r.conversationId === reqTid) ||
+            Object.values(backgroundAgentTabsByParentRef.current).some((list) =>
+              list.some((t) => t.conversationId === reqTid)
+            ) ||
+            Boolean(findSideChatTabByThreadId(sideChatStoreRef.current, reqTid))));
+      if (!request || !isActiveOrDescendantSubagent) return;
       if (notificationNonce && request.notificationNonce !== notificationNonce) return;
       const key = pendingRequestKey(request);
       if (request.responseDeliveryUnknown || respondingRequestsRef.current.has(key)) return;
@@ -6345,10 +8920,10 @@ const AppWorkspace: React.FC = () => {
   }, []);
 
   // 服务端在空闲时会自动消费队首消息；这里只提供「立即发送队首」的显式操作。
-  const handleStartServerQueue = useCallback(async () => {
+  const handleStartServerQueue = useCallback(async (targetItem?: QueuedFollowupPrompt) => {
     if (activeRouteRef.current === "chatgpt-thread") return;
     const tid = activeThreadIdRef.current;
-    const first = followupQueue[0];
+    const first = targetItem ?? followupQueue[0];
     if (!tid || !first || queueMutationThreadsRef.current.has(tid) || steeredQueueItemsRef.current.has(`${tid}:${first.id}`)) return;
     const request = threadRequestRef.current;
     const sourceIdentity = executionIdentityRef.current;
@@ -6389,6 +8964,7 @@ const AppWorkspace: React.FC = () => {
         queuedSubmissionId: first.id,
       }));
       if (isCurrentThreadRequest(request, threadRequestRef.current, tid, activeThreadIdRef.current)) {
+        setQueuePausedByInterrupt(false);
         setFollowupQueue(prev => prev.filter(item => item.id !== first.id));
         await refreshThreadQueue(tid);
       }
@@ -6406,7 +8982,11 @@ const AppWorkspace: React.FC = () => {
     const tid = activeThreadIdRef.current;
     const text = promptInput;
     const files = attachedFiles;
-    if (!tid || (!text.trim() && files.length === 0 && appshots.length === 0) || queueMutationThreadsRef.current.has(tid)) return;
+    const pastedChips = composerPastedTextsRef.current;
+    const selectedTexts = mainSelectedTextAttachmentsRef.current;
+    const commentAttachments =
+      typeof composerCommentAttachmentsRef !== "undefined" ? composerCommentAttachmentsRef.current : [];
+    if (!tid || (!text.trim() && files.length === 0 && appshots.length === 0 && pastedChips.length === 0 && selectedTexts.length === 0 && commentAttachments.length === 0) || queueMutationThreadsRef.current.has(tid)) return;
     const request = threadRequestRef.current;
     const identity = executionIdentityRef.current;
     const isCurrent = () => identity === executionIdentityRef.current && isCurrentThreadRequest(request, threadRequestRef.current, tid, activeThreadIdRef.current);
@@ -6423,19 +9003,28 @@ const AppWorkspace: React.FC = () => {
       if (!isCurrent()) return;
       const appshotContexts = appshots.map(item => item.context);
       const inputText = buildAppshotPrompt(text.trim(), appshotContexts);
-      const input: any[] = inputText ? [{ type: "text", text: inputText }] : [];
-      for (const file of files) {
-        input.push(file.imageDataUrl ? { type: "image", url: file.imageDataUrl }
-          : file.kind === "image" || /\.(png|jpe?g|gif|webp|svg|bmp)$/i.test(file.name)
-          ? { type: "localImage", path: file.path }
-          : { type: "mention", name: file.name, path: file.path });
-      }
-      input.push(...appshotImageInputs(appshotContexts));
+      const input: any[] = buildComposerTurnInput({
+        text: inputText,
+        attachedFiles: files,
+        pastedTextChips: pastedChips,
+        diffCommentAttachments: commentAttachments,
+        selectedTextAttachments: selectedTexts,
+        trackedMentions: trackedMentionsRef.current,
+        workspaceFileHits,
+        workspaceFiles,
+        workspaceRoot: activeWorkspace?.path ?? null,
+        skills,
+        extraInputs: appshotImageInputs(appshotContexts) as any[],
+      });
       const result = await callAppServer<{ queuedSubmission: { id: string } }>("thread/queue/add", { threadId: tid, clientUserMessageId: crypto.randomUUID(), input });
       if (!result.queuedSubmission?.id) throw new Error("服务端未返回队列消息 ID");
       if (isCurrent()) {
         setPromptInput(value => value === text ? "" : value);
         setAttachedFiles(current => current === files ? [] : current);
+        clearScopedPastedTexts();
+        handleClearMainSelectedTexts();
+        if (typeof handleClearCommentAttachments === "function") handleClearCommentAttachments();
+        trackedMentionsRef.current = [];
         clearSentAppshots(appshotScope, appshots, sendAppshotGeneration);
         await refreshThreadQueue(tid);
       }
@@ -6445,7 +9034,7 @@ const AppWorkspace: React.FC = () => {
       queueMutationThreadsRef.current.delete(tid);
       setQueueMutationVersion(v => v + 1);
     }
-  }, [promptInput, attachedFiles, appshots, appshotScope, clearSentAppshots, refreshThreadQueue, showAppToast, setPromptInput]);
+  }, [promptInput, attachedFiles, appshots, appshotScope, workspaceFileHits, workspaceFiles, activeWorkspace, skills, clearScopedPastedTexts, handleClearMainSelectedTexts, handleClearCommentAttachments, clearSentAppshots, refreshThreadQueue, showAppToast, setPromptInput]);
 
   const handleCancelQueuedFollowup = useCallback(async (item: QueuedFollowupPrompt) => {
     if (activeRouteRef.current === "chatgpt-thread") return;
@@ -6471,11 +9060,186 @@ const AppWorkspace: React.FC = () => {
     }
   }, [refreshThreadQueue, showAppToast]);
 
+  const handleUpdateQueuedFollowup = useCallback(async (item: QueuedFollowupPrompt, nextText: string) => {
+    if (activeRouteRef.current === "chatgpt-thread") return;
+    const tid = activeThreadIdRef.current;
+    const trimmed = nextText.trim();
+    if (!tid || !item || !trimmed || queueMutationThreadsRef.current.has(tid)) return;
+    const request = threadRequestRef.current;
+    queueMutationThreadsRef.current.add(tid);
+    setQueueMutationVersion(v => v + 1);
+    try {
+      const nonTextItems = Array.isArray(item.input)
+        ? item.input.filter((entry: any) => entry && entry.type !== "text")
+        : [];
+      const nextInput = [{ type: "text", text: trimmed }, ...nonTextItems];
+      await callAppServer("thread/queue/update", {
+        threadId: tid,
+        queuedSubmissionId: item.id,
+        input: nextInput,
+      });
+      if (isCurrentThreadRequest(request, threadRequestRef.current, tid, activeThreadIdRef.current)) {
+        setQueueNotice("");
+        setEditingQueuedItemId(null);
+        await refreshThreadQueue(tid);
+      }
+    } catch (e) {
+      if (isCurrentThreadRequest(request, threadRequestRef.current, tid, activeThreadIdRef.current)) {
+        showAppToast(`更新排队消息失败：${String(e)}`, "error");
+      }
+    } finally {
+      queueMutationThreadsRef.current.delete(tid);
+      setQueueMutationVersion(v => v + 1);
+    }
+  }, [refreshThreadQueue, showAppToast]);
+
+  const handleReorderQueuedFollowup = useCallback(async (orderedIds: string[]) => {
+    if (activeRouteRef.current === "chatgpt-thread") return;
+    const tid = activeThreadIdRef.current;
+    if (!tid || orderedIds.length < 2 || queueMutationThreadsRef.current.has(tid)) return;
+    const request = threadRequestRef.current;
+    queueMutationThreadsRef.current.add(tid);
+    setQueueMutationVersion(v => v + 1);
+    try {
+      await callAppServer("thread/queue/reorder", {
+        threadId: tid,
+        queuedSubmissionIds: orderedIds,
+      });
+      if (isCurrentThreadRequest(request, threadRequestRef.current, tid, activeThreadIdRef.current)) {
+        setQueueNotice("");
+        await refreshThreadQueue(tid);
+      }
+    } catch (e) {
+      if (isCurrentThreadRequest(request, threadRequestRef.current, tid, activeThreadIdRef.current)) {
+        showAppToast(`调整队列顺序失败：${String(e)}`, "error");
+      }
+    } finally {
+      queueMutationThreadsRef.current.delete(tid);
+      setQueueMutationVersion(v => v + 1);
+    }
+  }, [refreshThreadQueue, showAppToast]);
+
+  const handleUndoDeleteQueuedFollowup = useCallback(async (item: QueuedFollowupPrompt) => {
+    if (activeRouteRef.current === "chatgpt-thread") return;
+    const tid = activeThreadIdRef.current;
+    if (!tid || !item || queueMutationThreadsRef.current.has(tid)) return;
+    const request = threadRequestRef.current;
+    queueMutationThreadsRef.current.add(tid);
+    setQueueMutationVersion(v => v + 1);
+    try {
+      const input = Array.isArray(item.input) && item.input.length > 0
+        ? item.input
+        : item.text.trim()
+          ? [{ type: "text", text: item.text.trim() }]
+          : [];
+      if (input.length === 0) return;
+      await callAppServer("thread/queue/add", {
+        threadId: tid,
+        clientUserMessageId: crypto.randomUUID(),
+        input,
+      });
+      if (isCurrentThreadRequest(request, threadRequestRef.current, tid, activeThreadIdRef.current)) {
+        await refreshThreadQueue(tid);
+      }
+    } catch (e) {
+      if (isCurrentThreadRequest(request, threadRequestRef.current, tid, activeThreadIdRef.current)) {
+        showAppToast(`恢复排队消息失败：${String(e)}`, "error");
+      }
+    } finally {
+      queueMutationThreadsRef.current.delete(tid);
+      setQueueMutationVersion(v => v + 1);
+    }
+  }, [refreshThreadQueue, showAppToast]);
+
+  const handleEditLastQueued = useCallback(() => {
+    if (followupQueue.length === 0) return;
+    setEditingQueuedItemId(followupQueue[followupQueue.length - 1].id);
+  }, [followupQueue]);
+
+  // Unit P13: Atomic queued message transfer ("在侧边聊天中打开"): delete from queue -> open/submit in side chat -> rollback queue on failure
+  const handleOpenQueuedInSideChat = useCallback(
+    async (item: QueuedFollowupPrompt) => {
+      if (activeRouteRef.current === "chatgpt-thread") return;
+      if (sideChatUnavailableReasonRef.current) {
+        showAppToast(sideChatUnavailableReasonRef.current, "info");
+        return;
+      }
+      const tid = activeThreadIdRef.current;
+      if (!tid || !item || queueMutationThreadsRef.current.has(tid)) return;
+      const clonedInputs =
+        Array.isArray(item.input) && item.input.length > 0
+          ? item.input.map((entry: any) => (entry && typeof entry === "object" ? { ...entry } : entry))
+          : item.text.trim()
+            ? [{ type: "text", text: item.text.trim() }]
+            : [];
+      if (clonedInputs.length === 0) return;
+
+      const request = threadRequestRef.current;
+      queueMutationThreadsRef.current.add(tid);
+      setQueueMutationVersion((v) => v + 1);
+      let removedFromServerQueue = false;
+      try {
+        const deleted = await callAppServer<{ deleted: boolean }>("thread/queue/delete", {
+          threadId: tid,
+          queuedSubmissionId: item.id,
+        });
+        if (deleted?.deleted !== true) {
+          throw new Error("队列消息移除未确认");
+        }
+        removedFromServerQueue = true;
+        steeredQueueItemsRef.current.delete(`${tid}:${item.id}`);
+        if (isCurrentThreadRequest(request, threadRequestRef.current, tid, activeThreadIdRef.current)) {
+          setFollowupQueue((prev) => prev.filter((row) => row.id !== item.id));
+        }
+
+        const opened = await handleOpenSideChat(item.text, {
+          autoSubmit: true,
+          submittedInputs: clonedInputs,
+          allowRollback: true,
+        });
+        if (!opened) {
+          await callAppServer("thread/queue/add", {
+            threadId: tid,
+            clientUserMessageId: crypto.randomUUID(),
+            input: clonedInputs,
+          });
+          if (isCurrentThreadRequest(request, threadRequestRef.current, tid, activeThreadIdRef.current)) {
+            await refreshThreadQueue(tid);
+          }
+          return;
+        }
+        if (isCurrentThreadRequest(request, threadRequestRef.current, tid, activeThreadIdRef.current)) {
+          setQueueNotice("");
+          await refreshThreadQueue(tid);
+        }
+      } catch (err: any) {
+        if (removedFromServerQueue) {
+          await callAppServer("thread/queue/add", {
+            threadId: tid,
+            clientUserMessageId: crypto.randomUUID(),
+            input: clonedInputs,
+          }).catch(() => {});
+        }
+        if (isCurrentThreadRequest(request, threadRequestRef.current, tid, activeThreadIdRef.current)) {
+          await refreshThreadQueue(tid);
+          showAppToast(`转移到侧边聊天失败，已保留原排队消息：${err?.message || String(err)}`, "error");
+        }
+      } finally {
+        queueMutationThreadsRef.current.delete(tid);
+        setQueueMutationVersion((v) => v + 1);
+      }
+    },
+    [handleOpenSideChat, refreshThreadQueue, showAppToast]
+  );
+
   // 切换会话时载入该会话的服务端队列
   useEffect(() => {
     queueListRequestRef.current += 1;
     setFollowupQueue([]);
     setQueueNotice("");
+    setQueuePausedByInterrupt(false);
+    setEditingQueuedItemId(null);
+    trackedMentionsRef.current = [];
     if (activeThreadId) void refreshThreadQueue(activeThreadId);
   }, [activeThreadId, refreshThreadQueue]);
 
@@ -6668,6 +9432,7 @@ const AppWorkspace: React.FC = () => {
           thread = latest;
         }
         const receipt = await archiveLocalThread(thread);
+        cleanupParentSideChats(thread.id);
         if (!project && activeThreadIdRef.current === thread.id) {
           startNewThread();
         }
@@ -6684,7 +9449,7 @@ const AppWorkspace: React.FC = () => {
         archiveMutationPendingRef.current = false;
       }
     },
-    [archiveLocalThread, startNewThread, showAppToast, undoProjectArchive]
+    [archiveLocalThread, cleanupParentSideChats, startNewThread, showAppToast, undoProjectArchive]
   );
 
   const handleArchiveProjectThreads = useCallback(async (projectId: string, projectName: string, confirmed: ThreadSummary[]) => {
@@ -6786,12 +9551,14 @@ const AppWorkspace: React.FC = () => {
       if (!currentId) return;
       try {
         showAppToast("正在分叉会话...", "info");
-        const res = await callAppServer<any>("thread/fork", {
+        const res = await forkFromTurn({
+          request: callAppServer,
           threadId: currentId,
-          ...(turnId ? { lastTurnId: turnId } : {}),
+          turns: turnsRef.current,
+          targetTurnId: turnId ?? null,
         });
-        const newThreadId = res?.thread?.id || res?.threadId || res?.id;
-        if (newThreadId) setSidebarCreatedThread({ id: String(newThreadId), cwd: res?.thread?.cwd || threadsRef.current.find((thread) => thread.id === currentId)?.cwd || undefined, projectId: res?.thread?.projectId });
+        const newThreadId = res.threadId;
+        if (newThreadId) setSidebarCreatedThread({ id: String(newThreadId), cwd: res.thread?.cwd || threadsRef.current.find((thread) => thread.id === currentId)?.cwd || undefined, projectId: res.thread?.projectId });
         await refreshThreads();
         if (newThreadId) {
           selectThread(newThreadId);
@@ -6802,20 +9569,26 @@ const AppWorkspace: React.FC = () => {
         showAppToast("分叉会话失败: " + (err?.message || err), "error");
       }
     },
-    [callAppServer, refreshThreads, selectThread, showAppToast]
+    [refreshThreads, selectThread, showAppToast]
   );
 
   const handleDeleteThread = useCallback(
     async (thread: ThreadSummary, e: React.MouseEvent) => {
       e.stopPropagation();
       const confirmDelete = window.confirm(
-        `确定要彻底删除聊天 "${thread.name || thread.preview || thread.id}" 吗？此操作无法撤销。`
+        `${SIDE_CHAT_COPY.deleteParentDialogTitle}\n\n"${thread.name || thread.preview || thread.id}"\n${SIDE_CHAT_COPY.deleteParentDialogDescription}`
       );
       if (!confirmDelete) return;
       try {
-        await tauriInvoke("thread_delete", {
-          threadId: thread.id,
-        });
+        const cascade = await deleteThreadWithAttachedSideChats(thread.id);
+        if (!cascade.deletedParent) {
+          showAppToast(
+            cascade.errorMessage || SIDE_CHAT_COPY.attachedDeletionIncomplete,
+            "error"
+          );
+          return;
+        }
+        cleanupParentSideChats(thread.id);
         refreshThreadsGenerationRef.current += 1;
         activitySessionRef.current = excludeActivityThreads(activitySessionRef.current, [thread.id]);
         setThreads((prev) => prev.filter((t) => t.id !== thread.id));
@@ -6825,11 +9598,11 @@ const AppWorkspace: React.FC = () => {
           startNewThread();
         }
       } catch (err) {
-        console.warn("thread_delete failed:", err);
+        console.warn("thread/delete failed:", err);
         showAppToast("删除失败: " + String(err), "error");
       }
     },
-    [activeThreadId, startNewThread, showAppToast]
+    [activeThreadId, startNewThread, showAppToast, cleanupParentSideChats]
   );
 
   const handleRevealPath = useCallback(
@@ -6845,10 +9618,28 @@ const AppWorkspace: React.FC = () => {
     [showAppToast]
   );
 
-  const activeThreadObj = useMemo(
-    () => threads.find((t) => t.id === activeThreadId) || null,
-    [threads, activeThreadId]
-  );
+  const activeThreadObj = useMemo<ThreadSummary | null>(() => {
+    if (!activeThreadId) return null;
+    const listed = threads.find((t) => t.id === activeThreadId);
+    if (listed) return listed;
+    const sub = childThreadsStore[activeThreadId];
+    if (!sub) return null;
+    return {
+      id: sub.id,
+      name: sub.name || sub.agentNickname || null,
+      preview: sub.preview ?? null,
+      cwd: sub.cwd ?? null,
+      model: sub.model ?? null,
+      reasoningEffort: sub.reasoningEffort ?? null,
+      status: sub.status ?? undefined,
+      source: sub.source,
+      agentNickname: sub.agentNickname,
+      agentRole: sub.agentRole,
+      createdAt: sub.createdAtMs ?? undefined,
+      updatedAt: sub.updatedAtMs ?? undefined,
+      recencyAt: sub.recencyAtMs ?? null,
+    };
+  }, [threads, activeThreadId, childThreadsStore]);
   activeThreadCwdRef.current = activeThreadObj?.cwd || "";
   activeWorkspacePathRef.current = activeWorkspace?.path || "";
 
@@ -7062,7 +9853,9 @@ const AppWorkspace: React.FC = () => {
     "fork-thread": () => void handleForkThread(),
     "open-review-tab": () => openWorkbenchTab("changes"),
     "open-review": () => setActiveRoute("review"),
-    "open-side-chat": () => openWorkbenchTab("sideChat"),
+    "open-side-chat": () => { void handleOpenSideChat(); },
+    "focus-main-chat": () => focusMainChatOrApproval(),
+    "focus-side-chat": () => focusActiveSideChat(),
     "copy-working-dir": () => { if (!activeWorkspace?.path) return false; void handleThreadMenuAction("copy_cwd"); },
     "copy-last-code-block": async () => {
       const blocks: string[] = [];
@@ -7382,6 +10175,83 @@ const AppWorkspace: React.FC = () => {
     }
   }, [turns, showAppToast, copyThreadText]);
 
+  const resolveMarkdownFilePath = useCallback((filePath: string): string => {
+    const trimmed = filePath.trim();
+    const isAbsolute = /^(?:[a-zA-Z]:[\\/]|\\\\|\/)/.test(trimmed);
+    const baseCwd = activeThreadCwdRef.current || activeWorkspacePathRef.current || "";
+    return !isAbsolute && baseCwd ? joinFsPath(baseCwd, trimmed.replace(/^\.[\\/]/, "")) : trimmed;
+  }, []);
+
+  const handleOpenExternalFile = useCallback(
+    async (filePath: string, line?: number, endLine?: number) => {
+      const resolved = resolveMarkdownFilePath(filePath);
+      if (!resolved) return;
+      if (!isTauriRuntime()) {
+        openPreviewFile(resolved, line, endLine);
+        return;
+      }
+      try {
+        await tauriInvoke("open_path_external", { path: resolved });
+      } catch (err) {
+        showAppToast(`在外部打开文件失败: ${String(err)}`, "error");
+      }
+    },
+    [resolveMarkdownFilePath, openPreviewFile, showAppToast]
+  );
+
+  const handleRevealFileInExplorer = useCallback(
+    (filePath: string) => {
+      const resolved = resolveMarkdownFilePath(filePath);
+      if (!resolved) return;
+      void handleRevealPath(resolved);
+    },
+    [resolveMarkdownFilePath, handleRevealPath]
+  );
+
+  const handleReadFileContents = useCallback(
+    async (filePath: string): Promise<string | null> => {
+      const resolved = resolveMarkdownFilePath(filePath);
+      if (!resolved || !isTauriRuntime()) return null;
+      try {
+        const res = await tauriInvoke<{ isBinary?: boolean; content?: string | null }>("fs_read_preview", {
+          path: resolved,
+          maxBytes: 262144,
+        });
+        if (res && !res.isBinary && typeof res.content === "string") {
+          return res.content;
+        }
+        return null;
+      } catch {
+        return null;
+      }
+    },
+    [resolveMarkdownFilePath]
+  );
+
+  const handleOpenExternalUrl = useCallback(
+    (url: string) => {
+      const trimmed = url.trim();
+      if (!/^https?:\/\//i.test(trimmed)) return;
+      if (isTauriRuntime() && /^https:\/\//i.test(trimmed)) {
+        void tauriInvoke("review_link_open", { url: trimmed }).catch(() => {
+          window.open(trimmed, "_blank", "noopener,noreferrer");
+        });
+        return;
+      }
+      window.open(trimmed, "_blank", "noopener,noreferrer");
+    },
+    []
+  );
+
+  const handleCopyLastCodeBlock = useCallback(async () => {
+    const code = extractLastCodeBlockFromTurns(turnsRef.current);
+    if (code === null) {
+      showAppToast("当前会话暂无可复制的代码块", "info");
+      return false;
+    }
+    return await copyThreadText(code, "✓ 已复制最后一个代码块");
+  }, [copyThreadText, showAppToast]);
+
   const handleClearCurrentThread = useCallback(() => {
     if (turns.length === 0) return;
     const ok = window.confirm("确定要清空当前会话的消息内容并重置为新对话吗？");
@@ -7391,157 +10261,266 @@ const AppWorkspace: React.FC = () => {
     showAppToast("✓ 已重置并开启全新会话", "info");
   }, [turns.length, startNewThread, showAppToast]);
 
-  const handleSlashAction = useCallback((action: string) => {
+  const handleClearWorkspace = useCallback(() => {
+    void startNewThread(undefined, undefined, true);
+  }, [startNewThread]);
+
+  const handleResetModelToDefault = useCallback(() => {
+    const defaultModel = getDefaultModel(models, modelSelection.eligibilityContext);
+    if (!defaultModel) return;
+    const defaultEffort = defaultModel.defaultReasoningEffort ?? null;
+    if (modelSelection.selectConfiguration) {
+      void modelSelection.selectConfiguration(
+        {
+          model: defaultModel.model || defaultModel.id,
+          reasoningEffort: defaultEffort,
+          serviceTier: null,
+        },
+        true,
+      );
+    } else {
+      handleSelectComposerModel(defaultModel.id, true);
+      if (defaultEffort) setReasoningEffort(defaultEffort);
+      if (fastMode) void toggleFastMode();
+    }
+  }, [models, modelSelection, handleSelectComposerModel, setReasoningEffort, fastMode, toggleFastMode]);
+
+  const handleOpenMcpSubmenu = useCallback(() => {
+    const activeCwd = activeThreadObj?.cwd || activeWorkspace?.path || null;
+    setMcpSubmenuState((prev) => ({ ...prev, loading: true, error: null }));
+    void fetchMcpServerStatusList(callAppServer, undefined, {
+      mergeConfigRead: true,
+      cwd: activeCwd,
+    })
+      .then((servers) => {
+        setMcpSubmenuState({ servers, loading: false, error: null });
+      })
+      .catch((err) => {
+        setMcpSubmenuState({
+          servers: [],
+          loading: false,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      });
+  }, [activeThreadObj?.cwd, activeWorkspace?.path]);
+
+  const threadAutoReviewDenials = useMemo<AutoReviewDenialItem[]>(() => {
+    const approvedSet = new Set(approvedDenialIds);
+    const out: AutoReviewDenialItem[] = [];
+    for (const turn of turns) {
+      for (const item of turn.items) {
+        if (item.type !== "patchAutoReviewDenial") continue;
+        const id = String(item.id || item.targetItemId || `${turn.id}:${out.length}`);
+        if (approvedSet.has(id)) continue;
+        out.push({
+          id,
+          title: String(item.title || item.actionLabel || item.targetItemId || "自动审查驳回操作"),
+          rationale: typeof item.rationale === "string" ? item.rationale : typeof item.reason === "string" ? item.reason : null,
+          event: item.event ?? item,
+        });
+      }
+    }
+    return out;
+  }, [turns, approvedDenialIds]);
+
+  const handleSlashAction = useCallback((action: string, payload?: Record<string, unknown>) => {
     if (isQuickChatWindow && ![
       "open_goal_dialog", "toggle_plan", "toggle_fast", "toggle_worktree", "new_chat",
-      "steer_turn", "enqueue_followup", "approve_recent_denial",
+      "compact_thread", "compact", "show_status", "status", "open_feedback", "feedback",
+      "approve_recent_denial", "autoreview",
     ].includes(action)) {
       showAppToast("此操作需要在主窗口中执行，请先回到主窗口。", "info");
       return;
     }
-    if (action === "open_goal_dialog") {
-      setShowGoalModal(true);
-    } else if (action === "toggle_plan") {
-      setPlanMode((v) => !v);
-    } else if (action === "toggle_fast") {
-      void toggleFastMode();
-    } else if (action === "toggle_worktree") {
-      setUseWorktree((v) => !v);
-    } else if (action === "open_terminal") {
-      setShowTerminal(true);
-    } else if (action === "open_diff") {
-      setShowRightDrawer(true);
-    } else if (action === "new_chat") {
-      startNewThread();
-    } else if (action === "fork_thread") {
-      handleForkThread();
-    } else if (action === "rename_thread") {
-      if (activeThreadObj) {
-        setThreadTitleInput(
-          activeThreadObj.name || activeThreadObj.preview || "本地聊天"
-        );
-        setEditingThreadTitle(true);
-      } else {
-        showAppToast("请先打开一个会话再重命名", "info");
-      }
-    } else if (action === "archive_thread") {
-      if (activeThreadObj) void handleArchiveThread(activeThreadObj);
-    } else if (action === "toggle_thread_pin") {
-      if (activeThreadId) handleTogglePinThread(activeThreadId);
-    } else if (action === "toggle_pet") {
-      handleToggleInAppPet(!petVisible);
-    } else if (action === "open_usage_settings") {
-      setSettingsInitialSection("usage");
-      setActiveRoute("settings");
-    } else if (action === "show_status") {
-      const used = tokenUsage?.last?.totalTokens;
-      const cap = tokenUsage?.modelContextWindow;
-      const contextText =
-        typeof used === "number" && typeof cap === "number" && cap > 0
-          ? ` · 上下文 ${Math.round((Math.min(used, cap) / cap) * 100)}%`
-          : "";
-      showAppToast(
-        `服务状态：${appServerStatus.connected ? "已连接" : "未连接"} · 模型：${selectedModelId || "默认"}${contextText}`,
-        "info"
-      );
-    } else if (action === "open_model_picker" || action === "open_reasoning_picker") {
+
+    if (action === "open_model_picker" || action === "open_reasoning_picker") {
       shortcutHandlersRef.current["open-model-picker"]?.();
-    } else if (action === "open_mcp_status") {
-      setActiveRoute("plugins");
-    } else if (action === "open_project_picker") {
-      setActiveRoute("projects");
-    } else if (action === "open_memories") {
-      setSettingsInitialSection("personalization");
-      setActiveRoute("settings");
-    } else if (action === "open_feedback") {
-      showAppToast("反馈入口：可在设置 → 常规中查看应用信息", "info");
-    } else if (action === "set_followup_queue") {
-      const trimmed = promptInput.trim();
-      if (trimmed && !trimmed.startsWith("/queue")) {
-        void handleEnqueueFollowup();
-      } else {
-        setFollowUpMode("queue");
-        showAppToast("已切换后续消息模式：排队（Queue）", "info");
-      }
-    } else if (action === "set_followup_steer") {
-      const trimmed = promptInput.trim();
-      if (trimmed && !trimmed.startsWith("/steer")) {
-        void handleSteerTurn(promptInput);
-      } else {
-        setFollowUpMode("steer");
-        showAppToast("已切换后续消息模式：引导（Steer）", "info");
-      }
-    } else if (action === "open_side_chat") {
-      openWorkbenchTab("sideChat");
-    } else if (action === "approve_recent_denial") {
-      if (activePendingRequests.length > 0) {
-        const lastReq = activePendingRequests[activePendingRequests.length - 1];
-        document.getElementById(`approval-${pendingRequestKey(lastReq)}`)?.scrollIntoView({ block: "center" });
-        showAppToast("请在当前会话的审批卡中确认操作", "info");
-      } else {
-        showAppToast("当前无待审批请求", "info");
-      }
-    } else if (action === "switch_mode_cloud" || action === "switch_mode_local") {
-      const wantCloud = action === "switch_mode_cloud";
-      if (activeRouteRef.current !== "home") {
-        setActiveRoute("home");
-      }
-      if (wantCloud && !homeCloud.available) {
-        showAppToast("当前账号或连接尚未启用云端环境，请在设置 → Codex 云端查看", "info");
-      } else {
-        homeCloud.setActive(wantCloud);
-        showAppToast(wantCloud ? "已切换为云端任务模式" : "已切换为本地任务模式", "info");
-      }
-    } else if (action === "new_standalone_chat") {
-      void startNewThread(undefined, undefined, true);
-    } else if (action === "open_cloud_environments") {
-      setActiveRoute("cloud-environments");
-    } else if (action === "share_thread") {
-      if (shareAvailable && activeThreadId) setShareThreadId(activeThreadId);
-      else showAppToast("当前账号的分享权限尚未确认或不可用。", "info");
-    } else if (action === "resume_recent_thread") {
-      if (threadsRef.current.length > 0) {
-        void selectThread(threadsRef.current[0].id);
-        showAppToast(`✓ 已恢复最近会话`, "info");
-      } else {
-        showAppToast("暂无最近会话可恢复", "info");
-      }
-    } else if (action === "reset_to_home") {
-      const reset = () => {
-        retireAppshotCapture(appshotScope);
-        setScopedAppshots(appshotScope, []);
-        setPromptInput("");
-        setAttachedFiles([]);
-        setActiveRoute("home");
-        showAppToast("已返回主页空白草稿", "info");
-      };
-      if (personalizationNavigationGuardRef.current?.(reset) !== false) reset();
-    } else if (action === "toggle_ide_context") {
-      composerTextareaRef.current?.focus();
+      return;
     }
+
+    const activeCwd = activeThreadObj?.cwd || activeWorkspace?.path || null;
+    void executeSlashCommand(
+      action,
+      {
+        threadId: activeThreadId,
+        workspaceRoot: activeCwd,
+        hasGitRepo: Boolean(gitStatus?.isGitRepo),
+        isStreaming,
+        isSideChat: false,
+        placement: "main",
+        hasMaterializedTurns: turns.length > 0,
+        isArchivedThread: activeThreadIsArchived,
+        cloudActive: isCloudChatRoute || homeCloud.active,
+        chatgptMode: activeRoute === "chatgpt-thread",
+        planMode,
+        fastMode,
+        useWorktree,
+        selectedModelId,
+        reasoningEffort,
+        shareAvailable,
+        ideBridgeConnected: false,
+        sketchSupported: false,
+        feedbackSupported: true,
+        defaultBranch: gitStatus?.defaultBranch ?? "main",
+      },
+      {
+        callAppServer,
+        showToast: (message, kind) => showAppToast(message, kind ?? "info"),
+        fileExists: async (filePath) => {
+          try {
+            await fsGetMetadata(filePath);
+            return true;
+          } catch {
+            try {
+              await tauriInvoke("fs_read_preview", { path: filePath, maxBytes: 16 });
+              return true;
+            } catch {
+              return false;
+            }
+          }
+        },
+        submitPrompt: async (prompt) => {
+          await handleSendMessage(prompt);
+        },
+        startCodeReview: async (req) => {
+          await handleStartCodeReview(req);
+        },
+        togglePlanMode: async () => {
+          await handleTogglePlanMode();
+        },
+        toggleFastMode: async () => {
+          await toggleFastMode();
+        },
+        setUseWorktree: (next) => {
+          setUseWorktree(next);
+        },
+        selectModel: (modelId, useDefault) => {
+          handleSelectComposerModel(modelId, Boolean(useDefault));
+        },
+        selectReasoningEffort: (effort) => {
+          setReasoningEffort(effort);
+        },
+        selectWorkspace: (workspacePath) => {
+          if (workspacePath) void handleSelectWorkspace(workspacePath);
+          else handleClearWorkspace();
+        },
+        startNewThread: (opts) => {
+          void startNewThread(undefined, undefined, Boolean(opts?.standalone));
+        },
+        forkThread: async (forkMode) => {
+          await handleForkThread(undefined, forkMode);
+        },
+        openStatusDialog: () => {
+          setShowStatusDialog(true);
+          void refreshRateLimits();
+        },
+        openMemoriesDialog: () => {
+          setShowMemoriesDialog(true);
+        },
+        openGoalDialog: () => {
+          setShowGoalModal(true);
+        },
+        openFeedbackDialog: () => {
+          setShowFeedbackDialog(true);
+        },
+        openSideChat: (initialPrompt) => {
+          void handleOpenSideChat(initialPrompt, {
+            autoSubmit: Boolean(initialPrompt?.trim()),
+            allowRollback: true,
+          });
+        },
+        openUsageSettings: () => {
+          setSettingsInitialSection("usage");
+          setActiveRoute("settings");
+        },
+        togglePet: () => {
+          handleToggleInAppPet(!petVisible);
+        },
+        openShareDialog: () => {
+          if (shareAvailable && activeThreadId) setShareThreadId(activeThreadId);
+        },
+        toggleThreadPin: () => {
+          if (activeThreadId) handleTogglePinThread(activeThreadId);
+        },
+        archiveThread: async () => {
+          if (activeThreadObj) await handleArchiveThread(activeThreadObj);
+        },
+        openRenameDialog: () => {
+          if (activeThreadObj) {
+            setThreadTitleInput(activeThreadObj.name || activeThreadObj.preview || "本地聊天");
+            setEditingThreadTitle(true);
+          }
+        },
+        confirmDeleteThread: () =>
+          window.confirm(
+            `${SIDE_CHAT_COPY.deleteParentDialogTitle}\n\n"${activeThreadObj?.name || activeThreadObj?.preview || activeThreadId || ""}"\n${SIDE_CHAT_COPY.deleteParentDialogDescription}`,
+          ),
+        deleteThread: async (threadId) => {
+          const cascade = await deleteThreadWithAttachedSideChats(threadId);
+          if (!cascade.deletedParent) {
+            showAppToast(
+              cascade.errorMessage || SIDE_CHAT_COPY.attachedDeletionIncomplete,
+              "error",
+            );
+            return;
+          }
+          cleanupParentSideChats(threadId);
+          refreshThreadsGenerationRef.current += 1;
+          activitySessionRef.current = excludeActivityThreads(activitySessionRef.current, [threadId]);
+          setThreads((prev) => prev.filter((t) => t.id !== threadId));
+          setPinnedThreadIds((prev) => prev.filter((id) => id !== threadId));
+          showAppToast("✓ 聊天已彻底删除", "success");
+          if (activeThreadIdRef.current === threadId) {
+            startNewThread();
+          }
+        },
+        insertComposerText: (text) => {
+          setPromptInput(text);
+          composerTextareaRef.current?.focus();
+        },
+        onDenialApproved: (denialId) => {
+          setApprovedDenialIds((prev) => (prev.includes(denialId) ? prev : [...prev, denialId]));
+        },
+      },
+      (payload ?? {}) as any,
+    );
   }, [
-    startNewThread,
-    selectThread,
-    handleForkThread,
-    handleArchiveThread,
-    handleTogglePinThread,
-    handleSteerTurn,
-    handleEnqueueFollowup,
-    handleRespondServerRequest,
     isQuickChatWindow,
-    activePendingRequests,
-    shareAvailable,
     activeThreadObj,
+    activeWorkspace,
     activeThreadId,
-    promptInput,
-    setPromptInput,
+    gitStatus,
+    isStreaming,
+    planMode,
+    fastMode,
+    useWorktree,
+    selectedModelId,
+    reasoningEffort,
+    shareAvailable,
     showAppToast,
-    setFollowupQueue,
+    handleSendMessage,
+    handleStartCodeReview,
+    handleTogglePlanMode,
+    toggleFastMode,
+    handleSelectComposerModel,
+    setReasoningEffort,
+    handleSelectWorkspace,
+    handleClearWorkspace,
+    startNewThread,
+    handleForkThread,
+    refreshRateLimits,
+    handleOpenSideChat,
     handleToggleInAppPet,
     petVisible,
-    appServerStatus.connected,
-    selectedModelId,
-    homeCloud,
+    handleTogglePinThread,
+    handleArchiveThread,
+    setPromptInput,
+    turns.length,
+    activeThreadIsArchived,
+    isCloudChatRoute,
+    homeCloud.active,
+    activeRoute,
+    cleanupParentSideChats,
   ]);
 
   const unreadInboxCount = useMemo(
@@ -7841,6 +10820,7 @@ const AppWorkspace: React.FC = () => {
       {
         id: "new_side_chat",
         label: "新建侧边聊天",
+        disabled: !canOpenSideChat,
         icon: <MessagePlusIcon size={14} />,
         hint: effectiveBindings("open-side-chat", keyboardState.bindings, keyboardState.primaryNumberShortcutTarget).join(" / "),
         separatorBefore: true,
@@ -7909,6 +10889,7 @@ const AppWorkspace: React.FC = () => {
     workspaceOpenTargets.items,
     keyboardState.bindings,
     keyboardState.primaryNumberShortcutTarget,
+    canOpenSideChat,
   ]);
 
   const handleThreadMenuAction = useCallback(
@@ -7946,13 +10927,13 @@ const AppWorkspace: React.FC = () => {
             setPinnedSummaryVisible((v) => !v);
           }
         } else if (id === "new_side_chat") {
-          openWorkbenchTab("sideChat");
+          await handleOpenSideChat();
         } else if (id === "fork_current" || id === "fork_thread") {
           await handleForkThread();
         } else if (id === "fork_same_worktree") {
-          await handleForkThread();
+          await handleForkThread(undefined, "local");
         } else if (id === "fork_new_worktree") {
-          await handleForkThread();
+          await handleForkThread(undefined, "worktree");
         } else if (id === "schedule_task") {
           setActiveRoute("scheduled");
         } else if (id === "share_thread") {
@@ -8004,6 +10985,7 @@ const AppWorkspace: React.FC = () => {
       sidebarProjectMembership.localProjects,
       moveThreadToProject,
       workspaceOpenTargets.openTarget,
+      handleOpenSideChat,
     ]
   );
 
@@ -8148,6 +11130,256 @@ const AppWorkspace: React.FC = () => {
     />
   ) : undefined;
 
+  const threadUnconfirmedQueueDeliveries = useMemo(() => {
+    const map = new Map<string, "accepted" | "unknown">();
+    if (!activeThreadId) return map;
+    for (const item of followupQueue) {
+      const status = steeredQueueItemsRef.current.get(`${activeThreadId}:${item.id}`);
+      if (status) map.set(item.id, status);
+    }
+    return map;
+  }, [activeThreadId, followupQueue, queueMutationVersion]);
+
+  const threadQueuedTray = !isQuickChatWindow && (followupQueue.length > 0 || Boolean(queueNotice)) ? (
+    <ComposerQueuedTray
+      items={followupQueue}
+      busy={queueBusy}
+      isStreaming={isStreaming}
+      pausedDueToInterrupt={queuePausedByInterrupt}
+      notice={queueNotice || null}
+      unconfirmedDeliveries={threadUnconfirmedQueueDeliveries}
+      editingItemId={editingQueuedItemId}
+      onCancelEdit={() => setEditingQueuedItemId(null)}
+      onSteer={(item) => handleSteerTurn(item.text, item)}
+      onStartNext={(item) => handleStartServerQueue(item)}
+      onResumeQueue={() => handleStartServerQueue()}
+      onUpdateItem={handleUpdateQueuedFollowup}
+      onReorderItems={handleReorderQueuedFollowup}
+      onDeleteItem={handleCancelQueuedFollowup}
+      onUndoDelete={handleUndoDeleteQueuedFollowup}
+      canOpenSideChat={canOpenSideChat}
+      onOpenSideChat={(item) => {
+        void handleOpenQueuedInSideChat(item);
+      }}
+      onOpenInSideChat={(item) => {
+        void handleOpenQueuedInSideChat(item);
+      }}
+    />
+  ) : undefined;
+  const threadQueuedCount = followupQueue.length;
+  const threadHasActiveApproval = activePendingRequests.length > 0;
+  const threadHasActiveId = Boolean(activeThreadId);
+  const threadIsWorktree = useMemo(() => {
+    const cwd = activeThreadObj?.cwd;
+    if (!cwd) return false;
+    if (/[\\/]\.codex[\\/]worktrees[\\/]/i.test(cwd)) return true;
+    if (
+      activeWorkspace?.path &&
+      fileDedupeKey(cwd) !== fileDedupeKey(activeWorkspace.path) &&
+      /[\\/]worktrees[\\/]/i.test(cwd)
+    ) {
+      return true;
+    }
+    return false;
+  }, [activeThreadObj?.cwd, activeWorkspace?.path]);
+  const threadContextUsagePercent =
+    typeof tokenUsage?.last?.totalTokens === "number" &&
+    typeof tokenUsage?.modelContextWindow === "number" &&
+    tokenUsage.modelContextWindow > 0
+      ? Math.round(
+          (Math.min(tokenUsage.last.totalTokens, tokenUsage.modelContextWindow) /
+            tokenUsage.modelContextWindow) *
+            100,
+        )
+      : null;
+  const threadGuardianDenialCount = threadAutoReviewDenials.length;
+  const threadRelatedIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const turn of turns) {
+      for (const item of turn.items as Array<Record<string, unknown>>) {
+        for (const key of ["spawnedThreadId", "receiverThreadId", "childThreadId", "subagentThreadId"]) {
+          const val = item?.[key];
+          if (typeof val === "string" && val.trim() && val !== activeThreadId) {
+            ids.add(val.trim());
+          }
+        }
+        if (Array.isArray(item?.receiverThreadIds)) {
+          for (const raw of item.receiverThreadIds) {
+            if (typeof raw === "string" && raw.trim() && raw !== activeThreadId) {
+              ids.add(raw.trim());
+            }
+          }
+        }
+        if (
+          typeof item?.agentThreadId === "string" &&
+          item.agentThreadId.trim() &&
+          item.agentThreadId.trim() !== activeThreadId
+        ) {
+          ids.add(item.agentThreadId.trim());
+        }
+      }
+    }
+    for (const row of derivedSubagentRows) {
+      if (row.conversationId && row.conversationId !== activeThreadId) {
+        ids.add(row.conversationId);
+      }
+    }
+    return [...ids];
+  }, [turns, activeThreadId, derivedSubagentRows]);
+  const quickSearchSlashContext = useMemo<SlashCommandContext>(
+    () => ({
+      variant: activeRoute === "thread" || Boolean(activeThreadId) ? "thread" : "home",
+      placement: "main",
+      hasActiveThread: Boolean(activeThreadId),
+      hasMaterializedTurns: turns.length > 0,
+      isArchivedThread: activeThreadIsArchived,
+      cloudActive: isCloudChatRoute || homeCloud.active,
+      chatgptMode: activeRoute === "chatgpt-thread",
+      hasProject: Boolean(activeWorkspace?.path || activeThreadObj?.cwd),
+      isGitRepo: Boolean(gitStatus?.isGitRepo),
+      isWorktreeThread: threadIsWorktree,
+      isStreaming,
+      isSideChat: false,
+      composerEmpty: true,
+      planMode,
+      fastMode,
+      useWorktree,
+      contextUsagePercent: threadContextUsagePercent,
+      guardianDenialCount: threadGuardianDenialCount,
+      shareAvailable,
+      ideBridgeConnected: false,
+      sketchSupported: false,
+      feedbackSupported: true,
+      customPrompts,
+      repoName: activeWorkspace?.label || null,
+      currentBranch: gitStatus?.branch || null,
+      defaultBranch: gitStatus?.defaultBranch || null,
+    }),
+    [
+      activeRoute,
+      activeThreadId,
+      turns.length,
+      activeThreadIsArchived,
+      isCloudChatRoute,
+      homeCloud.active,
+      activeWorkspace?.path,
+      activeWorkspace?.label,
+      activeThreadObj?.cwd,
+      gitStatus?.isGitRepo,
+      gitStatus?.branch,
+      gitStatus?.defaultBranch,
+      threadIsWorktree,
+      isStreaming,
+      planMode,
+      fastMode,
+      useWorktree,
+      threadContextUsagePercent,
+      threadGuardianDenialCount,
+      shareAvailable,
+      customPrompts,
+    ]
+  );
+
+  // Unit P13: Official `49792#Ioto` / `#LATD` parent sidebar running/unread/error rollup
+  const sidebarThreadsWithSideChatRollup = useMemo<ThreadSummary[]>(() => {
+    if (Object.keys(sideChatStore.byParentId).length === 0) return threads;
+    let changed = false;
+    const mapped = threads.map((thread) => {
+      const rollup = aggregateParentSideChatRollup(sideChatStore, thread.id);
+      if (!rollup.hasRunning && !rollup.hasUnread && !rollup.hasError) return thread;
+      let nextStatus = thread.status;
+      if (rollup.hasRunning && !activityThreadIsRunning(thread)) {
+        nextStatus = { type: "active" };
+      } else if (rollup.hasError && !activityThreadIsRunning(thread)) {
+        nextStatus = { type: "systemError" };
+      }
+      let nextReadState = thread.readState;
+      if (rollup.hasUnread && !thread.readState?.firstUnread) {
+        const unreadMarker = rollup.unreadSideThreadIds[0] ?? "sidechat";
+        const firstUnread = { type: "turn" as const, turnId: unreadMarker };
+        nextReadState = isThreadReadState(thread.readState)
+          ? { ...thread.readState, firstUnread }
+          : { revision: "__sidechat_rollup__", firstUnread };
+      }
+      if (nextStatus === thread.status && nextReadState === thread.readState) return thread;
+      changed = true;
+      return { ...thread, status: nextStatus, readState: nextReadState };
+    });
+    return changed ? mapped : threads;
+  }, [threads, sideChatStore]);
+  const mcpSubmenuServers = mcpSubmenuState.servers;
+  const mcpSubmenuLoading = mcpSubmenuState.loading;
+  const mcpSubmenuError = mcpSubmenuState.error;
+
+  const renderStatusDialog = () => (
+    <ComposerStatusDialog
+      isOpen={showStatusDialog}
+      onClose={() => setShowStatusDialog(false)}
+      sessionId={activeThreadId}
+      relatedThreadIds={threadRelatedIds}
+      modelName={
+        findModel(models, selectedModelId)?.displayName ||
+        selectedModelId ||
+        getDefaultModel(models, modelSelection.eligibilityContext)?.displayName ||
+        "默认"
+      }
+      reasoningEffort={reasoningEffort || null}
+      connected={appServerStatus.connected}
+      contextUsage={
+        typeof tokenUsage?.last?.totalTokens === "number" &&
+        typeof tokenUsage?.modelContextWindow === "number" &&
+        tokenUsage.modelContextWindow > 0
+          ? {
+              usedTokens: tokenUsage.last.totalTokens,
+              contextWindow: tokenUsage.modelContextWindow,
+              percent: Math.round(
+                (Math.min(tokenUsage.last.totalTokens, tokenUsage.modelContextWindow) /
+                  tokenUsage.modelContextWindow) *
+                  100,
+              ),
+            }
+          : null
+      }
+      rateLimitRows={(() => {
+        const rows: StatusRateLimitRow[] = [];
+        const primary = rateLimits?.rateLimits?.primary ?? rateLimits?.primary;
+        const secondary = rateLimits?.rateLimits?.secondary ?? rateLimits?.secondary;
+        if (primary) {
+          rows.push({
+            key: "primary",
+            limitName: primary.limitName ?? null,
+            windowDurationMins: primary.windowDurationMins ?? null,
+            usedPercent: primary.usedPercent ?? null,
+            resetsAt: primary.resetsAt ?? null,
+          });
+        }
+        if (secondary) {
+          rows.push({
+            key: "secondary",
+            limitName: secondary.limitName ?? null,
+            windowDurationMins: secondary.windowDurationMins ?? null,
+            usedPercent: secondary.usedPercent ?? null,
+            resetsAt: secondary.resetsAt ?? null,
+          });
+        }
+        return rows;
+      })()}
+      onCopyId={async (id) => {
+        await copyTextToClipboard(id);
+      }}
+    />
+  );
+
+  const renderFeedbackDialog = () => (
+    <ComposerFeedbackDialog
+      isOpen={showFeedbackDialog}
+      onClose={() => setShowFeedbackDialog(false)}
+      threadId={activeThreadId}
+      callAppServer={callAppServer}
+      onSuccessToast={(message) => showAppToast(message, "success")}
+    />
+  );
+
   const renderThreadComposer = () => (
     <ComposerBox
       registerAppshotInput={registerAppshotInput}
@@ -8173,6 +11405,7 @@ const AppWorkspace: React.FC = () => {
       workspaces={composerWorkspaces}
       activeWorkspace={threadComposerWorkspace}
       onSelectWorkspace={handleSelectWorkspace}
+      onClearWorkspace={handleClearWorkspace}
       onPickNewFolder={handlePickNewFolder}
       gitStatus={threadComposerWorkspace ? gitStatus : null}
       gitBranches={threadComposerWorkspace ? gitBranches : []}
@@ -8185,6 +11418,7 @@ const AppWorkspace: React.FC = () => {
       onSelectPermissionMode={handleSelectPermissionMode}
       onOpenPermissionDocs={openPermissionDocs}
       onOpenGoal={openGoalModal}
+      onOpenGoalDialog={openGoalModal}
       recentThreads={recentThreadItems}
       onSelectRecentThread={selectThread}
       models={activeWorkRestore ? [] : models}
@@ -8212,10 +11446,43 @@ const AppWorkspace: React.FC = () => {
       recentModelConfigurations={activeWorkContext || activeWorkRestore ? [] : modelSelection.recentModelConfigurations}
       onSelectServiceTier={activeWorkContext ? () => showAppToast("Work 速度选择暂不可用，原设置已保留。", "error") : modelSelection.selectTier}
       onSelectConfiguration={activeWorkContext ? selectWorkThreadModel : modelSelection.selectConfiguration}
+      onResetModelToDefault={handleResetModelToDefault}
       onToggleFastMode={activeWorkContext ? () => showAppToast("Work 速度选择暂不可用，原设置已保留。", "error") : toggleFastMode}
       planMode={planMode}
       onTogglePlanMode={handleTogglePlanMode}
       attachedFiles={attachedFiles}
+      pastedTexts={composerPastedTexts}
+      onAddPastedText={handleAddPastedText}
+      onRemovePastedText={handleRemovePastedText}
+      plainTextMode={composerPlainTextMode}
+      commentAttachments={composerCommentAttachments}
+      onRemoveCommentAttachment={handleRemoveCommentAttachment}
+      onClearCommentAttachments={handleClearCommentAttachments}
+      onJumpToCommentFile={openPreviewFile}
+      selectedTextAttachments={composerSelectedTextItems}
+      onRemoveSelectedTextAttachment={handleRemoveMainSelectedText}
+      onUpdateSelectedTextAttachmentComment={handleUpdateMainSelectedTextComment}
+      onClearSelectedTextAttachments={handleClearMainSelectedTexts}
+      onMentionSelected={handleMentionSelected}
+      queuedCount={threadQueuedCount}
+      onEditLastQueued={handleEditLastQueued}
+      hasActiveApproval={threadHasActiveApproval}
+      hasActiveThread={threadHasActiveId}
+      isWorktreeThread={threadIsWorktree}
+      contextUsagePercent={threadContextUsagePercent}
+      guardianDenialCount={threadGuardianDenialCount}
+      shareAvailable={shareAvailable}
+      mcpServers={mcpSubmenuServers}
+      mcpLoading={mcpSubmenuLoading}
+      mcpError={mcpSubmenuError}
+      onOpenMcpSubmenu={handleOpenMcpSubmenu}
+      skillsLoading={skillsLoading}
+      plugins={composerPlugins}
+      apps={composerApps}
+      liveAgents={composerLiveAgents}
+      customPrompts={customPrompts}
+      autoReviewDenials={threadAutoReviewDenials}
+      queuedTray={threadQueuedTray}
       appshots={appshots}
       attachmentScopeKey={appshotScope}
       pendingAppshotIds={appshotsEntry.pendingIds}
@@ -8233,6 +11500,126 @@ const AppWorkspace: React.FC = () => {
       textareaRef={composerTextareaRef}
     />
   );
+  const handleEditUserMessageTurn = useCallback(
+    async (targetTurn: TurnData, editedText: string) => {
+      const threadId = activeThreadIdRef.current;
+      if (!threadId) return;
+      const userItems = targetTurn.items.filter((i) => i.type === "userMessage" || i.type === "user");
+      const effectiveUserItems = userItems.length > 1
+        ? [userItems.find((it) => !it.id?.startsWith("u-") && !it.id?.startsWith("pending-")) || userItems[0]]
+        : userItems;
+      const restoredAppshots = effectiveUserItems.flatMap((item) => restoreAppshotHistory(item).appshots);
+      const submissionText = restoredAppshots.length > 0 ? buildAppshotPrompt(editedText, restoredAppshots) : editedText;
+      const attachments = effectiveUserItems.flatMap((item) =>
+        Array.isArray(item.content)
+          ? item.content.filter((part: any) => part && typeof part === "object" && part.type !== "text")
+          : []
+      );
+      const threadSummary = threadsRef.current.find((t) => t.id === threadId);
+      const useRevert = Boolean((threadSummary as any)?.historyMode === "paginated" || turnsCursorRef.current);
+      try {
+        setPendingPlanConfirmation(null);
+        await editUserMessageTurn({
+          request: callAppServer,
+          threadId,
+          editedText: submissionText,
+          attachments,
+          turns: turnsRef.current,
+          targetTurnId: targetTurn.id,
+          useRevert,
+          isStreaming,
+          cwd: activeThreadObj?.cwd || activeWorkspace?.path || undefined,
+        });
+        if (activeThreadIdRef.current === threadId) {
+          const targetIdx = turnsRef.current.findIndex((t) => t.id === targetTurn.id);
+          if (targetIdx >= 0) {
+            setTurns((prev) => prev.slice(0, targetIdx));
+          }
+          setIsStreaming(true);
+        }
+      } catch (e: any) {
+        showAppToast(`编辑并重发失败：${e?.message || e}`, "error");
+        throw e;
+      }
+    },
+    [activeThreadObj?.cwd, activeWorkspace?.path, isStreaming, showAppToast]
+  );
+
+  const handleImplementPlanConfirmation = useCallback(
+    async (plan: PendingPlanConfirmation) => {
+      setPendingPlanConfirmation((cur) => (cur ? { ...cur, busy: true } : cur));
+      try {
+        const cfg = getModelConfiguration();
+        await implementPlanTurn({
+          request: callAppServer,
+          threadId: plan.threadId,
+          cwd: activeThreadObj?.cwd || activeWorkspace?.path || undefined,
+          model: cfg.model,
+          reasoningEffort: cfg.reasoningEffort ?? null,
+          serviceTier: cfg.serviceTier ?? null,
+          originalPlanContent: plan.planContent ?? null,
+          editedPlanContent: plan.editedPlanContent ?? null,
+          onCollaborationModeChange: (mode) => setPlanMode(mode === "plan"),
+        });
+        setPendingPlanConfirmation(null);
+      } catch (e: any) {
+        setPendingPlanConfirmation((cur) => (cur ? { ...cur, busy: false } : cur));
+        showAppToast(`实施计划失败：${e?.message || e}`, "error");
+      }
+    },
+    [activeThreadObj?.cwd, activeWorkspace?.path, getModelConfiguration, showAppToast]
+  );
+
+  const handleSubmitPlanFeedback = useCallback(
+    async (feedback: string, plan: PendingPlanConfirmation) => {
+      setPendingPlanConfirmation((cur) => (cur ? { ...cur, busy: true } : cur));
+      try {
+        const cfg = getModelConfiguration();
+        await submitPlanFeedbackTurn({
+          request: callAppServer,
+          threadId: plan.threadId,
+          feedbackText: feedback,
+          cwd: activeThreadObj?.cwd || activeWorkspace?.path || undefined,
+          model: cfg.model,
+          reasoningEffort: cfg.reasoningEffort ?? null,
+          serviceTier: cfg.serviceTier ?? null,
+        });
+        setPendingPlanConfirmation(null);
+      } catch (e: any) {
+        setPendingPlanConfirmation((cur) => (cur ? { ...cur, busy: false } : cur));
+        showAppToast(`发送计划反馈失败：${e?.message || e}`, "error");
+      }
+    },
+    [activeThreadObj?.cwd, activeWorkspace?.path, getModelConfiguration, showAppToast]
+  );
+
+  const handleDismissPlanConfirmation = useCallback(
+    async (plan: PendingPlanConfirmation) => {
+      setPendingPlanConfirmation(null);
+      try {
+        const cfg = getModelConfiguration();
+        await dismissPlanConfirmation({
+          request: callAppServer,
+          threadId: plan.threadId,
+          model: cfg.model,
+          reasoningEffort: cfg.reasoningEffort ?? null,
+          onCollaborationModeChange: (mode) => setPlanMode(mode === "plan"),
+        });
+      } catch {
+        setPlanMode(false);
+      }
+    },
+    [getModelConfiguration]
+  );
+
+  const handleScrollToBottom = useCallback(() => {
+    const pane = timelineScrollRef.current;
+    if (!pane) return;
+    followTimelineRef.current = true;
+    pane.scrollTo({ top: pane.scrollHeight, behavior: "smooth" });
+    setShowScrollToBottom(false);
+  }, []);
+
   const renderApprovals = () => (
     <ApprovalCenter
       requests={activePendingRequests}
@@ -8240,6 +11627,14 @@ const AppWorkspace: React.FC = () => {
       onRefresh={refreshPendingRequests}
       onRespond={handleRespondServerRequest}
       onRespondError={handleRespondServerRequestError}
+      onInterruptTurn={handleInterruptActiveApprovalTurn}
+      actorName={activeApprovalActorName}
+      actorThreadId={activeApprovalActorThreadId}
+      onOpenActorThread={handleOpenSubagentTab}
+      planConfirmation={pendingPlanConfirmation}
+      onImplementPlan={handleImplementPlanConfirmation}
+      onPlanFeedback={handleSubmitPlanFeedback}
+      onDismissPlanConfirmation={handleDismissPlanConfirmation}
     />
   );
 
@@ -8276,7 +11671,10 @@ const AppWorkspace: React.FC = () => {
         initialObjective={serverGoal?.objective || promptInput.replace(/^\/goal\s*/, "")}
         isExistingGoal={Boolean(serverGoal)}
         onSaveGoal={handleSaveGoal}
+        onClearGoal={handleClearGoal}
       />
+      {renderStatusDialog()}
+      {renderFeedbackDialog()}
     </>;
   }
 
@@ -8436,7 +11834,7 @@ const AppWorkspace: React.FC = () => {
         activeRoute={activeRoute}
         workspaces={workspaces}
         activeWorkspace={activeWorkspace}
-        threads={threads}
+        threads={sidebarThreadsWithSideChatRollup}
         cloudRecentChats={cloudRecentChats}
         activeCloudThreadId={activeRoute === "cloud-draft" ? cloudDraft?.session.threadId : undefined}
         onCloudRecentAction={(chat, action) => void handleCloudRecentAction(chat, action)}
@@ -8740,6 +12138,25 @@ const AppWorkspace: React.FC = () => {
                   : null
               }
               showBottomPanelToggle={bottomPanelLauncherVisible === true && canShowBottomPanelLauncher}
+              canOpenSideChat={canOpenSideChat}
+              sideChatUnavailableReason={sideChatUnavailableReason ?? undefined}
+              sideChats={summarySideChats}
+              sideChatsLoading={Boolean(activeThreadId && sideChatsLoadingByParent[activeThreadId])}
+              sideChatsError={activeThreadId ? sideChatsErrorByParent[activeThreadId] ?? null : null}
+              onRetrySideChats={() => {
+                if (activeThreadId) void refreshAttachedSideChats(activeThreadId);
+              }}
+              onOpenSideChatItem={handleOpenSummarySideChatItem}
+              onArchiveSideChatItem={(item) => {
+                void handleArchiveSideChatTab(item.tabId || item.threadId || item.id);
+              }}
+              subagents={derivedSubagentRows}
+              onOpenBackgroundAgent={handleOpenSubagentTab}
+              onOpenSubagentsPanel={handleOpenSubagentsPanel}
+              parentThreadId={activeThreadSubagentParentId}
+              parentThreadTitle={activeSubagentParentTitle}
+              onReturnToParentThread={selectThread}
+              activeSubagentMeta={activeSubagentHeaderMeta}
               bottomPanelVisible={bottomPanelVisible}
               bottomPanelShortcutHint={effectiveBindings("toggle-bottom-panel", keyboardState.bindings).join(" / ")
                 .replaceAll("CmdOrCtrl", "Ctrl").replaceAll("Control", "Ctrl")}
@@ -9334,6 +12751,7 @@ const AppWorkspace: React.FC = () => {
               workspaces={composerWorkspaces}
               activeWorkspace={homeWorkspace}
               onSelectWorkspace={handleSelectWorkspace}
+              onClearWorkspace={handleClearWorkspace}
               onPickNewFolder={handlePickNewFolder}
               gitStatus={homeWorkspace ? gitStatus : null}
               gitBranches={homeWorkspace ? gitBranches : []}
@@ -9346,6 +12764,7 @@ const AppWorkspace: React.FC = () => {
               onSelectPermissionMode={handleSelectPermissionMode}
               onOpenPermissionDocs={() => void handleAppCommand("documentation")}
               onOpenGoal={() => setShowGoalModal(true)}
+              onOpenGoalDialog={openGoalModal}
               recentThreads={threads.slice(0, 5).map(t => ({ id: t.id, title: t.name || t.preview || t.id }))}
               onSelectRecentThread={selectThread}
               models={workHomeSession ? workMessagePreparation?.status === "ready" ? workMessagePreparation.hostModels : [] : models}
@@ -9371,10 +12790,37 @@ const AppWorkspace: React.FC = () => {
               recentModelConfigurations={modelSelection.recentModelConfigurations}
               onSelectServiceTier={modelSelection.selectTier}
               onSelectConfiguration={modelSelection.selectConfiguration}
+              onResetModelToDefault={handleResetModelToDefault}
               onToggleFastMode={toggleFastMode}
               planMode={planMode}
               onTogglePlanMode={handleTogglePlanMode}
               attachedFiles={homeCloud.active ? [] : attachedFiles}
+              plainTextMode={composerPlainTextMode}
+              pastedTexts={homeCloud.active ? [] : composerPastedTexts}
+              onAddPastedText={handleAddPastedText}
+              onRemovePastedText={handleRemovePastedText}
+              commentAttachments={homeCloud.active ? [] : composerCommentAttachments}
+              onRemoveCommentAttachment={handleRemoveCommentAttachment}
+              onClearCommentAttachments={handleClearCommentAttachments}
+              onJumpToCommentFile={openPreviewFile}
+              selectedTextAttachments={homeCloud.active ? [] : composerSelectedTextItems}
+              onRemoveSelectedTextAttachment={handleRemoveMainSelectedText}
+              onUpdateSelectedTextAttachmentComment={handleUpdateMainSelectedTextComment}
+              onClearSelectedTextAttachments={handleClearMainSelectedTexts}
+              onMentionSelected={handleMentionSelected}
+              hasActiveThread={false}
+              isWorktreeThread={false}
+              contextUsagePercent={null}
+              guardianDenialCount={0}
+              shareAvailable={false}
+              mcpServers={mcpSubmenuServers}
+              mcpLoading={mcpSubmenuLoading}
+              mcpError={mcpSubmenuError}
+              onOpenMcpSubmenu={handleOpenMcpSubmenu}
+              skillsLoading={skillsLoading}
+              plugins={composerPlugins}
+              apps={composerApps}
+              customPrompts={customPrompts}
               appshots={homeCloud.active ? [] : appshots}
               attachmentScopeKey={appshotScope}
               pendingAppshotIds={homeCloud.active ? [] : appshotsEntry.pendingIds}
@@ -9400,6 +12846,12 @@ const AppWorkspace: React.FC = () => {
             <div className="timeline-scroll-pane" ref={timelineScrollRef} onScroll={(event) => {
               const pane = event.currentTarget;
               followTimelineRef.current = pane.scrollHeight - pane.scrollTop - pane.clientHeight <= 64;
+              const nextShow = shouldShowScrollToBottom({
+                scrollHeight: pane.scrollHeight,
+                scrollTop: pane.scrollTop,
+                clientHeight: pane.clientHeight,
+              });
+              setShowScrollToBottom((prev) => (prev === nextShow ? prev : nextShow));
             }}>
               {loadingThread && <div role="status">正在加载会话…</div>}
               {historyError && <div role="alert">{historyError} <button type="button" onClick={() => {
@@ -9418,19 +12870,18 @@ const AppWorkspace: React.FC = () => {
               />
               <TextSelectionToolbar
                 containerRef={timelineScrollRef}
+                allowAskInSideChat={canOpenSideChat}
                 onAddToChat={(text) => {
-                  setPromptInput((prev) => {
-                    const quote = `> ${text.trim()}\n\n`;
-                    return prev ? `${quote}${prev}` : quote;
-                  });
+                  handleAddMainSelectedText(createSelectedTextAttachment(text, { kind: "response" }));
                   composerTextareaRef.current?.focus();
                 }}
-                onAskInSideChat={(text) => {
-                  setSideChatPrompt(`请针对以下代码/内容进行深入分析：\n\n> ${text.trim()}\n\n`);
-                  setInitialWorkbenchTab("sideChat");
-                  setShowRightDrawer(true);
+                onAskInSideChat={(text, opts) => {
+                  void handleOpenSideChat(undefined, {
+                    reuseExisting: true,
+                    forceNewTab: opts?.forceNewTab,
+                    selectedTextAttachment: createSelectedTextAttachment(text, { kind: "response" }),
+                  });
                 }}
-                onCopy={(text) => copyThreadText(text, "✓ 选区内容已复制到剪贴板")}
               />
               {/* Right-Side User Message Navigation Rail */}
               {turns.filter(t => t.items.some(i => i.type === "userMessage" || i.type === "user")).length >= 4 && <div className="thread-user-message-navigation-rail">
@@ -9469,7 +12920,7 @@ const AppWorkspace: React.FC = () => {
                     </button>
                   </div>
                 )}
-                {turns.map((turn) => {
+                {turns.map((turn, turnIndex) => {
                   const userItems = turn.items.filter(
                     (i) => i.type === "userMessage" || i.type === "user"
                   );
@@ -9508,6 +12959,7 @@ const AppWorkspace: React.FC = () => {
                     "functionCallOutput",
                     "hookPrompt",
                     "sleep",
+                    "modelRerouted",
                   ]);
                   const messages = turn.items.filter(
                     (i) =>
@@ -9516,26 +12968,38 @@ const AppWorkspace: React.FC = () => {
                       i.type === "assistant" ||
                       !knownNonMessageTypes.has(i.type)
                   );
+                  const planItems = turn.items.filter((i) => i.type === "plan");
 
                   const isCurrentlyThinking =
                     isStreaming &&
                     turn.status === "running" &&
                     thoughts.length > 0 &&
                     messages.length === 0;
-                  const isExpanded = expandedThoughts[turn.id] ?? false;
 
                   const turnHookStats = computeTurnHookStats(turn.hookRuns);
+                  const deferPlansAfterFooter =
+                    planItems.length > 0 && (messages.length > 0 || Boolean(turnHookStats));
                   const runningHookLabel = hasRunningHooks(turn.hookRuns)
                     ? getRunningHookLabel(turn.hookRuns)
                     : null;
                   const hasNonUserTurnItems =
                     turn.items.some(item => item.type !== "userMessage" && item.type !== "user");
+                  const isInterruptedTurn =
+                    turn.status === "interrupted" ||
+                    turn.status === "cancelled" ||
+                    turn.status === "aborted";
+                  const turnDurationMs =
+                    typeof turn.durationMs === "number" && Number.isFinite(turn.durationMs)
+                      ? turn.durationMs
+                      : turn.completedAt && turn.startedAt
+                        ? turn.completedAt - turn.startedAt
+                        : null;
                   const hasAssistantContent =
                     hasNonUserTurnItems ||
+                    isInterruptedTurn ||
                     Boolean(turnHookStats) ||
                     Boolean(runningHookLabel) ||
                     (isStreaming && turn.status === "running");
-                  const turnStatusBadge = formatTurnStatusLabel(turn.status, isStreaming);
 
                   const effectiveUserItems = userItems.length > 1
                     ? [userItems.find((it) => !it.id?.startsWith("u-") && !it.id?.startsWith("pending-")) || userItems[0]]
@@ -9544,10 +13008,10 @@ const AppWorkspace: React.FC = () => {
                   const userText = userContent.map(item => item.text).join("\n\n");
                   const userAppshots = userContent.flatMap(item => item.appshots);
                   const userImages = userContent.flatMap(item => item.nonAppshotImageUrls);
-                  const isBookmarked = (activeThreadId && bookmarkedTurnIds[activeThreadId]?.includes(turn.id)) || false;
+                  const assistantAnswerText = messages.map(extractTextFromItem).join("\n\n");
                   const renderCommand = (cmd: TurnItem, cIdx: number) => (
                         <CommandExecutionCard key={cmd.id || cIdx} item={cmd} turnStatus={turn.status}
-                          onOpenFile={filePath => { openPreviewFile(filePath); }} />
+                          onOpenFile={openPreviewFile} />
                       );
                   const renderFileChange = (fc: TurnItem, fIdx: number) => (
                     <FileChangeCard key={fc.id || fIdx} item={fc} turnStatus={turn.status}
@@ -9557,16 +13021,16 @@ const AppWorkspace: React.FC = () => {
                       cwd={fc.cwd || activeThreadObj?.cwd || activeWorkspace?.path} onOpenFile={openPreviewFile} />
                   );
                   const renderPlan = (plan: TurnItem, pIdx: number) => (
-                        <div key={plan.id || pIdx} className="plan-inline-card">
-                          <div className="plan-inline-header">
-                            <BrainIcon size={13} />
-                            <span>执行计划</span>
-                          </div>
-                          <pre className="plan-inline-body">
-                            {extractTextFromItem(plan)}
-                          </pre>
-                        </div>
-                      );
+                    <ProposedPlanCard
+                      key={plan.id || pIdx}
+                      content={extractTextFromItem(plan)}
+                      completed={!(isStreaming && turn.status === "running")}
+                      onCopy={async (copiedText) => {
+                        await copyThreadText(copiedText, "✓ 已复制计划内容");
+                      }}
+                      onOpenFile={openPreviewFile}
+                    />
+                  );
                   const renderMcpCall = (call: TurnItem, mcIdx: number) => (
                     <McpCallCard key={call.id || mcIdx} item={call}
                       onOpenSchedule={activeThreadId ? (id, trigger) => {
@@ -9577,128 +13041,71 @@ const AppWorkspace: React.FC = () => {
                         if (personalizationNavigationGuardRef.current?.(open) !== false) open();
                       } : undefined} />
                   );
-                  const renderWebSearch = (search: TurnItem, wsIdx: number) => {
-                        const results: any[] = Array.isArray(search.results)
-                          ? search.results
-                          : [];
-                        return (
-                          <div key={search.id || wsIdx} className="web-search-card">
-                            <div className="web-search-header">
-                              <span>🔎 联网搜索</span>
-                              <span className="web-search-query">
-                                {search.query || ""}
-                              </span>
-                            </div>
-                            {results.slice(0, 5).map((r: any, rIdx: number) => (
-                              <div key={rIdx} className="web-search-result">
-                                {r?.title || r?.url || "结果"}
-                              </div>
-                            ))}
-                          </div>
-                        );
-                      };
+                  const renderWebSearch = (search: TurnItem, wsIdx: number) => (
+                    <WebSearchActivityRow key={search.id || wsIdx} item={search} />
+                  );
                   const renderImage = (img: TurnItem, imIdx: number) => {
                         if (img.type === "imageGeneration") return <GeneratedImageCard
                           key={img.id || imIdx} item={img} turnStatus={turn.status}
                           onOpenFile={path => { openPreviewFile(path); }} />;
                         const path = img.path || img.savedPath || "";
                         return (
-                          <div
+                          <button
                             key={img.id || imIdx}
-                            className="image-item-card"
+                            type="button"
+                            className="image-item-activity-row"
                             onClick={() => {
                               if (path) {
                                 openPreviewFile(path);
                               }
                             }}
                           >
-                            <span>🖼️ 查看图片</span>
+                            <span>已查看图片</span>
                             <span className="mono ellipsis" title={path}>
                               {path.split(/[/\\]/).pop() || ""}
                             </span>
-                          </div>
+                          </button>
                         );
                       };
-                  const renderSystemEvent = (evt: TurnItem, sIdx: number) => {
-                        let text = "⚡ 系统事件";
-                        if (evt.type === "contextCompaction") text = "🗜️ 上下文已自动压缩整理 (Context compacted)";
-                        else if (evt.type === "enteredReviewMode") text = "🔍 已进入代码审查模式 (Entered review mode)";
-                        else if (evt.type === "exitedReviewMode") text = "✓ 已退出代码审查模式 (Exited review mode)";
-                        else if (evt.type === "hookPrompt") {
-                          const hookText = formatHookPromptItemText(evt);
-                          text = hookText ? `🪝 钩子提示：${hookText}` : "🪝 触发钩子提示";
-                        }
-                        else if (evt.type === "sleep") text = evt.durationMs != null ? `💤 等待操作完成 (${evt.durationMs}ms)...` : "💤 等待操作完成...";
-                        return (
-                          <div key={evt.id || sIdx} className="timeline-system-pill">
-                            {text}
-                          </div>
-                        );
-                      };
+                  const renderSystemEvent = (evt: TurnItem, sIdx: number) => (
+                    <SystemEventActivityRow
+                      key={evt.id || sIdx}
+                      item={evt}
+                      hookText={evt.type === "hookPrompt" ? formatHookPromptItemText(evt) : undefined}
+                    />
+                  );
                   const renderMessage = (msg: TurnItem, mIdx: number) => (
                         <MarkdownView
                           key={msg.id || mIdx}
                           content={extractTextFromItem(msg)}
-                          onRunCommand={(cmd) => {
-                            setShowTerminal(true);
-                            setPendingTermCommand({ id: Date.now(), command: cmd });
-                          }}
-                          onOpenFile={(filePath) => {
-                            openPreviewFile(filePath);
-                          }}
+                          onOpenFile={openPreviewFile}
+                          onOpenFileExternal={handleOpenExternalFile}
+                          onRevealInExplorer={handleRevealFileInExplorer}
+                          onReadFileContents={handleReadFileContents}
+                          onOpenExternalUrl={handleOpenExternalUrl}
                         />
                       );
                   const renderThought = (item: TurnItem, itemIdx: number) => {
-                    const thoughtKey = `${turn.id}:${item.id || itemIdx}`;
-                    const itemExpanded = expandedThoughts[thoughtKey] ?? isExpanded;
-                    const meaningfulThoughts = extractReasoningText(item).trim() ? [item] : [];
-                    const shouldShowThoughts = meaningfulThoughts.length > 0 || isCurrentlyThinking;
-                    return (shouldShowThoughts && (
-                        <div className="thought-activity-container">
-                          <button
-                            type="button"
-                            className={`thought-workflow-btn ${itemExpanded ? "expanded" : ""}`}
-                            onClick={() =>
-                              setExpandedThoughts((prev) => ({
-                                ...prev,
-                                [thoughtKey]: !itemExpanded,
-                              }))
-                            }
-                          >
-                            <span className={`thought-workflow-title ${isCurrentlyThinking ? "anim-shimmer-pulse" : ""}`}>
-                              {isCurrentlyThinking
-                                ? "思考中"
-                                : (() => {
-                                    const dur = turn.durationMs
-                                      ? turn.durationMs / 1000
-                                      : turn.completedAt && turn.startedAt
-                                      ? (turn.completedAt - turn.startedAt) / 1000
-                                      : null;
-                                    return dur !== null
-                                      ? `用时 ${formatHermesDuration(dur)}`
-                                      : "已思考一段时间";
-                                  })()}
-                            </span>
-                            <span className={`thought-workflow-arrow ${itemExpanded ? "rotated" : ""}`}>
-                              <ChevronDownIcon size={14} />
-                            </span>
-                          </button>
-                          {itemExpanded && (
-                            <div className="thought-workflow-body">
-                              <MarkdownView
-                                content={
-                                  meaningfulThoughts.length > 0
-                                    ? meaningfulThoughts.map(extractReasoningText).join("\n\n")
-                                    : "正在深入思考中…"
-                                }
-                                onOpenFile={(filePath) => {
-                                  openPreviewFile(filePath);
-                                }}
-                              />
-                            </div>
-                          )}
-                        </div>
-                      ));
+                    const reasoningText = extractReasoningText(item);
+                    if (!reasoningText.trim() && !isCurrentlyThinking) return null;
+                    return (
+                      <ReasoningActivityBlock
+                        key={item.id || itemIdx}
+                        text={reasoningText}
+                        isThinking={isCurrentlyThinking}
+                        durationMs={turnDurationMs}
+                        renderContent={(content) => (
+                          <MarkdownView
+                            content={content}
+                            onOpenFile={openPreviewFile}
+                            onOpenFileExternal={handleOpenExternalFile}
+                            onRevealInExplorer={handleRevealFileInExplorer}
+                            onReadFileContents={handleReadFileContents}
+                            onOpenExternalUrl={handleOpenExternalUrl}
+                          />
+                        )}
+                      />
+                    );
                   };
 
                   return (
@@ -9714,9 +13121,17 @@ const AppWorkspace: React.FC = () => {
                               key={`${modelAccountIdentity}:${turn.id}:${index}`} id={`${turn.id}:appshot:${index}`}
                               context={context} variant="thread" />)}
                           </div></div>}
-                          {(userText.length > 0 || userAppshots.length === 0) && <UserMessageBubble text={userText} onOpenFile={(filePath) => {
-                            openPreviewFile(filePath);
-                          }} />}
+                          {(userText.length > 0 || userAppshots.length === 0) && (
+                            <UserMessageBubble
+                              text={userText}
+                              sentAtMs={turn.startedAt}
+                              isStreaming={isStreaming}
+                              showActions
+                              onOpenFile={openPreviewFile}
+                              onCopy={(copiedText) => copyThreadText(copiedText, "✓ 已复制提问内容")}
+                              onCommitEdit={(nextText) => handleEditUserMessageTurn(turn, nextText)}
+                            />
+                          )}
                           {turnHookStats && (turnHookStats.blockedSources.length > 0 || turnHookStats.feedbackMessages.length > 0) && (
                             <div className="turn-hook-badge-row">
                               {turnHookStats.blockedSources.length > 0 ? (
@@ -9743,52 +13158,6 @@ const AppWorkspace: React.FC = () => {
                               )}
                             </div>
                           )}
-                          <div className="turn-action-buttons-row right">
-                            <button
-                              type="button"
-                              className={`turn-action-mini-btn ${isBookmarked ? "active" : ""}`}
-                              title={isBookmarked ? "取消收藏此提问" : "收藏/书签此提问 (Bookmark)"}
-                              onClick={() => toggleBookmark(turn.id)}
-                            >
-                              <Bookmark size={14} aria-hidden="true" />{isBookmarked ? "已收藏" : "收藏"}
-                            </button>
-                            <button
-                              type="button"
-                              className="turn-action-mini-btn"
-                              title="复制提问内容"
-                              aria-label="复制消息"
-                              onClick={async () => {
-                                await copyThreadText(userText, "✓ 已复制提问内容");
-                              }}
-                            >
-                              <CopyIcon size={14} />
-                            </button>
-                            <button
-                              type="button"
-                              className="turn-action-mini-btn"
-                              title="重新填入输入框编辑"
-                              onClick={() => {
-                                retireAppshotCapture(appshotScope);
-                                setPromptInput(userText);
-                                setScopedAppshots(appshotScope, userAppshots.map(context => ({ id: crypto.randomUUID(), context })));
-                                setAttachedFiles(userImages.map((source, index) => /^data:image\//i.test(source)
-                                  ? { id: crypto.randomUUID(), path: source, imageDataUrl: source, name: `图片 ${index + 1}`, kind: "image" }
-                                  : createAttachedFileItem(source, undefined, "image")));
-                                composerTextareaRef.current?.focus();
-                                showAppToast("已载入输入框以重新编辑", "info");
-                              }}
-                            >
-                              <PencilIcon size={14} />
-                            </button>
-                            <button
-                              type="button"
-                              className="turn-action-mini-btn"
-                              title="从当前回合分叉出会话 (Fork)"
-                              onClick={() => handleForkChat(turn.id)}
-                            >
-                              <ForkIcon size={14} />
-                            </button>
-                          </div>
                         </div>
                       )}
 
@@ -9797,30 +13166,16 @@ const AppWorkspace: React.FC = () => {
                           id={`turn-${turn.id}`}
                           className="assistant-turn-block"
                         >
-                          <div className="assistant-header">
-                            <OpenAIIcon size={17} />
-                            <span>Codex</span>
-                            {turnStatusBadge ? (
-                              <span
-                                style={{
-                                  fontSize: "calc(11px * var(--font-ui-scale, 1))",
-                                  color:
-                                    turnStatusBadge.tone === "running"
-                                      ? "var(--accent-blue, #3b82f6)"
-                                      : turnStatusBadge.tone === "failed"
-                                      ? "#ef4444"
-                                      : "var(--text-tertiary)",
-                                  fontWeight: 500,
-                                }}
-                              >
-                                · {turnStatusBadge.text}
-                              </span>
-                            ) : null}
-                          </div>
+                          <h4 className="sr-only">ChatGPT 说：</h4>
 
                           <ThreadActivityTimeline
                             turn={turn}
                             isStreaming={isStreaming && turn.status === "running"}
+                            subagentLookup={subagentLookup}
+                            parentModel={selectedModelName || selectedModelId || null}
+                            onOpenSubagent={handleOpenSubagentTab}
+                            hasActiveSubagents={hasActiveSubagents}
+                            hasPendingSubagentApproval={hasPendingSubagentApproval}
                             isPendingApproval={(item) => {
                               if (item.type === "fileChange" && item.status === "inProgress") {
                                 return Boolean(fileChangeApprovalForItem(activePendingRequests, turn.id, item.id));
@@ -9846,94 +13201,70 @@ const AppWorkspace: React.FC = () => {
                                 case "reasoning": case "thought": return renderThought(item, index);
                                 case "commandExecution": case "command": case "execCommand": case "toolCall": return renderCommand(item, index);
                                 case "fileChange": case "diff": case "file_change": return renderFileChange(item, index);
-                                case "plan": return renderPlan(item, index);
+                                case "plan": return typeof deferPlansAfterFooter === "boolean" && deferPlansAfterFooter ? null : renderPlan(item, index);
                                 case "mcpToolCall": case "mcpCall": case "mcp": return renderMcpCall(item, index);
-                                case "dynamicToolCall": case "functionCallOutput": case "collabAgentToolCall": case "subAgentActivity": return <ToolCallCards items={[item]} onOpenThread={selectThread} />;
+                                case "dynamicToolCall": case "functionCallOutput": case "collabAgentToolCall": case "subAgentActivity": return <ToolCallCards items={[item]} onOpenThread={selectThread} subagentLookup={subagentLookup} parentModel={selectedModelName || selectedModelId || null} onOpenSubagent={handleOpenSubagentTab} />;
                                 case "webSearch": case "search": return renderWebSearch(item, index);
                                 case "imageView": case "imageGeneration": case "image": return renderImage(item, index);
-                                case "contextCompaction": case "enteredReviewMode": case "exitedReviewMode": case "hookPrompt": case "sleep": return renderSystemEvent(item, index);
+                                case "contextCompaction": case "enteredReviewMode": case "exitedReviewMode": case "hookPrompt": case "sleep": case "modelRerouted": return renderSystemEvent(item, index);
                                 default: return renderMessage(item, index);
                               }
                             }}
                           />
 
-                      {runningHookLabel && (
-                        <div className="turn-hook-running-pill" role="status">
-                          <span className="status-spinner-dot" style={{ width: 7, height: 7, borderRadius: "50%", background: "var(--accent-blue, #3b82f6)", display: "inline-block" }} />
-                          <span>正在运行钩子：{runningHookLabel}…</span>
-                        </div>
-                      )}
-
-                      {(messages.length > 0 || Boolean(turnHookStats)) && !(isStreaming && turn.id === activeTurnId) && (
-                        <div className="turn-action-buttons-row left">
-                          {messages.length > 0 && (
-                            <>
-                              <button
-                                type="button"
-                                className="turn-action-mini-btn"
-                                title="复制全部回答 Markdown"
-                                onClick={async () => {
-                                  const ans = messages
-                                    .map(extractTextFromItem)
-                                    .join("\n\n");
-                                  await copyThreadText(ans, "✓ 已复制回答 Markdown 内容");
-                                }}
-                              >
-                                📋 复制回答
-                              </button>
-                              <button
-                                type="button"
-                                className="turn-action-mini-btn"
-                                title="重新审视并生成回答"
-                                onClick={() => {
-                                  handleSendMessage(
-                                    "请重新思考当前任务并重新生成一份更完善的解答。"
-                                  );
-                                }}
-                              >
-                                🔄 重新生成
-                              </button>
-                              <button
-                                type="button"
-                                className="turn-action-mini-btn"
-                                title="从当前回合分叉出会话 (Fork)"
-                                onClick={() => handleForkChat(turn.id)}
-                              >
-                                🌿 从此分叉
-                              </button>
-                              {/^[0-9a-f]{8}-/i.test(turn.id) && (
-                                <button
-                                  type="button"
-                                  className="turn-action-mini-btn"
-                                  disabled={isStreaming || revertSubmitting}
-                                  title="回滚到本轮之前（丢弃本轮及其之后的改动）"
-                                  onClick={() => setRevertConfirmTurnId(turn.id)}
-                                >
-                                  ⏪ 回滚到此
-                                </button>
-                              )}
-                            </>
+                          {isInterruptedTurn && (
+                            <div className="thread-interrupted-status" role="status">
+                              {formatInterruptedTurnLabel(turnDurationMs)}
+                            </div>
                           )}
-                          {turnHookStats && (
-                            <HookStatsTrigger
-                              stats={turnHookStats}
-                              onOpen={() => setActiveHookStatsDialog(turnHookStats)}
+
+                          {runningHookLabel && (
+                            <div className="turn-hook-running-pill" role="status">
+                              <span className="status-spinner-dot" style={{ width: 7, height: 7, borderRadius: "50%", background: "var(--accent-blue, #3b82f6)", display: "inline-block" }} />
+                              <span>正在运行钩子：{runningHookLabel}…</span>
+                            </div>
+                          )}
+
+                          {(messages.length > 0 || Boolean(turnHookStats)) && !(isStreaming && turn.id === activeTurnId) && (
+                            <AssistantTurnFooter
+                              text={assistantAnswerText}
+                              isMostRecentTurn={turnIndex === turns.length - 1}
+                              sentAtMs={turn.completedAt ?? turn.startedAt}
+                              onCopy={(copiedText) => copyThreadText(copiedText, "✓ 已复制回答内容")}
+                              onFork={() => handleForkChat(turn.id)}
+                              onRollbackBeforeTurn={
+                                /^[0-9a-f]{8}-/i.test(turn.id) && !isStreaming && !revertSubmitting
+                                  ? () => setRevertConfirmTurnId(turn.id)
+                                  : undefined
+                              }
+                              hookStatsCount={turnHookStats?.count ?? 0}
+                              onOpenHookStats={
+                                turnHookStats ? () => setActiveHookStatsDialog(turnHookStats) : undefined
+                              }
+                              hookStatsSlot={
+                                turnHookStats ? (
+                                  <HookStatsTrigger
+                                    stats={turnHookStats}
+                                    onOpen={() => setActiveHookStatsDialog(turnHookStats)}
+                                  />
+                                ) : undefined
+                              }
                             />
                           )}
-                        </div>
-                      )}
 
-                      {/* Initial empty streaming placeholder before first activity/text arrives */}
-                      {isStreaming && turn.status === "running" && !hasNonUserTurnItems && (
-                        <div className="live-running-indicator" style={{ display: "flex", alignItems: "center", gap: 8, padding: "8px 0", color: "var(--text-secondary)", fontSize: "var(--text-sm)" }}>
-                          <span className="status-spinner-dot" style={{ width: 8, height: 8, borderRadius: "50%", background: "var(--accent-blue, #3b82f6)", display: "inline-block", animation: "pulse 1.2s infinite" }} />
-                          <span>正在准备回复...</span>
+                          {deferPlansAfterFooter && planItems.map(renderPlan)}
+
+                          {/* Initial empty streaming placeholder before first activity/text arrives */}
+                          {isStreaming && turn.status === "running" && !hasNonUserTurnItems && (
+                            <div className="live-running-indicator" style={{ display: "flex", alignItems: "center", gap: 8, padding: "8px 0", color: "var(--text-secondary)", fontSize: "var(--text-sm)" }}>
+                              <span className="status-spinner-dot" style={{ width: 8, height: 8, borderRadius: "50%", background: "var(--accent-blue, #3b82f6)", display: "inline-block", animation: "pulse 1.2s infinite" }} />
+                              <span>正在准备回复...</span>
+                            </div>
+                          )}
                         </div>
                       )}
-                    </div>
-                  )}
-                </React.Fragment>
-              );
+                    </React.Fragment>
+                  );
                 })}
 
                 {autoReview && autoReview.threadId === activeThreadId && (
@@ -9950,7 +13281,7 @@ const AppWorkspace: React.FC = () => {
                 )}
 
                 {planSteps.length > 0 && (
-                  <PlanPanel steps={planSteps} explanation={planExplanation} defaultCollapsed={false} />
+                  <PlanPanel steps={planSteps} explanation={planExplanation} defaultCollapsed={true} />
                 )}
 
                 {turnDiffFiles.length > 0 && (
@@ -9959,12 +13290,10 @@ const AppWorkspace: React.FC = () => {
                     onOpenFile={(filePath) => {
                       openPreviewFile(filePath);
                     }}
-                    onRefresh={refreshGitStatus}
+                    onViewChanges={() => openWorkbenchTab("changes")}
                   />
                 )}
 
-                {/* Pending Server Requests: approvals / permissions / user input / option picker */}
-                {!showPopoutModal && renderApprovals()}
                 <HookStatsDialog
                   stats={activeHookStatsDialog}
                   onClose={() => setActiveHookStatsDialog(null)}
@@ -9972,58 +13301,14 @@ const AppWorkspace: React.FC = () => {
               </div>
             </div>
 
-            {/* Floating Follow-up Composer */}
+            {/* Floating Follow-up Composer + Bottom-Docked Approvals / Questions / Plan Confirmation */}
             <div className="floating-composer-dock">
+              <ThreadScrollToBottomButton
+                visible={showScrollToBottom}
+                isWorking={isStreaming}
+                onClick={handleScrollToBottom}
+              />
               <div className="floating-composer-inner">
-              {queueNotice && <div role="alert">{queueNotice}</div>}
-              {followupQueue[0] && steeredQueueItemsRef.current.has(`${activeThreadId}:${followupQueue[0].id}`) && (
-                <div role="alert">{steeredQueueItemsRef.current.get(`${activeThreadId}:${followupQueue[0].id}`) === "accepted"
-                  ? "此消息已发送，原队列清理未完成。请点击取消重试清理，勿重复发送。"
-                  : "此消息的引导结果未确认，已暂停重复发送。请核对运行结果，或取消原队列。"}</div>
-              )}
-              {/* Follow-up Prompt Queue ("下一步 Up next") */}
-              {followupQueue.length > 0 && (
-                <div className="floating-up-next-bar">
-                  <div className="up-next-left">
-                    <span className="up-next-badge">下一步 Up next</span>
-                    <span className="up-next-text" title={followupQueue[0].text}>
-                      {followupQueue[0].text}
-                    </span>
-                    {followupQueue.length > 1 && (
-                      <span className="badge-pill">
-                        +{followupQueue.length - 1} 项排队中
-                      </span>
-                    )}
-                  </div>
-                  <div className="up-next-actions">
-                    <button
-                      type="button"
-                      className="mini-link-btn"
-                      disabled={queueBusy || steeredQueueItemsRef.current.has(`${activeThreadId}:${followupQueue[0].id}`)}
-                      onClick={() => handleStartServerQueue()}
-                    >
-                      立即发送
-                    </button>
-                    <button
-                      type="button"
-                      className="mini-link-btn"
-                      disabled={queueBusy || !isStreaming || steeredQueueItemsRef.current.has(`${activeThreadId}:${followupQueue[0].id}`)}
-                      onClick={() => handleSteerTurn(followupQueue[0].text, followupQueue[0])}
-                    >
-                      引导到当前轮 (Steer)
-                    </button>
-                    <button
-                      type="button"
-                      className="mini-link-btn danger"
-                      disabled={queueBusy}
-                      onClick={() => handleCancelQueuedFollowup(followupQueue[0])}
-                    >
-                      取消
-                    </button>
-                  </div>
-                </div>
-              )}
-
               {/* Official Thread Goal Banner mounted directly above composer */}
               {serverGoal && serverGoal.status !== "complete" && (
                 <ThreadGoalBanner
@@ -10034,7 +13319,24 @@ const AppWorkspace: React.FC = () => {
                 />
               )}
 
-                {!showPopoutModal && renderThreadComposer()}
+                {!showPopoutModal && renderApprovals()}
+                {!showPopoutModal && derivedSubagentRows.length > 0 && (
+                  <ComposerBackgroundSubagentsTray
+                    rows={derivedSubagentRows}
+                    onOpenSubagent={handleOpenSubagentTab}
+                    onStopAll={handleStopAllSubagents}
+                  />
+                )}
+                {activeSubagentReadonly ? (
+                  <div
+                    className="bg-agent-readonly-footer"
+                    data-testid="main-subagent-readonly-footer"
+                  >
+                    只读视图 · 该子智能体由父代理自动托管
+                  </div>
+                ) : (
+                  !showPopoutModal && renderThreadComposer()
+                )}
               </div>
             </div>
           </>
@@ -10086,25 +13388,82 @@ const AppWorkspace: React.FC = () => {
         selectedPreviewFile={selectedPreviewFile}
         previewRequestId={previewRequestId}
         previewLine={previewLine}
+        previewLineRange={previewLineRange}
         directoryReveal={directoryReveal}
         onFilePreviewHandlerChange={registerSkillFilePreviewHandler}
         onFileAccess={rememberWorkspaceFile}
         onSelectPreviewFile={setSelectedPreviewFile}
         onSendReviewComment={(comment) => handleSendMessage(comment)}
+        onAddCommentAttachment={handleAddCommentAttachment}
         reviewTarget={reviewDiffTarget?.threadId === activeThreadId && reviewDiffTarget.accountIdentity === modelAccountIdentity ? reviewDiffTarget : null}
         modelReviewComments={reviewFindings.comments}
         selectedReviewFinding={reviewFindings.comments.find(comment => comment.id === selectedReviewFinding?.id) ?? null}
         initialTab={initialWorkbenchTab}
         initialTabRequestKey={initialWorkbenchTabKey}
-        initialSidePrompt={sideChatPrompt}
         onOpenTerminal={() => requestTerminalPanel("open-terminal")}
-        onOpenSideChat={() => openWorkbenchTab("sideChat")}
-        onFocusMainChat={() => {
-          composerTextareaRef.current?.focus();
+        onOpenSideChat={() => {
+          void handleOpenSideChat();
         }}
-        onInsertToMainChat={(content) => {
-          setPromptInput((prev) => (prev ? `${prev}\n\n${content}` : content));
-          composerTextareaRef.current?.focus();
+        onFocusMainChat={() => {
+          focusMainChatOrApproval();
+        }}
+        sideChatTabs={activeSideChatTabs}
+        activeSideChatTabId={activeSideChatTabId}
+        sideChatFocusToken={sideChatFocusToken}
+        canOpenSideChat={canOpenSideChat}
+        sideChatDisabledReason={sideChatUnavailableReason ?? undefined}
+        sideChatModel={selectedModelName || selectedModelId || null}
+        sideChatReasoningEffort={reasoningEffort || null}
+        sideChatServiceTier={modelSelection.serviceTier ?? null}
+        onSelectSideChatTab={handleSelectSideChatTab}
+        onCloseSideChatTab={handleCloseSideChatTab}
+        onSendSideChatMessage={handleSendSideChatMessage}
+        onInterruptSideChat={handleInterruptSideChat}
+        onRetrySideChatOpen={handleRetrySideChatOpen}
+        onRecreateSideChat={handleRecreateSideChat}
+        onSideChatDraftChange={handleSideChatDraftChange}
+        onAddSideChatSelection={handleAddSideChatSelection}
+        onRemoveSideChatSelection={handleRemoveSideChatSelection}
+        onRenameSideChatTab={handleRenameSideChatTab}
+        onArchiveSideChatTab={handleArchiveSideChatTab}
+        onDeleteSideChatTab={handleDeleteSideChatTab}
+        onRespondSideChatApproval={(_tabId, id, result, generation) => {
+          void handleRespondServerRequest(id, result, generation);
+        }}
+        onRespondSideChatApprovalError={(_tabId, id, message, generation) => {
+          void handleRespondServerRequestError(id, message, generation);
+        }}
+        onOpenSideChatFile={openPreviewFile}
+        subagents={derivedSubagentRows}
+        subagentRecords={childThreadsStore}
+        subagentLookup={subagentLookup}
+        subagentLoadingIds={subagentLoadingIds}
+        subagentPendingRequests={pendingRequests}
+        subagentResponseStates={requestResponses}
+        selectedSubagentId={selectedSubagentPanelId}
+        selectedSubagentDisplayName={selectedSubagentPanelName}
+        onSelectSubagent={(cid, name) => {
+          setSelectedSubagentPanelId(cid);
+          setSelectedSubagentPanelName(name ?? null);
+          if (cid) {
+            const row = derivedSubagentRowsRef.current.find((r) => r.conversationId === cid);
+            void hydrateSubagentThread(cid, {
+              canInteract: row?.canInteract ?? false,
+              isClosed: row?.isClosed ?? false,
+            });
+          }
+        }}
+        backgroundAgentTabs={activeBackgroundAgentTabs}
+        activeBackgroundAgentId={activeBackgroundAgentId}
+        backgroundAgentFocusToken={backgroundAgentFocusToken}
+        onOpenBackgroundAgentTab={(cid, name) => handleOpenSubagentTab(cid, name)}
+        onCloseBackgroundAgentTab={handleCloseBackgroundAgentTab}
+        onRespondSubagentRequest={handleRespondServerRequest}
+        onRespondSubagentRequestError={handleRespondServerRequestError}
+        onSendSubagentMessage={handleSendSubagentMessage}
+        onInterruptSubagent={handleInterruptSubagent}
+        onOpenSubagentInMainView={(cid) => {
+          void selectThread(cid);
         }}
       />
 
@@ -10236,20 +13595,70 @@ const AppWorkspace: React.FC = () => {
           setShowTerminal(true);
           setPendingTermCommand({ id: Date.now(), command: cmd });
         }}
+        onCopyLastCodeBlock={() => {
+          void handleCopyLastCodeBlock();
+        }}
+        slashContext={quickSearchSlashContext}
+        onOpenSlashSubmenu={(command) => {
+          setShowQuickSearch(false);
+          setPromptInput(command.command);
+          setComposerFocusRequest((request) => request + 1);
+          if (command.submenuId === "mcp") handleOpenMcpSubmenu();
+        }}
         onSelectSlashCommand={(command) => {
+          if (command.disabled) return;
+          if (command.hasSubmenu && command.submenuId) {
+            setPromptInput(command.command);
+            setComposerFocusRequest((request) => request + 1);
+            if (command.submenuId === "mcp") handleOpenMcpSubmenu();
+            return;
+          }
           if (command.action) handleSlashAction(command.action);
-          if (command.insertText) setPromptInput(command.insertText);
+          if (command.insertText) {
+            setPromptInput(command.insertText);
+            setComposerFocusRequest((request) => request + 1);
+          }
         }}
       />
 
-      {/* ── 8. Thread Goal Editor Modal ── */}
+      {/* ── 8. Thread Goal Editor Modal & Official P09/P11 /status, /memories & /feedback Dialogs ── */}
       <ThreadGoalModal
         isOpen={showGoalModal}
         onClose={() => setShowGoalModal(false)}
         initialObjective={serverGoal?.objective || promptInput.replace(/^\/goal\s*/, "")}
         isExistingGoal={Boolean(serverGoal)}
         onSaveGoal={handleSaveGoal}
+        onClearGoal={handleClearGoal}
       />
+
+      {renderStatusDialog()}
+
+      <ComposerMemoriesDialog
+        isOpen={showMemoriesDialog}
+        onClose={() => setShowMemoriesDialog(false)}
+        threadId={activeThreadId}
+        useMemories={threadUseMemories}
+        generateMemories={threadGenerateMemories}
+        onToggleUseMemories={(next) => {
+          setThreadUseMemories(next);
+        }}
+        onToggleGenerateMemories={async (next) => {
+          const previous = threadGenerateMemories;
+          setThreadGenerateMemories(next);
+          if (activeThreadId) {
+            try {
+              await setThreadMemoryMode(callAppServer, activeThreadId, next);
+            } catch (error) {
+              setThreadGenerateMemories(previous);
+              throw error;
+            }
+          }
+        }}
+        showImportButton={false}
+        importSupported={false}
+      />
+
+      {renderFeedbackDialog()}
 
       {/* ── 9. Global In-App Toast Banner ── */}
       {activityArchive && activityArchive.scope === activityScope && activityOnly && (

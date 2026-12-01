@@ -88,6 +88,16 @@ pub struct SkillInfoItem {
     pub content: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct CustomPromptItem {
+    pub id: String,
+    pub description: Option<String>,
+    pub argument_hint: Option<String>,
+    pub content: String,
+    pub path: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AutomationItem {
@@ -593,6 +603,95 @@ fn save_or_install_skill_at_root(
 
 pub fn delete_installed_skill(id: &str) -> Result<(), String> {
     delete_installed_skill_at_root(&codex_home_dir().join("skills"), id)
+}
+
+fn parse_custom_prompt_markdown(path: &Path, raw: &str) -> Option<CustomPromptItem> {
+    let file_name = path.file_name()?.to_string_lossy();
+    let lower = file_name.to_ascii_lowercase();
+    if !lower.ends_with(".md") {
+        return None;
+    }
+    let id = file_name[..file_name.len() - 3].trim().to_string();
+    if id.is_empty() {
+        return None;
+    }
+
+    let normalized = raw.replace("\r\n", "\n");
+    let mut description: Option<String> = None;
+    let mut argument_hint: Option<String> = None;
+    let body: String;
+
+    if let Some(rest) = normalized.strip_prefix("---\n") {
+        if let Some(end_idx) = rest.find("\n---") {
+            let frontmatter = &rest[..end_idx];
+            let after_marker = &rest[end_idx + 4..];
+            body = after_marker
+                .strip_prefix('\n')
+                .unwrap_or(after_marker)
+                .trim()
+                .to_string();
+
+            for line in frontmatter.lines() {
+                if let Some(colon_idx) = line.find(':') {
+                    if colon_idx == 0 {
+                        continue;
+                    }
+                    let key = line[..colon_idx].trim().to_ascii_lowercase();
+                    let val = line[colon_idx + 1..]
+                        .trim()
+                        .trim_matches('"')
+                        .trim_matches('\'')
+                        .trim();
+                    if val.is_empty() {
+                        continue;
+                    }
+                    match key.as_str() {
+                        "description" => description = Some(val.to_string()),
+                        "argument-hint" | "argumenthint" => argument_hint = Some(val.to_string()),
+                        _ => {}
+                    }
+                }
+            }
+        } else {
+            body = normalized.trim().to_string();
+        }
+    } else {
+        body = normalized.trim().to_string();
+    }
+
+    Some(CustomPromptItem {
+        id,
+        description,
+        argument_hint,
+        content: body,
+        path: normalize_fs_path(&path.to_string_lossy()),
+    })
+}
+
+/// Scan `<prompts_dir>/*.md` matching Official `app.asar` `sendCustomPrompts` (`custom-prompts-updated`).
+pub fn list_local_custom_prompts_in_dir(prompts_dir: &Path) -> Vec<CustomPromptItem> {
+    let Ok(entries) = fs::read_dir(prompts_dir) else {
+        return Vec::new();
+    };
+    let mut items = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_file() {
+            continue;
+        }
+        let Ok(raw) = fs::read_to_string(&path) else {
+            continue;
+        };
+        if let Some(prompt) = parse_custom_prompt_markdown(&path, &raw) {
+            items.push(prompt);
+        }
+    }
+    items.sort_by(|a, b| a.id.to_lowercase().cmp(&b.id.to_lowercase()));
+    items
+}
+
+pub fn list_local_custom_prompts() -> Vec<CustomPromptItem> {
+    list_local_custom_prompts_in_dir(&codex_home_dir().join("prompts"))
 }
 
 fn delete_installed_skill_at_root(skills_root: &Path, id: &str) -> Result<(), String> {
@@ -1198,6 +1297,54 @@ output_verbosity = "high"
         assert_eq!(doc.get("max_parallel_tools").and_then(|v| v.as_integer()), Some(12));
         assert_eq!(doc.get("subagent_concurrency").and_then(|v| v.as_integer()), Some(6));
         assert_eq!(doc.get("output_verbosity").and_then(|v| v.as_str()), Some("high"));
+    }
+
+    #[test]
+    fn prompts_list_local_scans_frontmatter_and_body() {
+        let test_root = std::env::temp_dir().join(format!(
+            "codex-native-prompts-test-{}-{}",
+            std::process::id(),
+            SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()
+        ));
+        let prompts_dir = test_root.join("prompts");
+        fs::create_dir_all(prompts_dir.join("nested")).unwrap();
+
+        fs::write(
+            prompts_dir.join("release.md"),
+            "---\r\ndescription: \"Prepare release notes\"\r\nargument-hint: '<version>'\r\n---\r\nGenerate release notes for the given version.\r\n",
+        )
+        .unwrap();
+        fs::write(
+            prompts_dir.join("alpha.md"),
+            "Explain the architecture concisely.\n",
+        )
+        .unwrap();
+        fs::write(prompts_dir.join("ignore.txt"), "not markdown").unwrap();
+        fs::write(prompts_dir.join("nested").join("sub.md"), "ignored nested").unwrap();
+
+        let prompts = list_local_custom_prompts_in_dir(&prompts_dir);
+        assert_eq!(prompts.len(), 2);
+        assert_eq!(prompts[0].id, "alpha");
+        assert_eq!(prompts[0].description, None);
+        assert_eq!(prompts[0].argument_hint, None);
+        assert_eq!(prompts[0].content, "Explain the architecture concisely.");
+
+        assert_eq!(prompts[1].id, "release");
+        assert_eq!(
+            prompts[1].description.as_deref(),
+            Some("Prepare release notes")
+        );
+        assert_eq!(prompts[1].argument_hint.as_deref(), Some("<version>"));
+        assert_eq!(
+            prompts[1].content,
+            "Generate release notes for the given version."
+        );
+        assert!(prompts[1].path.ends_with("release.md"));
+
+        let missing = list_local_custom_prompts_in_dir(&test_root.join("nonexistent"));
+        assert!(missing.is_empty());
+
+        fs::remove_dir_all(&test_root).unwrap();
     }
 }
 

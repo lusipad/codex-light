@@ -181,8 +181,8 @@ assert.equal(localActions, 0); h.unmount();
 h = component("src/components/MarkdownView.tsx", "MarkdownView", () => ({}), {
   content: "[web](https://github.com/o/r) ![web](https://example.test/image.png)", remoteContent: true }); await h.start();
 assert.equal(h.nodes().filter(node => node.type === "a").length, 1); assert.equal(h.nodes().filter(node => node.type === "img").length, 1); h.unmount();
-h = component("src/components/MarkdownView.tsx", "MarkdownView", () => ({}), { content: "```bash\necho local\n```", onRunCommand: () => localActions++ }); await h.start();
-assert.ok(h.nodes().some(node => node.type === "button" && node.props.onClick?.toString().includes("onRunCommand")), "ordinary local message action remains available"); h.unmount();
+h = component("src/components/MarkdownView.tsx", "MarkdownView", () => ({}), { content: "[local](src/App.tsx#L10)", onOpenFile: () => localActions++ }); await h.start();
+assert.ok(h.nodes().some(node => node.type === "button" && node.props.className === "inline-file-link"), "ordinary local message file link action remains available"); h.unmount();
 
 // The old PR details dialog must not bypass the unavailable exact-remote-review guard.
 const preferences = {};

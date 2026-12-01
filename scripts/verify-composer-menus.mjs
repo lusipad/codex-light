@@ -23,6 +23,7 @@ function mount(variant = "thread") {
       return [hooks[i], value => { hooks[i] = typeof value === "function" ? value(hooks[i]) : value; }];
     },
     useMemo(fn) { cursor++; return fn(); },
+    useCallback(fn) { cursor++; return fn; },
     useRef(initial) { const i = cursor++; return hooks[i] ??= { current: initial }; },
     useLayoutEffect() { cursor++; },
     useEffect(fn, deps) {
@@ -53,8 +54,22 @@ function mount(variant = "thread") {
     requestAnimationFrame: fn => { frames.push(fn); return frames.length; },
     cancelAnimationFrame() {},
     require: name => name === "react" ? react :
+      name === "react-dom" ? { createPortal: c => c } :
+      name.endsWith(".css") ? {} :
+      name === "lucide-react" ? new Proxy({}, { get: (_, key) => String(key) }) :
       name === "../bridge" ? { isTauriRuntime: () => false } :
-      name === "../fsClient" ? { baseNameFsPath: path => path.split("/").pop() } :
+      name === "../fsClient" ? { baseNameFsPath: path => path.split("/").pop(), getMetadata: async () => null } :
+      name === "../modelCapabilities" ? { findModel: () => undefined, getDefaultModel: () => undefined, getSupportedEfforts: () => [], getFastServiceTier: () => null, resolveServiceTier: () => ({ available: false }), getModelEligibility: () => ({ available: false }) } :
+      name === "../slashCommands" ? { isComposerEmptyForSlash: (draft, hasAtt) => !hasAtt && /^\/[^\s]*$/.test((draft || "").trim()) } :
+      name === "../composerInputSerialization" ? { shouldConvertPasteToChip: () => false, createPastedTextChip: () => ({}), detectComposerTrigger: () => null, LONG_PASTE_CHAR_THRESHOLD: 5000, PASTE_INLINE_RESTORE_MAX_CHARS: 25000 } :
+      name === "../composerInlineTokens" ? { tokenizeComposerText: () => [] } :
+      name === "../markdownParser" ? { findProseHexColorSwatches: () => [] } :
+      name === "../composerKeymap" ? { resolveComposerKeyAction: () => ({ type: "noop" }), resolveComposerInlineFormatShortcut: () => null } :
+      name === "../subagents" ? { formatSubagentLabel: () => "" } :
+      name === "./ComposerAutocomplete" ? { ComposerAutocomplete: () => null, getAutocompleteItems: () => [], getSubmenuAutocompleteItems: () => [] } :
+      name === "./ComposerRichInput" ? { ComposerRichInput: () => null } :
+      name === "./ComposerContextQuoteChips" ? { ComposerContextQuoteChips: () => null } :
+      name === "./ImageLightbox" ? { ImageLightbox: () => null } :
       name === "./Icons" ? new Proxy({}, { get: (_, key) => String(key) }) : {},
   });
   const element = node => {
@@ -105,15 +120,15 @@ function mount(variant = "thread") {
     assert.equal(view.find(n => n.type === "input" && n.props.type === "checkbox"), undefined,
       "the local/worktree picker layout must not mix in the alternate utility-bar checkbox");
     const trigger = view.trigger("选择聊天的运行位置");
-    assert.equal(text(trigger), view.props.useWorktree ? "新工作树" : "本地");
+    assert.equal(text(trigger), view.props.useWorktree ? "新工作树" : "此计算机");
     view.key(trigger, "ArrowDown");
-    assert.ok(view.find(n => n.props.className === "popover-section-label" && text(n) === "工作位置"));
-    const option = view.find(n => n.props.role === "menuitemradio" && text(n) === (next ? "新建本地工作树" : "本地"));
+    assert.ok(view.find(n => n.type === "input" && n.props.placeholder === "工作位置"));
+    const option = view.find(n => n.props.role === "menuitemradio" && text(n) === (next ? "新建本地工作树" : "此计算机"));
     assert.ok(option);
     assert.equal(option.props["aria-checked"], false);
     option.props.onClick(); view.render();
     assert.equal(view.find(n => n.props.role === "menu"), undefined);
-    assert.equal(text(view.trigger("选择聊天的运行位置")), next ? "新工作树" : "本地");
+    assert.equal(text(view.trigger("选择聊天的运行位置")), next ? "新工作树" : "此计算机");
   }
   assert.deepEqual(view.calls, [["onSetUseWorktree", true], ["onSetUseWorktree", false]],
     "the remaining execution-location picker must switch once per selection");
@@ -153,20 +168,18 @@ for (const variant of ["home", "thread"]) {
   const indicator = view.find(n => n.type === "button" && n.props["aria-label"] === "计划");
   assert.ok(indicator, `${variant}: active plan must be a keyboard-accessible footer button`);
   assert.equal(indicator.props.type, "button", "Enter/Space use native button semantics, never form submit");
-  assert.equal(indicator.props.title, "创建计划");
+  assert.equal(indicator.props.title, "关闭计划模式");
   assert.equal(text(indicator), "计划");
   const footer = view.find(n => n.props.className === "composer-bottom-left");
   assert.ok(all(footer).includes(indicator), "plan indicator belongs in the composer footer");
-  const top = view.find(n => n.props.className === "composer-context-right");
-  assert.doesNotMatch(text(top), /计划模式|🗺️/);
-  assert.match(text(top), /Fast/, "unresearched Fast indicator remains unchanged");
+  assert.equal(view.find(n => n.props.className?.includes("composer-mode-badge")), undefined, "official 26.1120 embeds fast bolt in ModelSelector instead of custom top Fast badge");
   indicator.props.onClick(); view.render();
   assert.deepEqual(view.calls, [["onTogglePlanMode"]], "one click exits plan without sending or changing work location");
   assert.equal(view.find(n => n.type === "button" && n.props["aria-label"] === "计划"), undefined);
 }
 console.log("PASS active plan footer: home/thread visibility, button/label/tooltip, footer placement and single exit action");
 
-for (const title of ["当前项目", "选择聊天的运行位置", "切换或新建", "添加文件", "更改权限"]) {
+for (const title of ["当前项目", "选择聊天的运行位置", "切换或新建", "更改权限"]) {
   const view = mount();
   let trigger = view.trigger(title);
   assert.equal(trigger.props["aria-haspopup"], "menu", `${title} needs a real keyboard/menu entry`);

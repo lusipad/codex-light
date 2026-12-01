@@ -214,7 +214,14 @@ console.log("PASS H01 title and actual home Composer share projectless scope; ex
 
 let modelOptions;
 function findModelOptions(node) {
-  if (ts.isVariableDeclaration(node) && node.name.getText(ast) === "modelSelection") modelOptions = node.initializer.arguments[0];
+  if (
+    ts.isVariableDeclaration(node) &&
+    node.initializer &&
+    ts.isCallExpression(node.initializer) &&
+    node.initializer.expression.getText(ast) === "useModelSelection"
+  ) {
+    modelOptions = node.initializer.arguments[0];
+  }
   ts.forEachChild(node, findModelOptions);
 }
 findModelOptions(ast);

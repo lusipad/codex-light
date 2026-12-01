@@ -1,0 +1,127 @@
+/* ============================================================================
+   ThreadScrollToBottomButton — Official 26.1120.6357.0 Pixel Parity
+   Centered floating 32x32 circular pill 24px above Composer; widens to 40px
+   with working dots while streaming, collapsing to 32px arrow on hover.
+   ============================================================================ */
+
+.thread-scroll-to-bottom-btn {
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + var(--scroll-to-bottom-offset, 24px));
+  transform: translateX(-50%);
+  z-index: 30;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border-radius: 9999px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: #222222;
+  color: rgba(255, 255, 255, 0.78);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.42);
+  cursor: pointer;
+  user-select: none;
+  transition: width 0.18s ease, background-color 0.14s ease, color 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.thread-scroll-to-bottom-btn:hover,
+.thread-scroll-to-bottom-btn:focus-visible {
+  background: #2c2c2c;
+  color: #ffffff;
+  border-color: rgba(255, 255, 255, 0.18);
+  outline: none;
+}
+
+.thread-scroll-to-bottom-btn:focus-visible {
+  box-shadow: 0 0 0 2px var(--accent-blue, #3b82f6), 0 4px 14px rgba(0, 0, 0, 0.42);
+}
+
+:root[data-theme="light"] .thread-scroll-to-bottom-btn,
+html.light .thread-scroll-to-bottom-btn,
+[data-theme="light"] .thread-scroll-to-bottom-btn {
+  background: #ffffff;
+  color: rgba(26, 28, 31, 0.75);
+  border-color: rgba(26, 28, 31, 0.12);
+  box-shadow: 0 3px 12px rgba(15, 23, 42, 0.12);
+}
+
+:root[data-theme="light"] .thread-scroll-to-bottom-btn:hover,
+:root[data-theme="light"] .thread-scroll-to-bottom-btn:focus-visible,
+html.light .thread-scroll-to-bottom-btn:hover,
+html.light .thread-scroll-to-bottom-btn:focus-visible,
+[data-theme="light"] .thread-scroll-to-bottom-btn:hover,
+[data-theme="light"] .thread-scroll-to-bottom-btn:focus-visible {
+  background: #f5f5f5;
+  color: #1a1c1f;
+  border-color: rgba(26, 28, 31, 0.18);
+}
+
+/* Streaming working-dots pill (40px wide, collapses to 32px arrow on hover/focus) */
+.thread-scroll-to-bottom-btn[data-working="true"] {
+  width: 40px;
+}
+
+.thread-scroll-to-bottom-btn[data-working="true"]:hover,
+.thread-scroll-to-bottom-btn[data-working="true"]:focus-visible {
+  width: 32px;
+}
+
+.thread-scroll-to-bottom-arrow {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.thread-scroll-to-bottom-dots {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+}
+
+.thread-scroll-to-bottom-btn[data-working="true"] .thread-scroll-to-bottom-arrow {
+  display: none;
+}
+
+.thread-scroll-to-bottom-btn[data-working="true"] .thread-scroll-to-bottom-dots {
+  display: inline-flex;
+}
+
+.thread-scroll-to-bottom-btn[data-working="true"]:hover .thread-scroll-to-bottom-arrow,
+.thread-scroll-to-bottom-btn[data-working="true"]:focus-visible .thread-scroll-to-bottom-arrow {
+  display: inline-flex;
+}
+
+.thread-scroll-to-bottom-btn[data-working="true"]:hover .thread-scroll-to-bottom-dots,
+.thread-scroll-to-bottom-btn[data-working="true"]:focus-visible .thread-scroll-to-bottom-dots {
+  display: none;
+}
+
+.thread-scroll-to-bottom-dot {
+  width: 4px;
+  height: 4px;
+  border-radius: 9999px;
+  background: currentColor;
+  animation: threadScrollWorkingDot 1.2s ease-in-out infinite;
+}
+
+.thread-scroll-to-bottom-dot:nth-child(2) {
+  animation-delay: 0.16s;
+}
+
+.thread-scroll-to-bottom-dot:nth-child(3) {
+  animation-delay: 0.32s;
+}
+
+@keyframes threadScrollWorkingDot {
+  0%, 80%, 100% {
+    opacity: 0.3;
+    transform: scale(0.85);
+  }
+  40% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}

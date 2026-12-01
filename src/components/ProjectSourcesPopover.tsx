@@ -1,18 +1,35 @@
 import React, { useEffect, useRef, useState } from "react";
 import {
+  ArchiveIcon,
   CloverCodexIcon,
   DiffIcon,
   EllipsisIcon,
   FolderIcon,
   PlusIcon,
+  SideChatBubbleIcon,
+  SideChatUnreadBadgeIcon,
 } from "./Icons";
 import { EnvironmentActions, type EnvironmentActionsProps } from "./EnvironmentActions";
+import { sortSubagentRowsByRecency, type SubagentRow } from "../subagents";
+import { SubagentAvatar } from "./SubagentAvatar";
 import "./ProjectSourcesPopover.css";
 
 export type ProjectSourcesEnvironmentProps = Omit<
   EnvironmentActionsProps,
   "mode" | "embedded" | "headless" | "onActionTriggered"
 >;
+
+export interface SummarySideChatItem {
+  id: string;
+  tabId?: string;
+  threadId?: string | null;
+  title: string;
+  persistent?: boolean;
+  isOpen?: boolean;
+  isStreaming?: boolean;
+  hasUnread?: boolean;
+  updatedAt?: number;
+}
 
 export interface ProjectSourcesPopoverProps {
   workspaceName: string;
@@ -24,6 +41,17 @@ export interface ProjectSourcesPopoverProps {
   triggerRef?: React.RefObject<HTMLElement | null>;
   /** Local environment actions embedded inside the Summary popover (Official 26.1120 `728869 @595473`). */
   environmentActions?: ProjectSourcesEnvironmentProps | null;
+  /** Official 26.1120 `728869 tQ/tB/tF` Subagents section inside Summary popover. */
+  subagents?: ReadonlyArray<SubagentRow>;
+  onOpenBackgroundAgent?: (row: SubagentRow) => void;
+  onOpenSubagentsPanel?: () => void;
+  /** Official 26.1120 `728869 aJ/aY` & `107353 OMEl` Side Chats section inside Summary popover. */
+  sideChats?: ReadonlyArray<SummarySideChatItem>;
+  sideChatsLoading?: boolean;
+  sideChatsError?: string | null;
+  onRetrySideChats?: () => void;
+  onOpenSideChatItem?: (item: SummarySideChatItem) => void;
+  onArchiveSideChatItem?: (item: SummarySideChatItem) => void;
 }
 
 export const ProjectSourcesPopover: React.FC<ProjectSourcesPopoverProps> = ({
@@ -35,6 +63,15 @@ export const ProjectSourcesPopover: React.FC<ProjectSourcesPopoverProps> = ({
   onClose,
   triggerRef,
   environmentActions,
+  subagents,
+  onOpenBackgroundAgent,
+  onOpenSubagentsPanel,
+  sideChats,
+  sideChatsLoading = false,
+  sideChatsError = null,
+  onRetrySideChats,
+  onOpenSideChatItem,
+  onArchiveSideChatItem,
 }) => {
   const popoverRef = useRef<HTMLDivElement>(null);
   const projectActionsTriggerRef = useRef<HTMLButtonElement>(null);
@@ -182,6 +219,191 @@ export const ProjectSourcesPopover: React.FC<ProjectSourcesPopoverProps> = ({
           />
         </div>
       )}
+
+      {/* Official 26.1120 Subagents Section (728869 tQ / tB / tF) */}
+      {(() => {
+        const visibleSubagents = (subagents ?? []).filter((row) => row.displayName.trim().length > 0);
+        if (visibleSubagents.length === 0) return null;
+        const inlineSubagents = sortSubagentRowsByRecency(
+          visibleSubagents.filter((row) => row.showInlineActivity)
+        );
+        const interactiveSubagents = sortSubagentRowsByRecency(
+          visibleSubagents.filter((row) => !row.showInlineActivity)
+        );
+        const inlineWorking = inlineSubagents.filter((r) => r.status !== "done");
+        const inlineDone = inlineSubagents.filter((r) => r.status === "done");
+        const inlineAvatarRows = (inlineWorking.length > 0 ? inlineWorking : inlineDone).slice(0, 4);
+        const interactiveActiveCount = interactiveSubagents.filter((r) => r.status !== "done").length;
+
+        return (
+          <div className="project-sources-subagents-section" data-testid="summary-subagents-section">
+            <div className="project-sources-divider" />
+            <div className="project-sources-section-header">
+              <span className="project-sources-section-title">子智能体</span>
+              {inlineSubagents.length === 0 && interactiveActiveCount > 0 && (
+                <span className="project-sources-section-count">{interactiveActiveCount}</span>
+              )}
+            </div>
+
+            {inlineSubagents.length > 0 && (
+              <button
+                type="button"
+                className="project-sources-item project-sources-subagent-summary-btn"
+                aria-label="打开子代理"
+                onClick={() => {
+                  onClose();
+                  onOpenSubagentsPanel?.();
+                }}
+              >
+                <span className="project-sources-subagent-avatars">
+                  {inlineAvatarRows.map((row) => (
+                    <SubagentAvatar key={row.conversationId} seed={row.conversationId} size={14} />
+                  ))}
+                </span>
+                <span className="project-sources-item-label">
+                  {inlineWorking.length > 0
+                    ? `${inlineWorking.length} 个运行中`
+                    : `${inlineDone.length} 完成`}
+                </span>
+                {inlineWorking.length > 0 && inlineDone.length > 0 && (
+                  <span className="project-sources-subagent-meta">{inlineDone.length} 完成</span>
+                )}
+              </button>
+            )}
+
+            {interactiveSubagents.map((row) => {
+              const tooltipParts: string[] = [];
+              if (row.agentRole) tooltipParts.push(row.agentRole);
+              const model = row.spawnModel ?? row.model;
+              if (model) tooltipParts.push(`使用 ${model}`);
+              const hasDiff =
+                row.diffStats != null &&
+                (row.diffStats.linesAdded > 0 || row.diffStats.linesRemoved > 0);
+
+              return (
+                <button
+                  key={row.conversationId}
+                  type="button"
+                  className="project-sources-item"
+                  title={tooltipParts.length > 0 ? tooltipParts.join("\n") : undefined}
+                  onClick={() => {
+                    onClose();
+                    if (onOpenBackgroundAgent) onOpenBackgroundAgent(row);
+                    else onOpenSubagentsPanel?.();
+                  }}
+                >
+                  <span className="project-sources-item-icon">
+                    <SubagentAvatar seed={row.conversationId} size={16} />
+                  </span>
+                  <span className="project-sources-item-label">{row.displayName}</span>
+                  {row.status === "active" && (
+                    <span className="project-sources-subagent-active subagent-shimmer-text">
+                      运行中
+                    </span>
+                  )}
+                  {hasDiff && row.diffStats && (
+                    <span className="project-sources-subagent-diff">
+                      {row.diffStats.linesAdded > 0 && (
+                        <span className="is-add">+{row.diffStats.linesAdded}</span>
+                      )}
+                      {row.diffStats.linesRemoved > 0 && (
+                        <span className="is-del">-{row.diffStats.linesRemoved}</span>
+                      )}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        );
+      })()}
+
+      {/* Official 26.1120 Side Chats Section (728869 aJ/aY & 107353 OMEl) */}
+      {(() => {
+        const mergedSideChats: SummarySideChatItem[] = [];
+        const seen = new Set<string>();
+        for (const item of sideChats ?? []) {
+          const dedupeKey = item.threadId || item.id;
+          if (!dedupeKey || seen.has(dedupeKey)) continue;
+          seen.add(dedupeKey);
+          mergedSideChats.push(item);
+        }
+        if (mergedSideChats.length === 0 && !sideChatsLoading && !sideChatsError) {
+          return null;
+        }
+        return (
+          <div className="project-sources-sidechats-section" data-testid="summary-sidechats-section">
+            <div className="project-sources-divider" />
+            <div className="project-sources-section-header">
+              <span className="project-sources-section-title">侧边聊天</span>
+              {mergedSideChats.length > 0 && (
+                <span className="project-sources-section-count">{mergedSideChats.length}</span>
+              )}
+            </div>
+
+            {sideChatsError ? (
+              <div className="project-sources-sidechat-error" role="alert">
+                <span className="project-sources-sidechat-error-text">{sideChatsError}</span>
+                {onRetrySideChats && (
+                  <button
+                    type="button"
+                    className="project-sources-sidechat-retry-btn"
+                    onClick={() => onRetrySideChats()}
+                  >
+                    重试加载侧边聊天
+                  </button>
+                )}
+              </div>
+            ) : sideChatsLoading && mergedSideChats.length === 0 ? (
+              <div className="project-sources-sidechat-loading">正在加载…</div>
+            ) : (
+              mergedSideChats.map((item) => (
+                <div
+                  key={item.threadId || item.id}
+                  className="project-sources-sidechat-row"
+                  data-sidechat-id={item.threadId || item.id}
+                >
+                  <button
+                    type="button"
+                    className={`project-sources-item project-sources-sidechat-btn${item.isOpen ? " is-active" : ""}`}
+                    onClick={() => {
+                      onClose();
+                      onOpenSideChatItem?.(item);
+                    }}
+                  >
+                    <span className="project-sources-item-icon">
+                      {item.isStreaming ? (
+                        <span className="project-sources-sidechat-spinner" aria-label="运行中" />
+                      ) : item.hasUnread ? (
+                        <SideChatUnreadBadgeIcon size={16} unread />
+                      ) : (
+                        <SideChatBubbleIcon size={16} />
+                      )}
+                    </span>
+                    <span className="project-sources-item-label">
+                      {item.title || "侧边聊天"}
+                    </span>
+                  </button>
+                  {item.persistent && onArchiveSideChatItem && (
+                    <button
+                      type="button"
+                      className="project-sources-icon-btn project-sources-sidechat-archive-btn"
+                      aria-label="归档侧边聊天"
+                      title="归档"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onArchiveSideChatItem(item);
+                      }}
+                    >
+                      <ArchiveIcon size={13} />
+                    </button>
+                  )}
+                </div>
+              ))
+            )}
+          </div>
+        );
+      })()}
 
       <div className="project-sources-divider" />
 

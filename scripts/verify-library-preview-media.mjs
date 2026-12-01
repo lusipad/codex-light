@@ -1,8 +1,9 @@
-import assert from 'node:assert/strict';import fs from 'node:fs';import vm from 'node:vm';import ts from 'typescript';
-const React={createElement:(type,props,...children)=>({type,props:props??{},children:children.flat(Infinity)}),Fragment:'fragment',memo:fn=>fn,useState:v=>[v,()=>{}],useRef:v=>({current:v}),useEffect:()=>{}};React.default=React;
-const exports={};let localActions=0;
-vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/components/MarkdownView.tsx','utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.React}}).outputText,{exports,require:name=>name==='react'?React:name==='../clipboard'?{copyTextToClipboard:()=>{localActions++}}:{},URL});
-const walk=n=>n&&typeof n==='object'?[n,...(n.children??[]).flatMap(walk)]:[];
+import assert from 'node:assert/strict';import fs from 'node:fs';import path from 'node:path';import vm from 'node:vm';import ts from 'typescript';
+const React={createElement:(type,props,...children)=>({type,props:props??{},children:children.flat(Infinity)}),Fragment:'fragment',memo:fn=>fn,useState:v=>[v,()=>{}],useRef:v=>({current:v}),useMemo:fn=>fn(),useCallback:fn=>fn,useEffect:()=>{}};React.default=React;
+let localActions=0;const cache=new Map();
+const load=file=>{const full=path.resolve(file);if(cache.has(full))return cache.get(full).exports;const mod={exports:{}};cache.set(full,mod);const dir=path.dirname(full);vm.runInNewContext(ts.transpileModule(fs.readFileSync(full,'utf8'),{fileName:full,compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.React,esModuleInterop:true}}).outputText,{exports:mod.exports,module:mod,URL,require:name=>{if(name==='react')return React;if(name==='react-dom')return{createPortal:c=>c};if(name==='lucide-react'||name==='./Icons')return new Proxy({},{get:(_,k)=>String(k)});if(name.endsWith('.css'))return{};if(name==='../clipboard')return{copyTextToClipboard:()=>{localActions++}};if(name==='./ImageLightbox')return{ImageLightbox:()=>null};if(name.startsWith('.')){for(const ext of['','.ts','.tsx','.js']){const hit=path.resolve(dir,name+ext);if(fs.existsSync(hit)&&fs.statSync(hit).isFile())return load(hit);}}return{};}});return mod.exports;};
+const exports=load('src/components/MarkdownView.tsx');
+const walk=n=>{if(!n||typeof n!=='object')return[];if(typeof n.type==='function')return walk(n.type(n.props));return[n,...(n.children??[]).flatMap(walk)];};
 const props={content:'![private](https://127.0.0.1/private)\n\n![remote](https://example.test/tracker)\n\n[bad](file:///secret)\n\n`C:/secret.txt`',onRunCommand:()=>localActions++,onOpenFile:()=>localActions++};
 const isolated=walk(exports.MarkdownView({...props,remoteContent:'no-remote-images'}));
 assert.equal(isolated.filter(n=>n.type==='img').length,0,'Library file bytes must not auto-fetch images outside the authenticated policy boundary');

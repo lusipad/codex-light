@@ -1,23 +1,27 @@
+/* Official 26.1120 `49792#jqmc` segmented SelectedTextOverlay */
 .text-selection-toolbar {
   position: fixed;
   transform: translateX(-50%);
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: 4px;
-  background: var(--bg-surface-elevated, #252528);
-  border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.12));
+  width: fit-content;
+  max-width: calc(100vw - 24px);
+  overflow: hidden;
+  background: var(--bg-surface-elevated, #212121);
+  border: 1px solid var(--border-default, rgba(255, 255, 255, 0.12));
   border-radius: 8px;
-  padding: 4px;
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
+  padding: 0;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
   z-index: 1000;
-  animation: selection-toolbar-pop 0.15s cubic-bezier(0.16, 1, 0.3, 1);
+  animation: selection-toolbar-pop 0.12s cubic-bezier(0.16, 1, 0.3, 1);
   user-select: none;
+  pointer-events: auto;
 }
 
 @keyframes selection-toolbar-pop {
   from {
     opacity: 0;
-    transform: translate(-50%, 6px) scale(0.96);
+    transform: translate(-50%, 4px) scale(0.97);
   }
   to {
     opacity: 1;
@@ -25,17 +29,24 @@
   }
 }
 
+.selection-tool-divider {
+  width: 1px;
+  height: 18px;
+  background: var(--border-subtle, rgba(255, 255, 255, 0.1));
+  flex-shrink: 0;
+}
+
 .selection-tool-btn {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 4px 10px;
-  height: 28px;
+  padding: 0 10px;
+  height: 30px;
   background: transparent;
-  color: var(--text-primary, #e2e2e5);
+  color: var(--text-primary, #f3f3f3);
   border: none;
-  border-radius: 5px;
-  font-size: var(--text-xs);
+  border-radius: 0;
+  font-size: var(--text-xs, 12px);
   font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
@@ -44,13 +55,38 @@
 
 .selection-tool-btn:hover {
   background: var(--bg-hover, rgba(255, 255, 255, 0.08));
-  color: #fff;
+  color: var(--text-primary, #ffffff);
+}
+
+.selection-tool-btn:focus-visible {
+  outline: 2px solid var(--accent-blue, #0285ff);
+  outline-offset: -2px;
 }
 
 .selection-tool-btn svg {
-  color: var(--text-muted, #9999a0);
+  color: var(--text-secondary, #a1a1aa);
+  flex-shrink: 0;
 }
 
 .selection-tool-btn:hover svg {
-  color: #fff;
+  color: currentColor;
+}
+
+:root[data-theme="light"] .text-selection-toolbar {
+  background: var(--bg-surface-elevated, #ffffff);
+  border-color: var(--border-default, rgba(26, 28, 31, 0.12));
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.12);
+}
+
+:root[data-theme="light"] .selection-tool-divider {
+  background: var(--border-subtle, rgba(26, 28, 31, 0.1));
+}
+
+:root[data-theme="light"] .selection-tool-btn {
+  color: var(--text-primary, #1a1c1f);
+}
+
+:root[data-theme="light"] .selection-tool-btn:hover {
+  background: var(--bg-hover, rgba(26, 28, 31, 0.06));
+  color: #0d0d0d;
 }

@@ -46,6 +46,7 @@ import type { Project } from "../projects";
 
 import { sameCloudRecentIdentity, type CloudRecentAction, type CloudRecentChat } from "../cloudRecentChats";
 import { activityCanMarkRead, activityThreadIsRunning, type ActivityRecentGroup } from "../threadActivity";
+import { isSubagentThread } from "../subagents";
 
 export interface CodexSidebarProps {
   collapsed: boolean;
@@ -158,7 +159,7 @@ export const CodexSidebar: React.FC<CodexSidebarProps> = ({
   activeRoute,
   workspaces,
   activeWorkspace,
-  threads,
+  threads: rawThreads,
   cloudRecentChats,
   chatgptConversations,
   activeChatgptConversationId,
@@ -179,7 +180,7 @@ export const CodexSidebar: React.FC<CodexSidebarProps> = ({
   activeThreadId,
   activityAttentionCount,
   activityOnly,
-  activityRecentGroups = [],
+  activityRecentGroups: rawActivityRecentGroups = [],
   activityPriorityVisible = true,
   onToggleActivityPriority,
   activityPinnedVisible = false,
@@ -217,6 +218,21 @@ export const CodexSidebar: React.FC<CodexSidebarProps> = ({
   onShowToast,
 }) => {
   const [modeSwitcherOpen, setModeSwitcherOpen] = useState(false);
+  // Official 26.1120 (`923712 O()`): subAgent threads never appear in top-level sidebar lists.
+  const threads = useMemo(
+    () => rawThreads.filter((thread) => !isSubagentThread(thread)),
+    [rawThreads],
+  );
+  const activityRecentGroups = useMemo(
+    () =>
+      rawActivityRecentGroups
+        .map((group) => ({
+          ...group,
+          threads: group.threads.filter((thread) => !isSubagentThread(thread)),
+        }))
+        .filter((group) => group.threads.length > 0),
+    [rawActivityRecentGroups],
+  );
   const modeSwitcherTriggerRef = useRef<HTMLButtonElement>(null);
   const modeSwitcherMenuRef = useRef<HTMLDivElement>(null);
   useEffect(() => {

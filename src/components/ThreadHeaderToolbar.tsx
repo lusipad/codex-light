@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { EnvironmentActions } from "./EnvironmentActions";
 import {
+  ArrowLeftIcon,
   BottomPanelIcon,
   EllipsisIcon,
   ShareIcon,
@@ -10,7 +11,9 @@ import {
 import {
   ProjectSourcesPopover,
   type ProjectSourcesEnvironmentProps,
+  type SummarySideChatItem,
 } from "./ProjectSourcesPopover";
+import type { SubagentRow } from "../subagents";
 import {
   ThreadActionsMenu,
   type ThreadActionItem,
@@ -19,6 +22,13 @@ import "./ThreadHeaderToolbar.css";
 
 /** Standard uniform 28x28px class for the single top-right `…` ("聊天操作" / tooltip "更多") trigger button. */
 export const THREAD_HEADER_MORE_BUTTON_CLASS = "thread-header-tool-btn thread-header-more-btn";
+
+export interface ActiveSubagentHeaderMeta {
+  threadId: string;
+  displayName: string;
+  role?: string | null;
+  status?: string;
+}
 
 export interface ThreadHeaderToolbarProps {
   /** Active application route (`"thread"`, `"home"`, etc.). */
@@ -54,6 +64,25 @@ export interface ThreadHeaderToolbarProps {
   /** Local environment actions embedded inside Summary popover and kept headless when closed for shortcuts. */
   environmentActions?: ProjectSourcesEnvironmentProps | null;
 
+  /** Official 26.1120 Side Chat availability & Summary popover sections (P13 / P14). */
+  canOpenSideChat?: boolean;
+  sideChatUnavailableReason?: string;
+  sideChats?: ReadonlyArray<SummarySideChatItem>;
+  sideChatsLoading?: boolean;
+  sideChatsError?: string | null;
+  onRetrySideChats?: () => void;
+  onOpenSideChatItem?: (item: SummarySideChatItem) => void;
+  onArchiveSideChatItem?: (item: SummarySideChatItem) => void;
+  subagents?: ReadonlyArray<SubagentRow>;
+  onOpenBackgroundAgent?: (row: SubagentRow) => void;
+  onOpenSubagentsPanel?: () => void;
+
+  /** Official 26.1120 parent thread breadcrumb (`localConversation.parentThread`, `ELeC.j`) when viewing a subagent in main view. */
+  parentThreadId?: string | null;
+  parentThreadTitle?: string | null;
+  onReturnToParentThread?: (parentId: string) => void;
+  activeSubagentMeta?: ActiveSubagentHeaderMeta | null;
+
   /** Optional opt-in uniform `28x28px` bottom-panel toggle (default `false`, hidden unless explicitly enabled). */
   showBottomPanelToggle?: boolean;
   bottomPanelVisible?: boolean;
@@ -69,6 +98,26 @@ export interface ThreadHeaderToolbarProps {
 }
 
 const noop = () => {};
+
+function formatSubagentHeaderStatus(status?: string): { label: string; color: string } | null {
+  if (!status) return null;
+  if (status === "active" || status === "running") {
+    return { label: "正在运行", color: "var(--accent-green, #22c55e)" };
+  }
+  if (status === "waiting") {
+    return { label: "等待中", color: "var(--accent-amber, #f59e0b)" };
+  }
+  if (status === "done" || status === "completed") {
+    return { label: "已完成", color: "var(--text-tertiary, #8e8e93)" };
+  }
+  if (status === "errored" || status === "failed") {
+    return { label: "出错", color: "var(--accent-red, #ef4444)" };
+  }
+  if (status === "shutdown" || status === "closed") {
+    return { label: "关闭", color: "var(--text-tertiary, #8e8e93)" };
+  }
+  return { label: status, color: "var(--text-tertiary, #8e8e93)" };
+}
 
 export const ThreadHeaderToolbar: React.FC<ThreadHeaderToolbarProps> = ({
   route,
@@ -89,6 +138,21 @@ export const ThreadHeaderToolbar: React.FC<ThreadHeaderToolbarProps> = ({
   onOpenSourcesHub,
   onOpenWorkspaces,
   environmentActions = null,
+  canOpenSideChat,
+  sideChatUnavailableReason,
+  sideChats,
+  sideChatsLoading,
+  sideChatsError,
+  onRetrySideChats,
+  onOpenSideChatItem,
+  onArchiveSideChatItem,
+  subagents,
+  onOpenBackgroundAgent,
+  onOpenSubagentsPanel,
+  parentThreadId,
+  parentThreadTitle,
+  onReturnToParentThread,
+  activeSubagentMeta,
   showBottomPanelToggle = false,
   bottomPanelVisible = false,
   bottomPanelShortcutHint,
@@ -150,6 +214,33 @@ export const ThreadHeaderToolbar: React.FC<ThreadHeaderToolbarProps> = ({
   const rightDrawerTitle = [rightDrawerLabel, rightDrawerShortcutHint].filter(Boolean).join(" · ");
   const bottomPanelTitle = ["显示/隐藏底部面板", bottomPanelShortcutHint].filter(Boolean).join(" · ");
 
+  const effectiveThreadMenuItems =
+    canOpenSideChat === false && threadMenuItems
+      ? threadMenuItems.map((item) =>
+          item.id === "new_side_chat"
+            ? {
+                ...item,
+                disabled: true,
+                ...(sideChatUnavailableReason ? { hint: sideChatUnavailableReason } : {}),
+              }
+            : item
+        )
+      : threadMenuItems;
+
+  const showParentBreadcrumb =
+    isThreadRoute && Boolean(parentThreadId) && Boolean(onReturnToParentThread);
+  const subagentDisplayName = activeSubagentMeta?.displayName
+    ? activeSubagentMeta.displayName.replace(/^@+/, "").trim()
+    : "";
+  const subagentRole =
+    activeSubagentMeta?.role && activeSubagentMeta.role.trim() !== "default"
+      ? activeSubagentMeta.role.trim()
+      : null;
+  const subagentStatusInfo = formatSubagentHeaderStatus(activeSubagentMeta?.status);
+  const parentReturnTitle = parentThreadTitle?.trim()
+    ? `返回父级聊天：${parentThreadTitle.trim()}`
+    : "返回父级聊天";
+
   return (
     <div
       className={`thread-header-toolbar${isHomeRoute ? " is-home" : ""}`}
@@ -159,6 +250,93 @@ export const ThreadHeaderToolbar: React.FC<ThreadHeaderToolbarProps> = ({
       {/* Keep local environment action keyboard shortcuts (e.g. Ctrl+Shift+D) registered with zero header DOM buttons. */}
       {mountHeadlessEnvironmentActions && environmentActions && (
         <EnvironmentActions {...environmentActions} mode="headless" />
+      )}
+
+      {/* 0. Official 26.1120 parent thread breadcrumb (`localConversation.parentThread`, `ELeC.j`) when inspecting a subagent */}
+      {showParentBreadcrumb && parentThreadId && (
+        <div
+          className="thread-header-parent-breadcrumb"
+          data-testid="parent-thread-breadcrumb"
+          style={{
+            display: "inline-flex",
+            alignItems: "center",
+            gap: 6,
+            marginRight: 4,
+            minWidth: 0,
+            maxWidth: 320,
+            WebkitAppRegion: "no-drag",
+          } as React.CSSProperties}
+        >
+          <button
+            type="button"
+            className="thread-header-parent-chip"
+            data-testid="parent-thread-return-btn"
+            aria-label={parentReturnTitle}
+            title={parentReturnTitle}
+            onClick={() => onReturnToParentThread?.(parentThreadId)}
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              gap: 4,
+              height: 26,
+              padding: "0 10px 0 8px",
+              borderRadius: 9999,
+              border: "1px solid var(--border-color, rgba(128, 128, 128, 0.22))",
+              background: "var(--bg-hover, rgba(128, 128, 128, 0.1))",
+              color: "var(--text-primary)",
+              fontSize: 12,
+              fontWeight: 500,
+              lineHeight: 1,
+              cursor: "pointer",
+              whiteSpace: "nowrap",
+              flex: "0 0 auto",
+            }}
+          >
+            <ArrowLeftIcon size={13} />
+            <span>父级聊天</span>
+          </button>
+          {subagentDisplayName && (
+            <span
+              className="thread-header-subagent-meta"
+              data-testid="active-subagent-header-meta"
+              title={[
+                subagentDisplayName,
+                subagentRole ? `(${subagentRole})` : null,
+                subagentStatusInfo?.label ?? null,
+              ]
+                .filter(Boolean)
+                .join(" · ")}
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: 5,
+                fontSize: 12,
+                color: "var(--text-secondary)",
+                minWidth: 0,
+                overflow: "hidden",
+                textOverflow: "ellipsis",
+                whiteSpace: "nowrap",
+              }}
+            >
+              {subagentStatusInfo && (
+                <span
+                  aria-hidden="true"
+                  style={{
+                    width: 6,
+                    height: 6,
+                    borderRadius: "50%",
+                    background: subagentStatusInfo.color,
+                    flex: "0 0 auto",
+                  }}
+                />
+              )}
+              <span style={{ color: "var(--text-primary)", fontWeight: 500 }}>
+                {subagentDisplayName}
+              </span>
+              {subagentRole && <span>({subagentRole})</span>}
+            </span>
+          )}
+        </div>
       )}
 
       {/* 1. Single `…` chat actions menu (`aria-label="聊天操作"`, tooltip `更多`) */}
@@ -176,7 +354,7 @@ export const ThreadHeaderToolbar: React.FC<ThreadHeaderToolbarProps> = ({
             moreActionsSlot
           ) : (
             <ThreadActionsMenu
-              items={threadMenuItems ?? []}
+              items={effectiveThreadMenuItems ?? []}
               onSelect={onThreadMenuAction ?? noop}
               onOpenChange={onThreadMenuOpenChange}
               align="right"
@@ -230,6 +408,15 @@ export const ThreadHeaderToolbar: React.FC<ThreadHeaderToolbarProps> = ({
               onClose={() => setSummaryOpen(false)}
               triggerRef={summaryTriggerRef}
               environmentActions={environmentActions}
+              subagents={subagents}
+              onOpenBackgroundAgent={onOpenBackgroundAgent}
+              onOpenSubagentsPanel={onOpenSubagentsPanel}
+              sideChats={sideChats}
+              sideChatsLoading={sideChatsLoading}
+              sideChatsError={sideChatsError}
+              onRetrySideChats={onRetrySideChats}
+              onOpenSideChatItem={onOpenSideChatItem}
+              onArchiveSideChatItem={onArchiveSideChatItem}
             />
           )}
         </div>

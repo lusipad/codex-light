@@ -326,7 +326,9 @@ export const NOTIFICATION = {
   ITEM_REASONING_SUMMARY_PART: "item/reasoning/summaryPartAdded",
   ITEM_COMMAND_OUTPUT_DELTA: "item/commandExecution/outputDelta",
   ITEM_COMMAND_TERMINAL_INTERACTION: "item/commandExecution/terminalInteraction",
+  TERMINAL_INTERACTION: "item/commandExecution/terminalInteraction",
   ITEM_FILE_CHANGE_DELTA: "item/fileChange/outputDelta",
+  FILE_CHANGE_OUTPUT_DELTA: "item/fileChange/outputDelta",
   ITEM_FILE_CHANGE_PATCH: "item/fileChange/patchUpdated",
   ITEM_MCP_PROGRESS: "item/mcpToolCall/progress",
   ITEM_PLAN_DELTA: "item/plan/delta",
@@ -396,4 +398,160 @@ export function mergeTokenUsage(
 export function mergeRateLimits(prev: any, next: any): any {
   if (!next || typeof next !== "object") return prev;
   return { ...(prev ?? {}), ...next };
+}
+
+/* ------------------------------------------------------------------ */
+/* Client -> app-server RPC methods & P09/P10 payloads (0.165.0+)      */
+/* ------------------------------------------------------------------ */
+
+export const REQUEST_METHOD = {
+  THREAD_START: "thread/start",
+  THREAD_FORK: "thread/fork",
+  THREAD_ROLLBACK: "thread/rollback",
+  THREAD_REVERT: "thread/revert",
+  THREAD_COMPACT_START: "thread/compact/start",
+  THREAD_SETTINGS_UPDATE: "thread/settings/update",
+  THREAD_MEMORY_MODE_SET: "thread/memoryMode/set",
+  THREAD_APPROVE_GUARDIAN_DENIED_ACTION: "thread/approveGuardianDeniedAction",
+  THREAD_QUEUE_LIST: "thread/queue/list",
+  THREAD_QUEUE_ADD: "thread/queue/add",
+  THREAD_QUEUE_UPDATE: "thread/queue/update",
+  THREAD_QUEUE_REORDER: "thread/queue/reorder",
+  THREAD_QUEUE_DELETE: "thread/queue/delete",
+  THREAD_QUEUE_START: "thread/queue/start",
+  TURN_START: "turn/start",
+  TURN_STEER: "turn/steer",
+  TURN_INTERRUPT: "turn/interrupt",
+} as const;
+
+export type RequestMethod = (typeof REQUEST_METHOD)[keyof typeof REQUEST_METHOD];
+
+export type TurnTrigger =
+  | "user_message"
+  | "edit_user_message"
+  | "plan_implementation"
+  | "plan_feedback"
+  | "resume_interrupted_task"
+  | (string & {});
+
+export type CollaborationModeName = "default" | "plan";
+
+export interface CollaborationModeSettings {
+  model?: string | null;
+  reasoning_effort?: string | null;
+  developer_instructions?: string | null;
+}
+
+export interface CollaborationModePayload {
+  mode: CollaborationModeName;
+  settings?: CollaborationModeSettings;
+}
+
+export type TurnUserInputItem =
+  | { type: "text"; text: string; text_elements?: unknown[] }
+  | { type: "localImage"; path: string }
+  | { type: "image"; url: string }
+  | { type: "mention"; name: string; path: string }
+  | { type: string; [key: string]: unknown };
+
+export interface TurnStartParams {
+  threadId: string;
+  input: TurnUserInputItem[];
+  cwd?: string | null;
+  model?: string | null;
+  effort?: string | null;
+  serviceTier?: string | null;
+  approvalPolicy?: string;
+  approvalsReviewer?: "user" | "auto_review" | string;
+  sandboxPolicy?: Record<string, unknown>;
+  runtimeWorkspaceRoots?: string[];
+  collaborationMode?: CollaborationModePayload | null;
+  turnTrigger?: TurnTrigger;
+  clientUserMessageId?: string;
+  additionalContext?: unknown;
+  [key: string]: unknown;
+}
+
+export interface ThreadForkParams {
+  threadId: string;
+  cwd?: string | null;
+  model?: string | null;
+  modelProvider?: string | null;
+  sandbox?: string | null;
+  approvalPolicy?: string | null;
+  ephemeral?: boolean;
+  persistExtendedHistory?: boolean;
+  [key: string]: unknown;
+}
+
+export interface ThreadRollbackParams {
+  threadId: string;
+  numTurns: number;
+}
+
+export interface ThreadRevertParams {
+  threadId: string;
+  beforeTurnId: string;
+}
+
+export interface ThreadSettingsUpdateParams {
+  threadId: string;
+  collaborationMode?: CollaborationModePayload | null;
+  model?: string | null;
+  effort?: string | null;
+  serviceTier?: string | null;
+  approvalPolicy?: string;
+  approvalsReviewer?: "user" | "auto_review" | string;
+  sandboxPolicy?: Record<string, unknown>;
+  [key: string]: unknown;
+}
+
+export type ThreadMemoryMode = "enabled" | "disabled";
+
+export interface ThreadMemoryModeSetParams {
+  threadId: string;
+  mode: ThreadMemoryMode;
+}
+
+export interface ThreadApproveGuardianDeniedActionParams {
+  threadId: string;
+  event: Record<string, unknown>;
+}
+
+export interface ThreadQueueUpdateParams {
+  threadId: string;
+  queuedSubmissionId: string;
+  input: TurnUserInputItem[];
+  responsesapiClientMetadata?: Record<string, unknown>;
+}
+
+export interface ThreadQueueReorderParams {
+  threadId: string;
+  queuedSubmissionIds: string[];
+}
+
+export interface TerminalInteractionNotificationParams {
+  threadId?: string;
+  turnId?: string;
+  itemId: string;
+  processId?: string;
+  stdin?: string;
+  [key: string]: unknown;
+}
+
+export interface FileChangeOutputDeltaNotificationParams {
+  threadId?: string;
+  turnId?: string;
+  itemId: string;
+  delta: string;
+  [key: string]: unknown;
+}
+
+export interface ModelReroutedNotificationParams {
+  threadId?: string;
+  turnId?: string;
+  fromModel?: string;
+  toModel?: string;
+  reason?: string;
+  [key: string]: unknown;
 }

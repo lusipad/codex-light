@@ -61,6 +61,8 @@ function mount(overrides = {}) {
     emptyChat: false,
     pinnedThreadIds: [],
     threads: [], workspaceFileHits: [], recentFiles: [], recentHistory: [], recentLookup: null, skills: [], SLASH_COMMANDS: [slash],
+    slashContext: undefined, getVisibleSlashCommands: () => context.SLASH_COMMANDS,
+    onOpenSlashSubmenu: (...args) => calls.push(["onOpenSlashSubmenu", ...args]),
     REMOTE_THREAD_LIMIT: 9, REMOTE_CHAT_LIMIT: 25,
     chatPaging: null,
     chatSearchScope: {}, chatPageRequest: { current: null }, pendingChatSelection: { current: null },
@@ -398,6 +400,8 @@ function mount(overrides = {}) {
   const calls = [], dispatch = execute(appSlash, app, {
     handleSlashAction: value => calls.push(["action", value]),
     setPromptInput: value => calls.push(["draft", value]),
+    setComposerFocusRequest() {},
+    handleOpenMcpSubmenu() {},
   });
   dispatch(slash);
   dispatch({ kind: "insert", insertText: "/review inspect changes" });

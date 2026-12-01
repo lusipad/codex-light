@@ -100,3 +100,34 @@
   opacity: 0.4;
   cursor: default;
 }
+
+/* Keep thread header title truncating cleanly and prevent the branch pill (`main ⌄`) from wrapping when the right workbench opens */
+.main-top-navbar {
+  gap: 8px;
+}
+
+.main-top-navbar .top-nav-left {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.main-top-navbar .thread-header-title {
+  min-width: 0;
+  flex: 0 1 auto;
+}
+
+.main-top-navbar .project-branch-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.main-top-navbar .project-branch-pill > svg {
+  flex-shrink: 0;
+}
+
+.main-top-navbar .project-branch-pill > span {
+  white-space: nowrap;
+}

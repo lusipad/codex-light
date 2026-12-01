@@ -49,6 +49,8 @@ struct InnerState {
     custom_cli_path: Option<String>,
     private_threads: HashMap<String, Option<mpsc::UnboundedSender<Value>>>,
     private_starts: HashMap<u64, Option<mpsc::UnboundedSender<Value>>>,
+    public_starts: HashSet<u64>,
+    public_threads: HashSet<String>,
     held_private_events: Vec<Value>,
     private_tool_starts: HashSet<u64>,
     private_tool_threads: HashSet<String>,
@@ -86,6 +88,38 @@ impl InnerState {
         expired.into_iter().filter_map(|key| self.pending_server_requests.remove(&key)).collect()
     }
 
+    fn can_tombstone_ephemeral_event(&self, message: &Value) -> Option<String> {
+        if message.pointer("/params/thread/ephemeral") != Some(&Value::Bool(true)) {
+            return None;
+        }
+        // Rust internal isolated starts only call `thread/start`, never `thread/fork`.
+        // Forked ephemeral threads belong to frontend Side Chats and must never be hijacked.
+        if is_frontend_side_chat_thread(message) {
+            return None;
+        }
+        // Never hijack arbitrary ephemeral `thread/started` notifications while a frontend
+        // `thread/start` or `thread/fork` request is in flight.
+        if !self.public_starts.is_empty() {
+            return None;
+        }
+        let thread_id = incoming_thread_id(message)?;
+        if self.public_threads.contains(thread_id) {
+            return None;
+        }
+        Some(thread_id.to_owned())
+    }
+
+    fn claim_public_start(&mut self, id: u64, message: &Value) -> bool {
+        if !self.public_starts.remove(&id) {
+            return false;
+        }
+        if let Some(thread_id) = message.pointer("/result/thread/id").and_then(Value::as_str) {
+            self.public_threads.insert(thread_id.to_owned());
+            self.private_threads.remove(thread_id);
+        }
+        true
+    }
+
     fn claim_private_start(&mut self,id:u64,message:&Value)->Option<Option<String>> {
         let sender=self.private_starts.remove(&id)?;
         let tools=self.private_tool_starts.remove(&id);
@@ -94,19 +128,35 @@ impl InnerState {
             if tools {self.private_tool_threads.insert(thread.into());}
             Some(Some(thread.into()))
         } else {
-            // A failed/malformed start must not release already observed ephemeral metadata to the UI.
-            for event in &self.held_private_events {
-                if event.pointer("/params/thread/ephemeral")==Some(&Value::Bool(true)) {
-                    if let Some(thread)=incoming_thread_id(event) {self.private_threads.insert(thread.into(),None);}
-                }
+            // A failed/malformed start must not release already observed private ephemeral metadata to the UI,
+            // while preserving any frontend Side Chat / public ephemeral thread notifications.
+            let candidates: Vec<String> = self
+                .held_private_events
+                .iter()
+                .filter_map(|event| self.can_tombstone_ephemeral_event(event))
+                .collect();
+            for thread in candidates {
+                self.private_threads.insert(thread, None);
             }
             Some(None)
         }
     }
     fn route_private(&mut self,message:&Value)->PrivateRoute {
         let Some(thread_id)=incoming_thread_id(message).map(str::to_owned) else {return PrivateRoute::Global;};
+        if is_frontend_side_chat_thread(message) {
+            self.public_threads.insert(thread_id.clone());
+            self.private_threads.remove(&thread_id);
+            return PrivateRoute::Global;
+        }
+        if self.public_threads.contains(&thread_id) {
+            return PrivateRoute::Global;
+        }
         if !self.private_threads.contains_key(&thread_id) && !self.private_starts.is_empty() &&
-            message.pointer("/params/thread/ephemeral")==Some(&Value::Bool(true)) && self.private_starts.values().all(Option::is_none) {
+            self.private_starts.values().all(Option::is_none) &&
+            self.can_tombstone_ephemeral_event(message).is_some() {
+            if let Some(dead_id) = self.private_starts.iter().find_map(|(k, v)| v.is_none().then_some(*k)) {
+                self.private_starts.remove(&dead_id);
+            }
             self.private_threads.insert(thread_id.clone(),None);
         }
         if let Some(sender)=self.private_threads.get(&thread_id) {
@@ -157,6 +207,8 @@ impl InnerState {
         self.private_tool_seen.clear();
         self.private_threads.clear();
         self.private_starts.clear();
+        self.public_starts.clear();
+        self.public_threads.clear();
         self.held_private_events.clear();
         self.private_turn_starts.clear();
         self.private_turns.clear();
@@ -197,6 +249,8 @@ impl AppServerManager {
                 custom_cli_path: None,
                 private_threads: HashMap::new(),
                 private_starts: HashMap::new(),
+                public_starts: HashSet::new(),
+                public_threads: HashSet::new(),
                 held_private_events: Vec::new(),
                 private_tool_starts: HashSet::new(),
                 private_tool_threads: HashSet::new(),
@@ -317,6 +371,8 @@ impl AppServerManager {
             guard.private_tool_seen.clear();
             guard.private_threads.clear();
             guard.private_starts.clear();
+            guard.public_starts.clear();
+            guard.public_threads.clear();
             guard.held_private_events.clear();
             guard.private_turn_starts.clear();
             guard.private_turns.clear();
@@ -506,9 +562,13 @@ impl AppServerManager {
     ) -> Result<Value, String> {
         let id = self.next_id.fetch_add(1, Ordering::SeqCst);
         let (tx, rx) = oneshot::channel();
+        let track_public_start = method == "thread/start" || method == "thread/fork";
         {
             let mut guard = self.inner.lock().await;
             guard.pending_requests.insert(id, tx);
+            if track_public_start {
+                guard.public_starts.insert(id);
+            }
         }
 
         let payload = json!({
@@ -520,6 +580,9 @@ impl AppServerManager {
         if let Err(err) = self.write_json_line(&payload).await {
             let mut guard = self.inner.lock().await;
             guard.pending_requests.remove(&id);
+            if track_public_start {
+                guard.public_starts.remove(&id);
+            }
             return Err(err);
         }
 
@@ -529,6 +592,9 @@ impl AppServerManager {
             Err(_) => {
                 let mut guard = self.inner.lock().await;
                 guard.pending_requests.remove(&id);
+                if track_public_start {
+                    guard.public_starts.remove(&id);
+                }
                 Err(format!(
                     "app-server request timed out after {}s: {}",
                     timeout.as_secs(),
@@ -743,10 +809,12 @@ impl Drop for IsolatedPendingCleanup {
                 }
                 if replay.is_some() && !guard.private_starts.values().any(Option::is_some) {
                     let messages=std::mem::take(&mut guard.held_private_events);
-                    for message in &messages {
-                        if message.pointer("/params/thread/ephemeral")==Some(&Value::Bool(true)) {
-                            if let Some(thread_id)=incoming_thread_id(message) {guard.private_threads.insert(thread_id.to_owned(),None);}
-                        }
+                    let candidates: Vec<String> = messages
+                        .iter()
+                        .filter_map(|message| guard.can_tombstone_ephemeral_event(message))
+                        .collect();
+                    for thread_id in candidates {
+                        guard.private_threads.insert(thread_id, None);
                     }
                     drop(guard);
                     replay.as_ref().unwrap()(messages);
@@ -754,6 +822,14 @@ impl Drop for IsolatedPendingCleanup {
             }
         });
     }
+}
+
+fn is_frontend_side_chat_thread(message: &Value) -> bool {
+    message["method"] == "thread/started"
+        && message
+            .pointer("/params/thread/forkedFromId")
+            .and_then(Value::as_str)
+            .is_some_and(|id| !id.is_empty())
 }
 
 fn incoming_thread_id(message:&Value)->Option<&str> {
@@ -862,6 +938,7 @@ async fn handle_incoming_message(
                     }
                 }
             }
+            guard.claim_public_start(id_u64, &msg);
             if let Some(thread_id)=guard.claim_private_start(id_u64,&msg) {
                 if let Some(thread_id)=thread_id {
                     if guard.private_threads[&thread_id].is_none() {
@@ -1175,6 +1252,70 @@ mod tests {
         assert!(matches!(state.route_private(&event),PrivateRoute::Held));
         assert_eq!(state.claim_private_start(9,&json!({"error":{"message":"malformed fixture"}})),Some(None));
         assert!(matches!(state.route_private(&event),PrivateRoute::Owned {delivered:false,..}));
+    }
+
+    #[tokio::test]
+    async fn frontend_ephemeral_side_chat_passes_through_while_private_starts_in_flight() {
+        // Scenario A: Active Rust private start + concurrent frontend forked ephemeral side chat.
+        // Even if the Rust private start fails with an error, the forked side chat and its streaming
+        // deltas must pass through as Global and never be swallowed into `private_threads`.
+        let manager = AppServerManager::new();
+        let (sender, _receiver) = mpsc::unbounded_channel();
+        {
+            let mut state = manager.inner.lock().await;
+            state.generation = 4;
+            state.private_starts.insert(11, Some(sender));
+            let side_started = json!({
+                "method": "thread/started",
+                "params": { "thread": { "id": "side-eph-1", "ephemeral": true, "forkedFromId": "parent-main-1" } }
+            });
+            let side_delta = json!({
+                "method": "item/agentMessage/delta",
+                "params": { "threadId": "side-eph-1", "delta": "hello from side chat" }
+            });
+            assert!(matches!(state.route_private(&side_started), PrivateRoute::Global));
+            assert!(matches!(state.route_private(&side_delta), PrivateRoute::Global));
+            assert_eq!(state.claim_private_start(11, &json!({"error": {"message": "private failed"}})), Some(None));
+            assert!(!state.private_threads.contains_key("side-eph-1"));
+            assert!(matches!(state.route_private(&side_delta), PrivateRoute::Global));
+        }
+
+        // Scenario B: Stale cancelled Rust private start (`None` tombstone) must NOT hijack a forked
+        // ephemeral side chat, and once it consumes 1 genuine private orphan it must not poison later ones.
+        {
+            let mut state = manager.inner.lock().await;
+            state.private_starts.insert(12, None);
+            let side_started = json!({
+                "method": "thread/started",
+                "params": { "thread": { "id": "side-eph-2", "ephemeral": true, "forkedFromId": "parent-main-1" } }
+            });
+            assert!(matches!(state.route_private(&side_started), PrivateRoute::Global));
+            assert!(!state.private_threads.contains_key("side-eph-2"));
+
+            // Concurrent frontend `public_starts` (`thread/start` without forkedFromId) must also not be hijacked.
+            state.public_starts.insert(99);
+            let public_eph = json!({
+                "method": "thread/started",
+                "params": { "thread": { "id": "frontend-eph-3", "ephemeral": true } }
+            });
+            assert!(matches!(state.route_private(&public_eph), PrivateRoute::Global));
+            assert!(state.claim_public_start(99, &json!({"result": {"thread": {"id": "frontend-eph-3"}}})));
+            assert!(state.public_threads.contains("frontend-eph-3"));
+            assert!(!state.private_threads.contains_key("frontend-eph-3"));
+
+            // Now with no public start in flight, 1 genuine orphan consumes the dead slot once,
+            // and subsequent ephemeral threads pass through cleanly.
+            let orphan = json!({
+                "method": "thread/started",
+                "params": { "thread": { "id": "rust-orphan", "ephemeral": true } }
+            });
+            assert!(matches!(state.route_private(&orphan), PrivateRoute::Owned { delivered: false, .. }));
+            let next_frontend = json!({
+                "method": "thread/started",
+                "params": { "thread": { "id": "frontend-eph-4", "ephemeral": true } }
+            });
+            assert!(matches!(state.route_private(&next_frontend), PrivateRoute::Global));
+        }
     }
 
     #[tokio::test]

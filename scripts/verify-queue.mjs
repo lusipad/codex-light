@@ -8,6 +8,11 @@ const timelineJs = ts.transpileModule(fs.readFileSync(new URL("../src/threadTime
 const { isCurrentThreadRequest } = await import(`data:text/javascript;base64,${Buffer.from(timelineJs).toString("base64")}`);
 const appshotJs = ts.transpileModule(fs.readFileSync(new URL("../src/appshotContext.ts", import.meta.url), "utf8"), { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ES2022 } }).outputText;
 const { buildAppshotPrompt, appshotImageInputs } = await import(`data:text/javascript;base64,${Buffer.from(appshotJs).toString("base64")}`);
+const selectedTextMod = { exports: {} };
+vm.runInNewContext(ts.transpileModule(fs.readFileSync(new URL("../src/selectedTextSerialization.ts", import.meta.url), "utf8"), { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS } }).outputText, { exports: selectedTextMod.exports });
+const composerInputMod = { exports: {} };
+vm.runInNewContext(ts.transpileModule(fs.readFileSync(new URL("../src/composerInputSerialization.ts", import.meta.url), "utf8"), { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS } }).outputText, { exports: composerInputMod.exports, require: name => name === "./selectedTextSerialization" ? selectedTextMod.exports : {} });
+const { buildComposerTurnInput } = composerInputMod.exports;
 
 const source = fs.readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8");
 const ast = ts.createSourceFile("App.tsx", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
@@ -29,8 +34,11 @@ let queue = [], draft = "hello", toasts = [], calls = [], rpc;
 const appshotClears = [];
 const ctx = vm.createContext({
   activeRouteRef: { current: "thread" },
-  console, Date, Set, Map, crypto, isCurrentThreadRequest, buildAppshotPrompt, appshotImageInputs,
+  console, Date, Set, Map, crypto, isCurrentThreadRequest, buildAppshotPrompt, appshotImageInputs, buildComposerTurnInput,
   executionIdentityRef: { current: "account-a" }, appshots: [], appshotScope: "account-a:thread:a",
+  composerPastedTextsRef: { current: [] }, mainSelectedTextAttachmentsRef: { current: [] }, composerCommentAttachmentsRef: { current: [] },
+  trackedMentionsRef: { current: [] }, workspaceFileHits: [], workspaceFiles: [], activeWorkspace: null, skills: [],
+  clearScopedPastedTexts() {}, handleClearMainSelectedTexts() {}, handleClearCommentAttachments() {},
   appshotCaptureGenerations: { current: {} },
   clearSentAppshots: (scope, snapshot) => appshotClears.push({ scope, snapshot }),
   activeThreadId: "a", activeThreadIdRef: { current: "a" }, activeTurnIdRef: { current: "turn-a" }, threadRequestRef: { current: 1 },
@@ -114,28 +122,32 @@ assert.equal(calls[1][0], "thread/queue/delete"); assert.equal(calls[1][1].threa
 assert.equal(queue[0].id, "b", "late steer cleanup must not replace B queue");
 console.log("PASS empty start, failed cancel and late steer cleanup isolation");
 assert.ok(!source.includes(".catch(() => setFollowupQueue((prev) => prev.slice(1)))"), "rendered cancel must not fake success");
-assert.match(source, /handleSteerTurn\(followupQueue\[0\]\.text, followupQueue\[0\]\)/);
-assert.match(source, /handleCancelQueuedFollowup\(followupQueue\[0\]\)/);
+assert.match(source, /onSteer=\{\(item\) => handleSteerTurn\(item\.text, item\)\}/);
+assert.match(source, /onDeleteItem=\{handleCancelQueuedFollowup\}/);
 console.log("PASS actual queue buttons use server-aware handlers");
-let queueBar;
-const className=node=>ts.isJsxElement(node)?node.openingElement.attributes.properties.find(attr=>attr.name?.getText(ast)==="className")?.initializer?.text:undefined;
-const findBar=node=>{if(className(node)==="floating-up-next-bar")queueBar=node;ts.forEachChild(node,findBar)};findBar(ast);assert.ok(queueBar);
-const buttonDisabled = label => {
+const traySource = fs.readFileSync(new URL("../src/components/ComposerQueuedTray.tsx", import.meta.url), "utf8");
+const trayAst = ts.createSourceFile("ComposerQueuedTray.tsx", traySource, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+const trayButtonDisabled = ariaLabel => {
   let expression;
   const visit = node => {
-    if (ts.isJsxElement(node) && node.openingElement.tagName.getText(ast) === "button" && node.children.some(child => ts.isJsxText(child) && child.text.trim() === label)) {
-      expression = node.openingElement.attributes.properties.find(attr => attr.name?.getText(ast) === "disabled")?.initializer.expression.getText(ast);
+    if (ts.isJsxElement(node) && node.openingElement.tagName.getText(trayAst) === "button") {
+      const labelAttr = node.openingElement.attributes.properties.find(attr => attr.name?.getText(trayAst) === "aria-label");
+      if (labelAttr?.initializer?.text === ariaLabel) {
+        expression = node.openingElement.attributes.properties.find(attr => attr.name?.getText(trayAst) === "disabled")?.initializer?.expression?.getText(trayAst);
+      }
     }
     ts.forEachChild(node, visit);
   };
-  visit(queueBar); assert.ok(expression, `${label} disabled state`); return expression;
+  visit(trayAst);
+  assert.ok(expression, `${ariaLabel} disabled state`);
+  return expression;
 };
-const startDisabled = buttonDisabled("立即发送"), steerDisabled = buttonDisabled("引导到当前轮 (Steer)"), cancelDisabled = buttonDisabled("取消");
-const renderCtx = vm.createContext({ queueBusy: false, activeThreadId: "a", isStreaming: true, followupQueue: [{ id: "accepted" }], steeredQueueItemsRef: { current: new Map([["a:accepted", "accepted"]]) } });
+const startDisabled = trayButtonDisabled("继续"), steerDisabled = trayButtonDisabled("引导"), cancelDisabled = trayButtonDisabled("删除排队的消息");
+const renderCtx = vm.createContext({ busy: false, isCompacting: false, isUnconfirmed: true });
 assert.equal(vm.runInContext(startDisabled, renderCtx), true);
 assert.equal(vm.runInContext(steerDisabled, renderCtx), true);
 assert.equal(vm.runInContext(cancelDisabled, renderCtx), false, "accepted steer still permits cleanup");
-renderCtx.queueBusy = true;
+renderCtx.busy = true;
 assert.equal(vm.runInContext(cancelDisabled, renderCtx), true);
 console.log("PASS actual JSX blocks accepted resend and duplicate cleanup");
 ctx.activeThreadIdRef.current="a";ctx.threadRequestRef.current++;
@@ -146,9 +158,7 @@ assert.equal(ctx.steeredQueueItemsRef.current.get("a:uncertain"),"unknown");
 const uncertainCalls=calls.length;await ctx.handleSteerTurn(uncertain.text,uncertain);await ctx.handleStartServerQueue();
 assert.equal(calls.length,uncertainCalls,"unknown queue Steer must not be sent again");
 console.log("PASS unconfirmed queue Steer blocks repeat start and Steer");
-let interactive=false;
-for(let parent=queueBar.parent;parent;parent=parent.parent)if(className(parent)==="floating-composer-inner")interactive=true;
-assert.equal(interactive,true,"queue controls must be inside the existing pointer-enabled composer surface");
+assert.match(source, /queuedTray=\{threadQueuedTray\}/, "queue controls live inside the interactive composer surface");
 console.log("PASS queue controls live inside the interactive composer surface");
 
 ctx.steeredQueueItemsRef.current.clear();

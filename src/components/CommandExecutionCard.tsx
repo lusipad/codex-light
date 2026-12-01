@@ -2,6 +2,14 @@ import React, { useId, useState } from "react";
 import type { TurnItem } from "../types";
 import { CheckIcon, ChevronDownIcon, TerminalIcon } from "./Icons";
 import "./CommandExecutionCard.css";
+import "./OutputActivityCards.css";
+
+export interface TerminalInteractionEntry {
+  stdin?: string;
+  command?: string;
+  processId?: string;
+  timestamp?: number;
+}
 
 export interface CommandExecutionCardProps {
   item: TurnItem;
@@ -9,6 +17,73 @@ export interface CommandExecutionCardProps {
   onOpenFile?: (path: string) => void;
   /** Detail visibility mode aligned with Official 26.1120 (`STEPS_COMMANDS` default vs `STEPS_PROSE`). */
   detailMode?: "commands" | "prose";
+  /** Optional live `item/commandExecution/terminalInteraction` entries for this command. */
+  terminalInteractions?: Array<TerminalInteractionEntry | string>;
+}
+
+/**
+ * Buffers raw `item/commandExecution/terminalInteraction` stdin chunks into submitted command lines,
+ * handling `\r`/`\n` commit, `\x03` (Ctrl+C) line clear, and `\b`/`\x7f` backspace — matching Official `49792`.
+ */
+export function parseTerminalInteractionStdin(
+  prevBuffer: string,
+  stdin: string
+): { commands: string[]; inputBuffer: string } {
+  const commands: string[] = [];
+  let buffer = prevBuffer || "";
+  let segmentStart = 0;
+  for (let i = 0; i < stdin.length; i += 1) {
+    const ch = stdin[i];
+    if (ch === "\r" || ch === "\n" || ch === "\x03" || ch === "\b" || ch === "\x7f") {
+      buffer += stdin.slice(segmentStart, i);
+      segmentStart = i + 1;
+      if (ch === "\r" || ch === "\n") {
+        const trimmed = buffer.trim();
+        if (trimmed.length > 0) commands.push(trimmed);
+        buffer = "";
+      } else if (ch === "\x03") {
+        buffer = "";
+      } else {
+        buffer = buffer.slice(0, -1);
+      }
+    }
+  }
+  if (segmentStart < stdin.length) {
+    buffer += stdin.slice(segmentStart);
+  }
+  return { commands, inputBuffer: buffer };
+}
+
+function collectTerminalInteractions(
+  item: TurnItem,
+  propInteractions?: Array<TerminalInteractionEntry | string>
+): string[] {
+  const sources = [
+    ...(Array.isArray(item.terminalInteractions) ? item.terminalInteractions : []),
+    ...(Array.isArray(propInteractions) ? propInteractions : []),
+  ];
+  if (sources.length === 0) return [];
+  const lines: string[] = [];
+  let pendingBuffer = "";
+  for (const entry of sources) {
+    if (typeof entry === "string") {
+      const parsed = parseTerminalInteractionStdin(pendingBuffer, entry);
+      lines.push(...parsed.commands);
+      pendingBuffer = parsed.inputBuffer;
+      continue;
+    }
+    if (!entry || typeof entry !== "object") continue;
+    if (typeof entry.command === "string" && entry.command.trim()) {
+      lines.push(entry.command.trim());
+    } else if (typeof entry.stdin === "string" && entry.stdin.length > 0) {
+      const parsed = parseTerminalInteractionStdin(pendingBuffer, entry.stdin);
+      lines.push(...parsed.commands);
+      pendingBuffer = parsed.inputBuffer;
+    }
+  }
+  const trailing = pendingBuffer.trim();
+  if (trailing) lines.push(trailing);
+  return lines;
 }
 
 const SHELL_LABEL_MAP: Record<string, string> = {
@@ -321,6 +396,7 @@ export const CommandExecutionCard: React.FC<CommandExecutionCardProps> = ({
   turnStatus,
   onOpenFile,
   detailMode = "commands",
+  terminalInteractions,
 }) => {
   const [expanded, setExpanded] = useState(false);
   const [copiedField, setCopiedField] = useState<"command" | "output" | null>(null);
@@ -333,6 +409,7 @@ export const CommandExecutionCard: React.FC<CommandExecutionCardProps> = ({
   const command = unwrapped.displayCommand;
   const rawCommand = unwrapped.rawCommand;
   const output = item.aggregatedOutput ?? item.output ?? "";
+  const interactionLines = collectTerminalInteractions(item, terminalInteractions);
 
   let summary = interrupted ? "已停止命令" : running ? "正在运行命令" : "已运行命令";
   let detail = command;
@@ -458,6 +535,11 @@ export const CommandExecutionCard: React.FC<CommandExecutionCardProps> = ({
         <div id={bodyId} className="command-exec-details">
           <div className="command-exec-shell-bar">
             <span className="command-exec-shell-name">{unwrapped.shellLabel}</span>
+            {running && interactionLines.length > 0 && (
+              <span className="command-exec-live-badge" data-terminal-interaction-active="true">
+                终端交互中
+              </span>
+            )}
             <div className="command-exec-shell-actions">
               <button
                 type="button"
@@ -494,6 +576,23 @@ export const CommandExecutionCard: React.FC<CommandExecutionCardProps> = ({
               {command}
             </pre>
           </div>
+          {interactionLines.length > 0 && (
+            <div
+              className="command-exec-interactions"
+              data-terminal-interactions="true"
+              aria-label="终端交互输入"
+            >
+              <div className="command-exec-interaction-header">终端输入</div>
+              {interactionLines.map((line, idx) => (
+                <div key={idx} className="command-exec-interaction-line">
+                  <span className="command-exec-interaction-prompt" aria-hidden="true">
+                    ›
+                  </span>
+                  <code className="command-exec-interaction-text">{line}</code>
+                </div>
+              ))}
+            </div>
+          )}
           {output ? (
             <pre className="command-exec-body" tabIndex={0} aria-label="命令输出">
               {output}

@@ -17,6 +17,10 @@ const protocol = { exports: {} };
 vm.runInNewContext(ts.transpileModule(fs.readFileSync("src/protocol.ts", "utf8"), {
   compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
 }).outputText, { exports: protocol.exports });
+const subagents = { exports: {} };
+vm.runInNewContext(ts.transpileModule(fs.readFileSync("src/subagents.ts", "utf8"), {
+  compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
+}).outputText, { exports: subagents.exports, require: () => ({}) });
 const deferred = () => { let resolve; const promise = new Promise(r => { resolve = r; }); return { promise, resolve }; };
 function mount(rpc) {
   const calls = [], warnings = [], commits = [], readiness = [];
@@ -24,6 +28,7 @@ function mount(rpc) {
     refreshThreadsGenerationRef: { current: 0 },
     threadListRestoreRef: { current: null },
     isThreadReadState: protocol.exports.isThreadReadState,
+    isSubagentThread: subagents.exports.isSubagentThread,
     callAppServer: async (method, params) => { calls.push({ method, params }); return rpc(params, calls.length); },
     setThreads: value => commits.push(value),
     setChatHistoryReady: value => readiness.push(value),

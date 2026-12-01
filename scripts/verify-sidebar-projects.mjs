@@ -109,10 +109,14 @@ export function mount(overrides = {}, storage = new Map(), useDefaultRecents = f
     },
   };
   react.useLayoutEffect = react.useEffect;
+  const subagentsModule = { exports: {} };
+  vm.runInNewContext(ts.transpileModule(fs.readFileSync("src/subagents.ts", "utf8"), {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
+  }).outputText, { exports: subagentsModule.exports, require: () => ({}) });
   const module = { exports: {} };
   vm.runInNewContext(code, {
     exports: module.exports,
-    require: name => name === "react" ? react : name === "react-dom" ? { createPortal: node => ({ type: "portal", props: {}, children: [node] }) } : name === "lucide-react" ? { MessageCircle: "MessageCircle" } : name === "./Icons" ? { CheckIcon: "CheckIcon" } : name === "./ThreadActionsMenu" ? { ThreadActionsMenu: "ThreadActionsMenu" } : name === "./RenameThreadDialog" ? { RenameThreadDialog: "RenameThreadDialog" } : name === "./SidebarThreadHoverCard" ? { SidebarThreadHoverCard: "SidebarThreadHoverCard" } : name === "../sidebarOrder" ? orderModule.exports : name === "../sidebarProjects" ? projectsModule.exports : name === "../cloudRecentChats" ? cloudRecentModule.exports : name === "../threadActivity" ? activity : name === "../threadSections" ? threadSections : name === "../bridge" ? { tauriListen: async () => () => {} } : {},
+    require: name => name === "react" ? react : name === "react-dom" ? { createPortal: node => ({ type: "portal", props: {}, children: [node] }) } : name === "lucide-react" ? { MessageCircle: "MessageCircle" } : name === "./Icons" ? { CheckIcon: "CheckIcon" } : name === "./ThreadActionsMenu" ? { ThreadActionsMenu: "ThreadActionsMenu" } : name === "./RenameThreadDialog" ? { RenameThreadDialog: "RenameThreadDialog" } : name === "./SidebarThreadHoverCard" ? { SidebarThreadHoverCard: "SidebarThreadHoverCard" } : name === "../sidebarOrder" ? orderModule.exports : name === "../sidebarProjects" ? projectsModule.exports : name === "../cloudRecentChats" ? cloudRecentModule.exports : name === "../threadActivity" ? activity : name === "../threadSections" ? threadSections : name === "../subagents" ? subagentsModule.exports : name === "../bridge" ? { tauriListen: async () => () => {} } : {},
     localStorage: { getItem: key => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, value) }, console,
     window: { ...eventTarget("window"), innerWidth: 800, innerHeight: 600 },
     document: documentStub, HTMLElement: ElementStub,

@@ -40,24 +40,44 @@ const react = {
   useEffect(effect, deps) { const run = activeRuntime, i = run.cursor++, old = run.slots[i]; if (!old || deps.some((value, j) => !Object.is(value, old.deps[j]))) run.effects.push(() => { old?.cleanup?.(); run.slots[i] = { deps, cleanup: effect() }; }); },
 };
 const module = { exports: {} };
-vm.runInNewContext(compile(fs.readFileSync("src/components/AppshotAttachment.tsx", "utf8")), {
-  exports: module.exports, document, Node: DomNode, Uint8Array, Blob,
+const sandboxBase = {
+  document, Node: DomNode, Uint8Array, Blob,
   window: { addEventListener(name, callback) { const set = listeners.get(name) ?? new Set(); set.add(callback); listeners.set(name, set); }, removeEventListener(name, callback) { listeners.get(name)?.delete(callback); } },
   ResizeObserver: class { constructor(callback) { this.callback = callback; observers.push(this); } observe() {} disconnect() { this.disconnected = true; } },
   requestAnimationFrame: callback => { animationFrames.set(++frameSequence, callback); return frameSequence; }, cancelAnimationFrame: id => animationFrames.delete(id),
   URL: class extends URL { static createObjectURL(blob) { blobs.push(blob); return `blob:appshot-${++nextUrl}`; } static revokeObjectURL(value) { revoked.push(value); } },
-  require(name) {
-    if (name === "react") return react;
-    if (name === "react-dom") return { createPortal: child => ({ type: "portal", props: {}, children: [child] }) };
-    if (name === "lucide-react") return { X: "close-icon" };
-    if (name === "../imageSave") return { savePreviewImageBytes: src => new Promise((resolve, reject) => saves.push({ src, resolve, reject })) };
-    if (name === "../fsClient") return {
-      getMetadata: async path => { metadata.push(path); return { isFile: true, isDirectory: false }; },
-      readFileBase64: path => new Promise((resolve, reject) => reads.push({ path, resolve, reject })),
-      base64ToBytes: value => new Uint8Array(Buffer.from(value, "base64")),
-    };
-    return {};
-  },
+};
+let lightboxModule = null;
+function sandboxRequire(name) {
+  if (name === "react") return react;
+  if (name === "react-dom") return { createPortal: child => ({ type: "portal", props: {}, children: [child] }) };
+  if (name === "lucide-react") return new Proxy({ X: "close-icon" }, { get: (target, key) => (key in target ? target[key] : String(key)) });
+  if (name === "../imageSave") return {
+    savePreviewImageBytes: src => new Promise((resolve, reject) => saves.push({ src, resolve, reject })),
+    saveGeneratedImageBytes: opts => new Promise((resolve, reject) => saves.push({ src: opts?.src ?? opts?.path ?? "", resolve, reject })),
+  };
+  if (name === "../fsClient") return {
+    getMetadata: async path => { metadata.push(path); return { isFile: true, isDirectory: false }; },
+    readFileBase64: path => new Promise((resolve, reject) => reads.push({ path, resolve, reject })),
+    base64ToBytes: value => new Uint8Array(Buffer.from(value, "base64")),
+  };
+  if (name === "./ImageLightbox") {
+    if (!lightboxModule) {
+      lightboxModule = { exports: {} };
+      vm.runInNewContext(compile(fs.readFileSync("src/components/ImageLightbox.tsx", "utf8")), {
+        ...sandboxBase,
+        exports: lightboxModule.exports,
+        require: sandboxRequire,
+      });
+    }
+    return lightboxModule.exports;
+  }
+  return {};
+}
+vm.runInNewContext(compile(fs.readFileSync("src/components/AppshotAttachment.tsx", "utf8")), {
+  ...sandboxBase,
+  exports: module.exports,
+  require: sandboxRequire,
 });
 function mount(component, props) {
   const run = { cursor: 0, slots: [], effects: [], dirty: true, tree: null, props };

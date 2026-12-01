@@ -48,6 +48,9 @@ function mount(initialText = "short", initialHeight = 24, elements = [], codeBlo
       if (name === "react-dom") return { flushSync: callback => callback() };
       if (name === "./Icons") return { ChevronDownIcon() {} };
       if (name === "./MarkdownView") return { MarkdownView };
+      if (name === "lucide-react") return { Check() {}, Copy() {}, Pencil() {} };
+      if (name === "../clipboard") return { copyTextToClipboard: async () => true };
+      if (name.endsWith(".css")) return {};
       throw Error(name);
     },
     window: {
@@ -182,25 +185,23 @@ function visit(node) {
     ts.isJsxAttribute(prop) && prop.name.getText(ast) === "className" && prop.initializer?.text === "thread-user-message-navigation-rail")) {
     navigation = node.parent;
   }
-  if (ts.isArrowFunction(node) && node.getText(ast).includes('copyThreadText(userText, "✓ 已复制提问内容")')) copy = node;
-  if (ts.isArrowFunction(node) && node.getText(ast).includes("setPromptInput(userText)") && node.getText(ast).includes("已载入输入框")) edit = node;
+  if (ts.isArrowFunction(node) && node.getText(ast).includes('copyThreadText(copiedText, "✓ 已复制提问内容")')) copy = node;
+  if (ts.isArrowFunction(node) && node.getText(ast).includes("handleEditUserMessageTurn(turn, nextText)")) edit = node;
   ts.forEachChild(node, visit);
 }
 visit(ast);
 const evaluate = (node, context) => vm.runInNewContext(ts.transpileModule(`(${node.getText(ast)})`, { compilerOptions: options }).outputText, context);
 assert.ok(navigation && copy && edit);
 {
-  let target, copied, edited, retired;
+  let target, copied, editedTurn, editedText;
   const original = "full\n".repeat(40);
+  const sampleTurn = { id: "t3", items: [{ type: "userMessage", text: original }] };
   const context = {
     React: { createElement }, activeThreadId: "a", bookmarkedTurnIds: {},
-    turns: [], extractTextFromItem: item => item.text,
+    turns: [], turn: sampleTurn, extractTextFromItem: item => item.text,
     document: { getElementById: id => { target = id; return { scrollIntoView() {} }; } },
     copyThreadText: async value => { copied = value; }, userText: original,
-    userAppshots: [], userImages: [], appshotScope: "fixture:thread:a",
-    setScopedAppshots() {}, setAttachedFiles() {},
-    retireAppshotCapture: scope => { retired = scope; },
-    setPromptInput: value => { edited = value; }, composerTextareaRef: { current: { focus() {} } }, showAppToast() {},
+    handleEditUserMessageTurn: async (t, next) => { editedTurn = t; editedText = next; },
   };
   context.turns = Array.from({ length: 3 }, (_, i) => ({ id: `t${i}`, items: [{ type: "userMessage", text: `prompt${i}` }, { type: "agentMessage", text: "private response preview" }] }));
   assert.equal(evaluate(navigation, context), false, "UM08: rail is hidden below four user prompts");
@@ -210,11 +211,11 @@ assert.ok(navigation && copy && edit);
   assert.ok(buttons.every(node => !node.props.title.includes("private response preview")), "UM08: preview contains the prompt, not assistant output");
   buttons[3].props.onClick();
   assert.equal(target, "turn-user-t3", "UM09: navigation works even without an assistant response");
-  await evaluate(copy, context)();
-  evaluate(edit, context)();
+  await evaluate(copy, context)(original);
+  await evaluate(edit, context)(original);
   assert.equal(copied, original, "UM10: copy receives full text independent of folding");
-  assert.equal(edited, original, "UM10: composer refill receives full text independent of folding");
-  assert.equal(retired, "fixture:thread:a", "editing even without existing Appshots retires the old pending capture generation");
+  assert.equal(editedTurn, sampleTurn, "UM10: inline edit commits against the owning turn");
+  assert.equal(editedText, original, "UM10: inline edit receives full text independent of folding");
 }
 console.log("PASS UM01-UM10 production message presentation: measured folding, text reset, resize, cleanup, prompt navigation and full-text actions (L2)");
 

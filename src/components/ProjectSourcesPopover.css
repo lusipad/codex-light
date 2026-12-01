@@ -249,6 +249,51 @@
   box-shadow: none;
 }
 
+/* ── Subagents Section inside Summary Popover (Official 26.1120 728869 tQ/tB/tF) ── */
+.project-sources-section-count {
+  font-size: var(--text-xs);
+  color: var(--text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+.project-sources-subagent-avatars {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex-shrink: 0;
+}
+
+.project-sources-subagent-meta {
+  flex-shrink: 0;
+  font-size: var(--text-xs);
+  color: var(--text-tertiary);
+  white-space: nowrap;
+}
+
+.project-sources-subagent-active {
+  flex-shrink: 0;
+  font-size: var(--text-xs);
+  white-space: nowrap;
+}
+
+.project-sources-subagent-diff {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex-shrink: 0;
+  font-family: var(--font-mono, monospace);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.project-sources-subagent-diff .is-add {
+  color: var(--oa-add-fg, #66d492);
+}
+
+.project-sources-subagent-diff .is-del {
+  color: var(--oa-del-fg, #ff8583);
+}
+
 .project-sources-popover .environment-actions-menu--embedded button {
   padding: 6px 8px;
   font-size: var(--text-sm);
@@ -263,4 +308,77 @@
   margin: 2px 0;
   padding: 5px 8px;
   box-shadow: none;
+}
+
+/* ── Side Chats Section inside Summary Popover (Official 26.1120 728869 aJ/aY & 107353 OMEl) ── */
+.project-sources-sidechat-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  width: 100%;
+  min-width: 0;
+}
+
+.project-sources-sidechat-btn {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.project-sources-sidechat-archive-btn {
+  opacity: 0;
+  transition: opacity 0.12s ease, background-color 0.12s ease, color 0.12s ease;
+}
+
+.project-sources-sidechat-row:hover .project-sources-sidechat-archive-btn,
+.project-sources-sidechat-row:focus-within .project-sources-sidechat-archive-btn {
+  opacity: 1;
+}
+
+.project-sources-sidechat-spinner {
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  border: 1.6px solid var(--border-default);
+  border-top-color: currentColor;
+  animation: projectSideChatSpin 0.75s linear infinite;
+}
+
+@keyframes projectSideChatSpin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.project-sources-sidechat-loading {
+  padding: 6px 10px;
+  font-size: var(--text-xs);
+  color: var(--text-tertiary);
+}
+
+.project-sources-sidechat-error {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px 10px;
+}
+
+.project-sources-sidechat-error-text {
+  font-size: var(--text-xs);
+  color: var(--text-secondary);
+}
+
+.project-sources-sidechat-retry-btn {
+  align-self: flex-start;
+  padding: 4px 10px;
+  border-radius: 7px;
+  border: 1px solid var(--border-default);
+  background: transparent;
+  color: var(--text-primary);
+  font-size: var(--text-xs);
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.project-sources-sidechat-retry-btn:hover {
+  background: var(--bg-hover);
 }

@@ -1,0 +1,270 @@
+/* ============================================================================
+   UserMessageBubble — Official 26.1120.6357.0 Pixel Parity
+   Measured Dark: rgba(50,50,50,0.85) / #ffffff, Light: rgba(233,233,233,0.5) / #0d0d0d
+   Borderless, radius 22px, padding 10px 16px, max-width 70%, 20-line collapse.
+   ============================================================================ */
+
+.user-message-group {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  width: 100%;
+  min-width: 0;
+}
+
+.user-bubble[data-user-message-bubble] {
+  background: var(--color-background-user-message, rgba(50, 50, 50, 0.85));
+  color: var(--color-text-user-message, #ffffff);
+  font-family: var(--font-content, var(--font-sans, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif));
+  border-radius: 22px;
+  padding: 10px 16px;
+  font-size: calc(16px * var(--font-ui-scale, 1));
+  font-weight: 430;
+  line-height: calc(24px * var(--font-ui-scale, 1));
+  max-width: var(--user-chat-width, 70%);
+  min-width: 0;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  border: none;
+  box-shadow: none;
+  position: relative;
+  overflow: hidden;
+}
+
+:root[data-theme="light"] .user-bubble[data-user-message-bubble],
+html.light .user-bubble[data-user-message-bubble],
+[data-theme="light"] .user-bubble[data-user-message-bubble] {
+  background: var(--color-background-user-message, rgba(233, 233, 233, 0.5));
+  color: var(--color-text-user-message, #0d0d0d);
+}
+
+.user-bubble[data-user-message-bubble] .user-message-content {
+  width: 100%;
+  min-width: 0;
+}
+
+.user-bubble[data-user-message-bubble] .user-message-ellipsis {
+  display: block;
+  margin-top: 2px;
+  color: inherit;
+  line-height: 1.25;
+  user-select: none;
+}
+
+.user-bubble[data-user-message-bubble] .user-message-expand {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 6px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-size: calc(14px * var(--font-ui-scale, 1));
+  font-weight: 430;
+  line-height: calc(21px * var(--font-ui-scale, 1));
+  cursor: pointer;
+  user-select: none;
+  transition: opacity 0.14s ease;
+}
+
+.user-bubble[data-user-message-bubble] .user-message-expand:hover {
+  opacity: 0.8;
+}
+
+.user-bubble[data-user-message-bubble] .user-message-expand svg {
+  transition: transform 0.16s ease;
+}
+
+.user-bubble[data-user-message-bubble] .user-message-expand .expanded {
+  transform: rotate(180deg);
+}
+
+/* Official Hover Action Row: right-aligned below bubble, ONLY HH:mm + Copy + Edit */
+.user-message-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 2px;
+  min-height: 26px;
+  margin: 4px 4px 0;
+  opacity: 0;
+  transition: opacity 0.14s ease;
+}
+
+.user-message-group:hover .user-message-actions,
+.user-message-group:focus-within .user-message-actions,
+.user-message-actions[data-always-visible="true"] {
+  opacity: 1;
+}
+
+.user-message-timestamp {
+  font-size: calc(12px * var(--font-ui-scale, 1));
+  line-height: 18px;
+  color: var(--color-text-tertiary, rgba(255, 255, 255, 0.5));
+  margin-right: 4px;
+  user-select: none;
+  font-variant-numeric: tabular-nums;
+}
+
+:root[data-theme="light"] .user-message-timestamp,
+html.light .user-message-timestamp,
+[data-theme="light"] .user-message-timestamp {
+  color: var(--color-text-tertiary, rgba(26, 28, 31, 0.5));
+}
+
+.user-message-hook-blocked {
+  font-size: calc(12px * var(--font-ui-scale, 1));
+  line-height: 18px;
+  color: var(--accent-amber, #f59e0b);
+  margin-right: 6px;
+}
+
+.user-message-action-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--color-text-secondary, rgba(255, 255, 255, 0.65));
+  cursor: pointer;
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+
+.user-message-action-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--color-text, #ffffff);
+}
+
+.user-message-action-btn:focus-visible {
+  outline: 2px solid var(--accent-blue, #3b82f6);
+  outline-offset: 1px;
+}
+
+:root[data-theme="light"] .user-message-action-btn,
+html.light .user-message-action-btn,
+[data-theme="light"] .user-message-action-btn {
+  color: var(--color-text-secondary, rgba(26, 28, 31, 0.65));
+}
+
+:root[data-theme="light"] .user-message-action-btn:hover:not(:disabled),
+html.light .user-message-action-btn:hover:not(:disabled),
+[data-theme="light"] .user-message-action-btn:hover:not(:disabled) {
+  background: rgba(26, 28, 31, 0.06);
+  color: var(--color-text, #1a1c1f);
+}
+
+/* Official In-Place Inline Edit Form (407859 :: M2br) */
+.user-message-edit-form {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  border-radius: 22px;
+  padding: 12px 14px 10px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  gap: 10px;
+  box-sizing: border-box;
+}
+
+:root[data-theme="light"] .user-message-edit-form,
+html.light .user-message-edit-form,
+[data-theme="light"] .user-message-edit-form {
+  background: rgba(26, 28, 31, 0.045);
+  border-color: rgba(26, 28, 31, 0.12);
+}
+
+.user-message-edit-textarea {
+  width: 100%;
+  min-height: 48px;
+  max-height: 280px;
+  resize: vertical;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--color-text, #ffffff);
+  font-family: var(--font-content, var(--font-sans, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif));
+  font-size: calc(15px * var(--font-ui-scale, 1));
+  line-height: calc(23px * var(--font-ui-scale, 1));
+  padding: 0;
+  box-sizing: border-box;
+}
+
+:root[data-theme="light"] .user-message-edit-textarea,
+html.light .user-message-edit-textarea,
+[data-theme="light"] .user-message-edit-textarea {
+  color: var(--color-text, #1a1c1f);
+}
+
+.user-message-edit-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.user-message-edit-cancel,
+.user-message-edit-submit {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 30px;
+  padding: 0 14px;
+  border-radius: 9999px;
+  font-size: calc(13px * var(--font-ui-scale, 1));
+  font-weight: 500;
+  cursor: pointer;
+  transition: opacity 0.12s ease, background-color 0.12s ease;
+}
+
+.user-message-edit-cancel {
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: transparent;
+  color: var(--color-text, #ffffff);
+}
+
+.user-message-edit-cancel:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+:root[data-theme="light"] .user-message-edit-cancel,
+html.light .user-message-edit-cancel,
+[data-theme="light"] .user-message-edit-cancel {
+  border-color: rgba(26, 28, 31, 0.16);
+  color: var(--color-text, #1a1c1f);
+}
+
+:root[data-theme="light"] .user-message-edit-cancel:hover:not(:disabled),
+html.light .user-message-edit-cancel:hover:not(:disabled),
+[data-theme="light"] .user-message-edit-cancel:hover:not(:disabled) {
+  background: rgba(26, 28, 31, 0.06);
+}
+
+.user-message-edit-submit {
+  border: none;
+  background: #ffffff;
+  color: #141414;
+}
+
+.user-message-edit-submit:hover:not(:disabled) {
+  opacity: 0.9;
+}
+
+.user-message-edit-submit:disabled,
+.user-message-edit-cancel:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+:root[data-theme="light"] .user-message-edit-submit,
+html.light .user-message-edit-submit,
+[data-theme="light"] .user-message-edit-submit {
+  background: #0d0d0d;
+  color: #ffffff;
+}

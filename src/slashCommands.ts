@@ -1,358 +1,904 @@
 /**
- * 官方风格斜杠命令注册表（Slash Command Registry）
+ * Official Codex App `26.1120.6357.0` Slash Command Registry (28 Official entries + dynamic `/prompts:<id>`).
  *
- * 数据来源：`.ref/reference/REFERENCE-INVENTORY.md` §5.3「斜杠命令（完整清单）」
- * （官方 Codex App 的 `composer.*SlashCommand.*` i18n 文案与 review-slash-command 子菜单）。
- * 本文件是**纯数据模块**：无副作用、无 React 依赖，可被 composer / 命令面板 / 快捷键层复用。
+ * Ground truth verified against:
+ * - Official `993845.87872ed7a7.js` (`By8V.r6` / `cY` / `sL`), `122854`, `779071`, `886197`, `977823`
+ * - Official `zh-CN` locale (`zh-CN.keys.4f006d52a0676d42.1d0a175e24946019.json.codex-gzip`)
+ * - Official live captures `08-home-slash-popover-dark.png` & `12-thread-slash-popover-dark.png`
  *
- * 字段约定：
- * - `id`          稳定标识（沿用现有 ComposerAutocomplete item id，保证既有行为不回归）
- * - `command`     命令字面量（以 "/" 开头，用于展示与过滤）
- * - `title`       官方风格标题（英文原文）
- * - `description` 展示用描述（与现有 Composer 下拉文案保持一致的中文说明）
- * - `kind`        "insert" = 选中后把 `insertText` 填入输入框；"action" = 触发 `action` 回调
- * - `action`      交给宿主（App.tsx `handleSlashAction`）处理的动作 id
- * - `insertText`  填入 composer 的完整文本（action 类命令可省略/为空）
+ * Pure data & filtering module: zero React / DOM / Tauri dependencies.
  */
 
+import type { CustomPromptItem } from "./types";
+
+export type { CustomPromptItem };
+
 export type SlashCommandKind = "insert" | "action";
+
+export type SlashSubmenuId =
+  | "mcp"
+  | "model"
+  | "reasoning"
+  | "project"
+  | "fork"
+  | "review"
+  | "autoreview";
+
+export type SlashCommandIconId =
+  | "lightbulb"
+  | "review"
+  | "compact"
+  | "init"
+  | "new-chat"
+  | "fork"
+  | "status"
+  | "mcp"
+  | "model"
+  | "reasoning"
+  | "fast"
+  | "goal"
+  | "folder"
+  | "chat"
+  | "side"
+  | "usage"
+  | "memories"
+  | "shield-check"
+  | "pet"
+  | "share"
+  | "pin"
+  | "archive"
+  | "rename"
+  | "trash"
+  | "laptop"
+  | "worktree"
+  | "prompt"
+  | "ide"
+  | "sketch"
+  | "feedback";
+
+/**
+ * Official `766401#By8V` regex (`D = /^\s*\/[^/\r\n]*\s*$/`).
+ * Typing `/` or a single `/command` query in an otherwise empty composer still counts as
+ * `composerEmpty === true` so `requiresEmptyComposer: true` commands remain visible.
+ */
+export const OFFICIAL_SLASH_ONLY_DRAFT_REGEX = /^\s*\/[^/\r\n]*\s*$/;
+
+export function isComposerEmptyForSlash(
+  text: string | null | undefined,
+  hasAttachments: boolean = false
+): boolean {
+  if (hasAttachments) return false;
+  const raw = text ?? "";
+  if (raw.trim().length === 0) return true;
+  return OFFICIAL_SLASH_ONLY_DRAFT_REGEX.test(raw);
+}
+
+/**
+ * Official `993845#dA` search normalizer so `/goooal` matches `/goal`.
+ */
+export function normalizeGoalSlashSearchQuery(query: string): string {
+  return query.replace(/^go+(?=a?l?$)/i, "go");
+}
+
+export interface AutoReviewDenialItem {
+  id: string;
+  title: string;
+  rationale?: string | null;
+  event: unknown;
+}
+
+export interface SlashCommandContext {
+  variant?: "home" | "thread";
+  hasActiveThread?: boolean;
+  hasProject?: boolean;
+  hasGitRepo?: boolean;
+  isGitRepo?: boolean;
+  repoName?: string | null;
+  isWorktreeThread?: boolean;
+  useWorktree?: boolean;
+  isStreaming?: boolean;
+  isSideChat?: boolean;
+  placement?: "main" | "side";
+  sideChatPersistent?: boolean;
+  isArchivedThread?: boolean;
+  hasMaterializedTurns?: boolean;
+  cloudActive?: boolean;
+  chatgptMode?: boolean;
+  planMode?: boolean;
+  fastMode?: boolean;
+  serviceTierId?: string | null;
+  serviceTierLabel?: string | null;
+  serviceTierAvailable?: boolean;
+  serviceTierDisabledReason?: string | null;
+  modelsAvailable?: boolean;
+  reasoningEffort?: string | null;
+  supportedReasoningEfforts?: ReadonlyArray<string | { reasoningEffort: string; description?: string }>;
+  permissionMode?: "custom" | "ask" | "auto" | "full";
+  autoReviewDenials?: ReadonlyArray<AutoReviewDenialItem>;
+  guardianDenialCount?: number;
+  contextUsagePercent?: number | null;
+  composerEmpty?: boolean;
+  composerText?: string;
+  hasAttachments?: boolean;
+  shareAvailable?: boolean;
+  usageAvailable?: boolean;
+  memoriesEnabled?: boolean;
+  ideBridgeConnected?: boolean;
+  ideContextEnabled?: boolean;
+  sketchSupported?: boolean;
+  feedbackSupported?: boolean;
+  worktreePromptEnabled?: boolean;
+  customPrompts?: ReadonlyArray<CustomPromptItem>;
+}
 
 export interface SlashCommand {
   id: string;
   command: string;
+  /** Official 26.1120 `zh-CN` localized title. */
   title: string;
+  /** Official 26.1120 `zh-CN` inline description (empty string when Official omits it, e.g. `模型`). */
   description: string;
   kind: SlashCommandKind;
   action?: string;
   insertText?: string;
+  /** Additional English/Chinese search aliases (e.g. `/star` -> `pin`, `/approve` -> `autoreview`). */
+  aliases?: readonly string[];
+  icon: SlashCommandIconId;
+  requiresEmptyComposer: boolean;
+  hasSubmenu?: boolean;
+  submenuId?: SlashSubmenuId;
+  disabled?: boolean;
+  disabledReason?: string;
 }
 
-export const SLASH_COMMANDS: SlashCommand[] = [
-  /* ── 现有 composer 命令（id / action / insertText 语义保持不变）────────── */
+/**
+ * Official 26.1120 `zh-CN` reasoning effort labels (`moNn` / `composer.mode.local.reasoning.*.label`).
+ */
+export const OFFICIAL_REASONING_EFFORT_LABELS: Readonly<Record<string, string>> = {
+  none: "无",
+  minimal: "极低",
+  low: "轻度",
+  medium: "中",
+  high: "高",
+  xhigh: "极高",
+  max: "Max",
+  ultra: "Ultra",
+  persistent: "持续",
+};
+
+export function formatReasoningEffortZh(effort?: string | null): string {
+  if (!effort) return "";
+  const key = effort.trim().toLowerCase();
+  return OFFICIAL_REASONING_EFFORT_LABELS[key] ?? effort;
+}
+
+/**
+ * Official `993845` `/init` prompt submitted when `<cwd>/AGENTS.md` does not yet exist.
+ */
+export const OFFICIAL_INIT_AGENTS_MD_PROMPT =
+  'Generate a file named AGENTS.md that serves as a contributor guide for this repository.\n' +
+  'Your goal is to produce a clear, concise, and well-structured document with descriptive headings and actionable explanations for each section.\n' +
+  'Follow the outline below, but adapt as needed — add sections if relevant, and omit those that do not apply to this project.\n\n' +
+  'Document Requirements\n\n' +
+  '- Title the document "Repository Guidelines".\n' +
+  '- Use Markdown headings (#, ##, etc.) for structure.\n' +
+  '- Keep the document concise. 200-400 words is optimal.\n' +
+  '- Keep explanations short, direct, and specific to this repository.\n' +
+  '- Provide examples where helpful (commands, directory paths, naming patterns).\n' +
+  '- Maintain a professional, instructional tone.\n\n' +
+  'Recommended Sections\n\n' +
+  'Project Structure & Module Organization\n\n' +
+  '- Outline the project structure, including where the source code, tests, and assets are located.\n\n' +
+  'Build, Test, and Development Commands\n\n' +
+  '- List key commands for building, testing, and running locally (e.g., npm test, make build).\n' +
+  '- Briefly explain what each command does.\n\n' +
+  'Coding Style & Naming Conventions\n\n' +
+  '- Specify indentation rules, language-specific style preferences, and naming patterns.\n' +
+  '- Include any formatting or linting tools used.\n\n' +
+  'Testing Guidelines\n\n' +
+  '- Identify testing frameworks and coverage requirements.\n' +
+  '- State test naming conventions and how to run tests.\n\n' +
+  'Commit & Pull Request Guidelines\n\n' +
+  '- Summarize commit message conventions found in the project’s Git history.\n' +
+  '- Outline pull request requirements (descriptions, linked issues, screenshots, etc.).\n\n' +
+  '(Optional) Add other sections if relevant, such as Security & Configuration Tips, Architecture Overview, or Agent-Specific Instructions.\n';
+
+/**
+ * Explicitly stripped non-official custom commands (kept exported for regression verification).
+ */
+export const STRIPPED_NON_OFFICIAL_SLASH_COMMANDS = [
+  "/test",
+  "/terminal",
+  "/diff",
+  "/queue",
+  "/steer",
+  "/resume",
+  "/hotkey-new",
+  "/cloud",
+  "/cloud-environment",
+  "/speed",
+] as const;
+
+/**
+ * Base Official `26.1120.6357.0` Slash Command Registry.
+ * Sorted in exact Official `26.1120` title order (`MCP` → `使用情况和计费` → `初始化` → ...).
+ */
+const RAW_OFFICIAL_SLASH_COMMANDS: SlashCommand[] = [
   {
-    id: "goal",
-    command: "/goal",
-    title: "Goal",
-    description: "设定持续推进的目标 (Set a goal to keep pursuing)",
-    kind: "action",
-    action: "open_goal_dialog",
-    insertText: "",
-  },
-  {
-    id: "review",
-    command: "/review",
-    title: "Code review",
-    description: "审阅当前 Git 工作区或分支代码改动",
-    kind: "insert",
-    insertText:
-      "/review 请审阅当前 Git 工作区中所有未提交的代码变动，总结修改点并指出潜在缺陷或重构建议。",
-  },
-  {
-    id: "plan",
+    id: "plan-mode",
     command: "/plan",
-    title: "Plan mode",
-    description: "开启或关闭计划模式，先制定分步实施方案再执行",
+    title: "计划模式",
+    description: "开启计划模式",
     kind: "action",
     action: "toggle_plan",
-    insertText: "",
+    aliases: ["/plan-mode", "plan", "plan-mode", "计划"],
+    icon: "lightbulb",
+    requiresEmptyComposer: false,
   },
   {
-    id: "fast",
-    command: "/fast",
-    title: "Fast 2x",
-    description: "切换 Fast 2x 极速推理档位",
+    id: "review-mode",
+    command: "/review",
+    title: "代码审查",
+    description: "使用子智能体审查你的更改",
     kind: "action",
-    action: "toggle_fast",
-    insertText: "",
-  },
-  {
-    id: "init",
-    command: "/init",
-    title: "Init",
-    description: "分析项目架构并生成 AGENTS.md 规范",
-    kind: "insert",
-    insertText:
-      "/init 分析当前项目结构、依赖关系与技术栈，为项目初始化并完善 AGENTS.md 指南。",
+    action: "start_code_review",
+    aliases: ["/review-mode", "review", "code review", "审查"],
+    icon: "review",
+    requiresEmptyComposer: true,
+    hasSubmenu: true,
+    submenuId: "review",
   },
   {
     id: "compact",
     command: "/compact",
-    title: "Compact",
-    description: "压缩当前长会话上下文，释放模型窗口",
-    kind: "insert",
-    insertText: "/compact 请总结当前会话的核心决策与未决事项，压缩上下文历史。",
-  },
-  {
-    id: "worktree",
-    command: "/worktree",
-    title: "Worktree",
-    description: "切换到独立 Git Worktree 隔离环境运行",
+    title: "压缩",
+    description: "压缩此聊天的上下文",
     kind: "action",
-    action: "toggle_worktree",
-    insertText: "",
+    action: "compact_thread",
+    aliases: ["compact", "压缩上下文"],
+    icon: "compact",
+    requiresEmptyComposer: true,
   },
   {
-    id: "test",
-    command: "/test",
-    title: "Test",
-    description: "扫描近期改动模块并编写完备单元测试",
-    kind: "insert",
-    insertText: "/test 请为当前改动的核心模块编写自动化单元测试，并运行验证。",
-  },
-  {
-    id: "terminal",
-    command: "/terminal",
-    title: "Terminal",
-    description: "打开底部内置交互式终端面板",
+    id: "init",
+    command: "/init",
+    title: "初始化",
+    description: "创建包含 Codex 指令的 AGENTS.md 文件",
     kind: "action",
-    action: "open_terminal",
-    insertText: "",
-  },
-  {
-    id: "diff",
-    command: "/diff",
-    title: "Diff",
-    description: "打开右侧代码变更审阅工作台",
-    kind: "action",
-    action: "open_diff",
-    insertText: "",
-  },
-
-  /* ── 新增官方命令（§5.3 清单）────────────────────────────────────────── */
-  {
-    id: "fork",
-    command: "/fork",
-    title: "Fork chat",
-    description: "在当前工作区或新 worktree 中分叉此会话，保留上下文继续推进",
-    kind: "action",
-    action: "fork_thread",
-  },
-  {
-    id: "side",
-    command: "/side",
-    title: "Side",
-    description: "开启临时侧边会话，不打断当前主线",
-    kind: "action",
-    action: "open_side_chat",
+    action: "init_agents_md",
+    aliases: ["init", "agents", "agents.md", "初始化"],
+    icon: "init",
+    requiresEmptyComposer: true,
   },
   {
     id: "new",
     command: "/new",
-    title: "New chat",
-    description: "在同一工作区中开启一个空白新会话",
+    title: "新聊天",
+    description: "在同一工作空间中开启空白聊天",
     kind: "action",
     action: "new_chat",
+    aliases: ["new", "new chat", "新建"],
+    icon: "new-chat",
+    requiresEmptyComposer: true,
   },
   {
-    id: "model",
-    command: "/model",
-    title: "Model",
-    description: "为当前会话切换模型",
+    id: "fork",
+    command: "/fork",
+    title: "创建聊天分支",
+    description: "在当前工作空间或新工作树中基于此聊天创建分支",
     kind: "action",
-    action: "open_model_picker",
-  },
-  {
-    id: "reasoning",
-    command: "/reasoning",
-    title: "Reasoning",
-    description: "调整当前会话的推理强度档位",
-    kind: "action",
-    action: "open_reasoning_picker",
-  },
-  {
-    id: "speed",
-    command: "/speed",
-    title: "Speed",
-    description: "关闭服务层加速档位，回到标准速度",
-    kind: "action",
-    action: "toggle_fast",
+    action: "fork_thread",
+    aliases: ["fork", "branch", "分支"],
+    icon: "fork",
+    requiresEmptyComposer: true,
+    hasSubmenu: true,
+    submenuId: "fork",
   },
   {
     id: "status",
     command: "/status",
-    title: "Status",
-    description: "查看会话 ID、上下文用量与速率限制",
+    title: "状态",
+    description: "显示聊天 ID、上下文用量和速率限制",
     kind: "action",
     action: "show_status",
-  },
-  {
-    id: "usage",
-    command: "/usage",
-    title: "Usage & billing",
-    description: "打开用量与账单设置",
-    kind: "action",
-    action: "open_usage_settings",
+    aliases: ["status", "rate limit", "状态"],
+    icon: "status",
+    requiresEmptyComposer: false,
   },
   {
     id: "mcp",
     command: "/mcp",
     title: "MCP",
-    description: "查看 MCP 服务器连接与运行状态",
+    description: "显示 MCP 服务器状态",
     kind: "action",
     action: "open_mcp_status",
+    aliases: ["mcp", "servers"],
+    icon: "mcp",
+    requiresEmptyComposer: false,
+    hasSubmenu: true,
+    submenuId: "mcp",
+  },
+  {
+    id: "model",
+    command: "/model",
+    title: "模型",
+    description: "",
+    kind: "action",
+    action: "open_model_picker",
+    aliases: ["model", "模型"],
+    icon: "model",
+    requiresEmptyComposer: false,
+    hasSubmenu: true,
+    submenuId: "model",
+  },
+  {
+    id: "reasoning",
+    command: "/reasoning",
+    title: "推理",
+    description: "轻度",
+    kind: "action",
+    action: "open_reasoning_picker",
+    aliases: ["reasoning", "effort", "thinking", "推理强度"],
+    icon: "reasoning",
+    requiresEmptyComposer: false,
+    hasSubmenu: true,
+    submenuId: "reasoning",
+  },
+  {
+    id: "fast",
+    command: "/fast",
+    title: "快速",
+    description: "1.5 倍速，增加使用量",
+    kind: "action",
+    action: "toggle_fast",
+    aliases: ["/ultrafast", "fast", "ultrafast", "speed", "快速", "极速"],
+    icon: "fast",
+    requiresEmptyComposer: false,
+  },
+  {
+    id: "goal",
+    command: "/goal",
+    title: "目标",
+    description: "设置要持续追求的目标",
+    kind: "action",
+    action: "open_goal_dialog",
+    aliases: ["goal", "目标"],
+    icon: "goal",
+    requiresEmptyComposer: false,
   },
   {
     id: "project",
     command: "/project",
-    title: "Work in a project",
-    description: "为新会话选择项目工作区",
+    title: "在项目中使用 Work",
+    description: "为新聊天选择项目",
     kind: "action",
     action: "open_project_picker",
-  },
-  {
-    id: "cloud",
-    command: "/cloud",
-    title: "Cloud",
-    description: "在云端运行当前会话",
-    kind: "action",
-    action: "switch_mode_cloud",
-  },
-  {
-    id: "local",
-    command: "/local",
-    title: "Local",
-    description: "在本地运行当前会话",
-    kind: "action",
-    action: "switch_mode_local",
-  },
-  {
-    id: "ide",
-    command: "/ide",
-    title: "IDE context",
-    description: "把 IDE 当前选区与打开文件作为上下文接入",
-    kind: "action",
-    action: "toggle_ide_context",
-  },
-  {
-    id: "memories",
-    command: "/memories",
-    title: "Memories",
-    description: "管理记忆开关，或从 ChatGPT 导入记忆",
-    kind: "action",
-    action: "open_memories",
-  },
-  {
-    id: "rename",
-    command: "/rename",
-    title: "Rename",
-    description: "重命名当前会话",
-    kind: "action",
-    action: "rename_thread",
-  },
-  {
-    id: "archive",
-    command: "/archive",
-    title: "Archive",
-    description: "归档当前会话",
-    kind: "action",
-    action: "archive_thread",
-  },
-  {
-    // 官方命令名为 /star，本项目沿用 /pin 作为「Pin chat」入口。
-    id: "pin",
-    command: "/pin",
-    title: "Pin chat",
-    description: "将当前会话固定在侧边栏",
-    kind: "action",
-    action: "toggle_thread_pin",
-  },
-  {
-    id: "feedback",
-    command: "/feedback",
-    title: "Feedback",
-    description: "发送关于当前会话的反馈",
-    kind: "action",
-    action: "open_feedback",
-  },
-  {
-    id: "pet",
-    command: "/pet",
-    title: "Pet",
-    description: "唤醒或收起桌面宠物",
-    kind: "action",
-    action: "toggle_pet",
-  },
-  {
-    id: "queue",
-    command: "/queue",
-    title: "Queue follow-up",
-    description: "把后续消息加入当前运行队列",
-    kind: "action",
-    action: "set_followup_queue",
-  },
-  {
-    id: "steer",
-    command: "/steer",
-    title: "Steer",
-    description: "用后续消息引导当前正在执行的回合",
-    kind: "action",
-    action: "set_followup_steer",
-  },
-  {
-    id: "approve",
-    command: "/approve",
-    title: "Approve",
-    description: "批准最近一次自动审批拒绝",
-    kind: "action",
-    action: "approve_recent_denial",
+    aliases: ["project", "work", "workspace", "项目"],
+    icon: "folder",
+    requiresEmptyComposer: false,
+    hasSubmenu: true,
+    submenuId: "project",
   },
   {
     id: "chat",
     command: "/chat",
-    title: "Chat without project",
-    description: "开启独立无项目会话 (Work outside of a project)",
+    title: "聊天",
+    description: "不要在项目中工作",
     kind: "action",
     action: "new_standalone_chat",
+    aliases: ["chat", "projectless", "无项目"],
+    icon: "chat",
+    requiresEmptyComposer: false,
   },
   {
-    id: "cloud_environment",
-    command: "/cloud-environment",
-    title: "Cloud environment",
-    description: "选择云开发环境或打开环境管理器",
+    id: "side",
+    command: "/side",
+    title: "侧边",
+    description: "发起侧边聊天",
     kind: "action",
-    action: "open_cloud_environments",
+    action: "open_side_chat",
+    aliases: ["side", "side chat", "侧边聊天"],
+    icon: "side",
+    requiresEmptyComposer: false,
+  },
+  {
+    id: "usage",
+    command: "/usage",
+    title: "使用情况和计费",
+    description: "打开用量和账单设置",
+    kind: "action",
+    action: "open_usage_settings",
+    aliases: ["usage", "billing", "用量", "账单"],
+    icon: "usage",
+    requiresEmptyComposer: false,
+  },
+  {
+    id: "memories",
+    command: "/memories",
+    title: "记忆",
+    description: "",
+    kind: "action",
+    action: "open_memories",
+    aliases: ["memories", "memory", "记忆"],
+    icon: "memories",
+    requiresEmptyComposer: false,
+  },
+  {
+    id: "autoreview",
+    command: "/autoreview",
+    title: "批准",
+    description: "批准最近一次自动审查驳回",
+    kind: "action",
+    action: "approve_recent_denial",
+    aliases: ["/approve", "approve", "autoreview", "guardian", "自动审查"],
+    icon: "shield-check",
+    requiresEmptyComposer: false,
+    hasSubmenu: true,
+    submenuId: "autoreview",
+  },
+  {
+    id: "pet",
+    command: "/pet",
+    title: "智能伙伴",
+    description: "唤醒或收起桌面智能伙伴",
+    kind: "action",
+    action: "toggle_pet",
+    aliases: ["pet", "companion", "桌面智能伙伴"],
+    icon: "pet",
+    requiresEmptyComposer: false,
   },
   {
     id: "share",
     command: "/share",
-    title: "Share",
-    description: "复制会话快照分享链接到剪贴板",
+    title: "分享聊天",
+    description: "创建此聊天快照的链接",
     kind: "action",
     action: "share_thread",
+    aliases: ["share", "snapshot", "分享"],
+    icon: "share",
+    requiresEmptyComposer: true,
   },
   {
-    id: "resume",
-    command: "/resume",
-    title: "Resume recent",
-    description: "恢复并载入最近一次执行的会话",
+    id: "pin",
+    command: "/pin",
+    title: "置顶聊天",
+    description: "将此聊天保留在侧边栏",
     kind: "action",
-    action: "resume_recent_thread",
+    action: "toggle_thread_pin",
+    aliases: ["/star", "star", "pin", "置顶"],
+    icon: "pin",
+    requiresEmptyComposer: true,
   },
   {
-    id: "hotkey_new",
-    command: "/hotkey-new",
-    title: "New scratchpad",
-    description: "清空输入并返回新建会话首页",
+    id: "archive",
+    command: "/archive",
+    title: "归档",
+    description: "归档当前聊天",
     kind: "action",
-    action: "reset_to_home",
+    action: "archive_thread",
+    aliases: ["archive", "归档"],
+    icon: "archive",
+    requiresEmptyComposer: true,
+  },
+  {
+    id: "rename",
+    command: "/rename",
+    title: "重命名",
+    description: "重命名当前聊天",
+    kind: "action",
+    action: "rename_thread",
+    aliases: ["rename", "重命名"],
+    icon: "rename",
+    requiresEmptyComposer: true,
+  },
+  {
+    id: "delete",
+    command: "/delete",
+    title: "永久删除聊天",
+    description: "确认删除此聊天及其关联的聊天",
+    kind: "action",
+    action: "delete_thread",
+    aliases: ["delete", "remove", "永久删除"],
+    icon: "trash",
+    requiresEmptyComposer: true,
+  },
+  {
+    id: "local",
+    command: "/local",
+    title: "本地模式",
+    description: "在本地运行此聊天",
+    kind: "action",
+    action: "switch_mode_local",
+    aliases: ["local", "本地"],
+    icon: "laptop",
+    requiresEmptyComposer: false,
+  },
+  {
+    id: "worktree",
+    command: "/worktree",
+    title: "工作树",
+    description: "在新的工作树中运行此聊天",
+    kind: "action",
+    action: "toggle_worktree",
+    aliases: ["/worktree-prompt", "worktree", "工作树"],
+    icon: "worktree",
+    requiresEmptyComposer: false,
+  },
+  {
+    id: "ide-context",
+    command: "/ide",
+    title: "IDE 上下文",
+    description: "包含当前选择、打开的文件以及其他来自你的 IDE 的上下文",
+    kind: "action",
+    action: "toggle_ide_context",
+    aliases: ["/ide-context", "ide", "ide-context"],
+    icon: "ide",
+    requiresEmptyComposer: false,
+  },
+  {
+    id: "sketch",
+    command: "/sketch",
+    title: "绘图",
+    description: "绘制草图",
+    kind: "action",
+    action: "open_sketch",
+    aliases: ["sketch", "draw", "drawing", "绘图", "草图"],
+    icon: "sketch",
+    requiresEmptyComposer: false,
+    disabled: true,
+    disabledReason: "当前桌面版暂未支持内置绘图画板",
+  },
+  {
+    id: "feedback",
+    command: "/feedback",
+    title: "反馈",
+    description: "发送有关此聊天的反馈",
+    kind: "action",
+    action: "open_feedback",
+    aliases: ["feedback", "反馈"],
+    icon: "feedback",
+    requiresEmptyComposer: false,
+    disabled: false,
   },
 ];
 
 /**
- * 按查询词过滤斜杠命令（大小写不敏感；兼容是否带前导 "/"）。
- * 空查询返回完整注册表（保持注册表顺序，不改变既有下拉排序）。
+ * Match Official `26.1120` `zh-CN` popover sort order (`08` / `12` verified):
+ * ASCII titles sorted case-insensitively first, followed by CJK titles in exact UTF-16 order
+ * (`MCP` → `使用情况和计费` → `初始化` → `反馈` → `在项目中使用 Work` → `快速` → `推理` → `智能伙伴` → `模型` → `状态` → `目标` → `绘图` → `计划模式`).
  */
-export function findSlashCommands(query: string): SlashCommand[] {
-  const normalized = (query ?? "").trim().toLowerCase().replace(/^\/+/, "");
-  if (!normalized) return SLASH_COMMANDS;
+export function compareSlashCommandTitles(a: SlashCommand, b: SlashCommand): number {
+  const aKey = a.title.toLowerCase();
+  const bKey = b.title.toLowerCase();
+  if (aKey < bKey) return -1;
+  if (aKey > bKey) return 1;
+  if (a.title < b.title) return -1;
+  if (a.title > b.title) return 1;
+  return a.id.localeCompare(b.id);
+}
 
-  return SLASH_COMMANDS.filter((cmd) => {
-    const command = cmd.command.toLowerCase();
+export const SLASH_COMMANDS: SlashCommand[] = [...RAW_OFFICIAL_SLASH_COMMANDS].sort(
+  compareSlashCommandTitles
+);
+
+export function createCustomPromptSlashCommand(prompt: CustomPromptItem): SlashCommand {
+  const hint = prompt.argumentHint?.trim();
+  const insertText = hint ? `/prompts:${prompt.id} ${hint}` : `/prompts:${prompt.id}`;
+  return {
+    id: `custom-prompt:${prompt.id}`,
+    command: `/prompts:${prompt.id}`,
+    title: `prompts:${prompt.id}`,
+    description: prompt.description?.trim() ?? "",
+    kind: "insert",
+    insertText,
+    aliases: [`prompts:${prompt.id}`, prompt.id],
+    icon: "prompt",
+    requiresEmptyComposer: true,
+  };
+}
+
+/**
+ * Official 26.1120 `/side` availability reason resolver (`993845` / `779071`).
+ * Returns `null` when `/side` can open a side chat in the current context.
+ */
+export function getSideSlashUnavailableReason(ctx?: SlashCommandContext): string | null {
+  if (!ctx) return null;
+  const isSideChat = Boolean(ctx.isSideChat || ctx.placement === "side");
+  if (isSideChat) {
+    return "侧边聊天中无法使用 /side。请先返回主聊天";
+  }
+  const isThread = Boolean(ctx.hasActiveThread ?? ctx.variant === "thread");
+  if (!isThread || ctx.hasMaterializedTurns === false) {
+    return "/side 在当前聊天开始前不可用";
+  }
+  const isLocal = !ctx.cloudActive && !ctx.chatgptMode;
+  if (!isLocal || ctx.isArchivedThread) {
+    return "此处无法使用侧边聊天";
+  }
+  return null;
+}
+
+/**
+ * Evaluate Official `26.1120` context gating & dynamic titles/descriptions/disabled states.
+ * When `ctx` is omitted, returns the full sorted static registry (backward compatible).
+ */
+export function getContextualSlashCommands(ctx?: SlashCommandContext): SlashCommand[] {
+  if (!ctx) return SLASH_COMMANDS;
+
+  const isThread = Boolean(ctx.hasActiveThread ?? ctx.variant === "thread");
+  const isHome = !isThread;
+  const isLocal = !ctx.cloudActive && !ctx.chatgptMode;
+  const composerEmpty =
+    ctx.composerEmpty !== undefined
+      ? ctx.composerEmpty
+      : ctx.composerText !== undefined
+        ? isComposerEmptyForSlash(ctx.composerText, Boolean(ctx.hasAttachments))
+        : true;
+  const hasProject = Boolean(ctx.hasProject);
+  const hasGitRepo = Boolean(ctx.hasGitRepo ?? ctx.isGitRepo);
+  const isStreaming = Boolean(ctx.isStreaming);
+  const isSideChat = Boolean(ctx.isSideChat || ctx.placement === "side");
+  const sideChatPersistent = Boolean(ctx.sideChatPersistent);
+
+  const resolved: SlashCommand[] = [];
+
+  for (const base of SLASH_COMMANDS) {
+    if (base.requiresEmptyComposer && !composerEmpty) continue;
+
+    let visible = true;
+    let cmd: SlashCommand = { ...base };
+
+    switch (base.id) {
+      case "plan-mode": {
+        visible = isLocal;
+        cmd.description = ctx.planMode ? "关闭计划模式" : "开启计划模式";
+        break;
+      }
+      case "review-mode": {
+        visible = isLocal && hasGitRepo && !isSideChat;
+        break;
+      }
+      case "compact": {
+        visible = isThread && isLocal;
+        if (typeof ctx.contextUsagePercent === "number" && Number.isFinite(ctx.contextUsagePercent)) {
+          const rounded = Math.max(0, Math.min(100, Math.round(ctx.contextUsagePercent)));
+          cmd.description = `压缩此聊天的上下文（已使用 ${rounded}%）`;
+        }
+        break;
+      }
+      case "init": {
+        visible = isLocal && hasProject;
+        break;
+      }
+      case "new": {
+        visible = isThread && !isStreaming;
+        break;
+      }
+      case "fork": {
+        visible = isThread && !ctx.cloudActive;
+        if (!hasProject) {
+          cmd.description = "基于此聊天创建分支";
+          cmd.hasSubmenu = false;
+          cmd.submenuId = undefined;
+        } else if (ctx.isWorktreeThread) {
+          cmd.description = "在同一工作树或新工作树中基于此聊天创建分支";
+          cmd.hasSubmenu = hasGitRepo;
+          cmd.submenuId = hasGitRepo ? "fork" : undefined;
+        } else {
+          cmd.description = "在当前工作空间或新工作树中基于此聊天创建分支";
+          cmd.hasSubmenu = hasGitRepo;
+          cmd.submenuId = hasGitRepo ? "fork" : undefined;
+        }
+        break;
+      }
+      case "status": {
+        visible = !ctx.cloudActive;
+        break;
+      }
+      case "mcp": {
+        visible = !ctx.chatgptMode;
+        break;
+      }
+      case "model": {
+        visible = ctx.modelsAvailable !== false;
+        break;
+      }
+      case "reasoning": {
+        const effortCount = ctx.supportedReasoningEfforts?.length;
+        visible = effortCount === undefined ? true : effortCount >= 2;
+        cmd.description = formatReasoningEffortZh(ctx.reasoningEffort) || "轻度";
+        break;
+      }
+      case "fast": {
+        visible = ctx.serviceTierAvailable !== false;
+        const isUltra = ctx.serviceTierId === "ultrafast";
+        const tierLabel = ctx.serviceTierLabel || (isUltra ? "极速" : "快速");
+        cmd.command = isUltra ? "/ultrafast" : "/fast";
+        cmd.title = tierLabel;
+        cmd.description = ctx.fastMode
+          ? `关闭 ${tierLabel} 并返回标准速度`
+          : "1.5 倍速，增加使用量";
+        if (ctx.serviceTierDisabledReason) {
+          cmd.disabled = true;
+          cmd.disabledReason = ctx.serviceTierDisabledReason;
+        }
+        break;
+      }
+      case "goal": {
+        visible = isLocal && !isSideChat;
+        break;
+      }
+      case "project": {
+        visible = !ctx.cloudActive && isHome;
+        break;
+      }
+      case "chat": {
+        visible = !ctx.cloudActive && isHome && hasProject;
+        break;
+      }
+      case "side": {
+        if (isSideChat || !isThread) {
+          visible = false;
+          cmd.disabled = true;
+          cmd.disabledReason = isSideChat
+            ? "侧边聊天中无法使用 /side。请先返回主聊天"
+            : "/side 在当前聊天开始前不可用";
+        } else if (ctx.hasMaterializedTurns === false) {
+          visible = true;
+          cmd.disabled = true;
+          cmd.disabledReason = "/side 在当前聊天开始前不可用";
+        } else if (!isLocal || ctx.isArchivedThread) {
+          visible = true;
+          cmd.disabled = true;
+          cmd.disabledReason = "此处无法使用侧边聊天";
+        } else {
+          visible = true;
+        }
+        break;
+      }
+      case "usage": {
+        visible = ctx.usageAvailable !== false;
+        break;
+      }
+      case "memories": {
+        visible = !ctx.cloudActive && ctx.memoriesEnabled !== false;
+        cmd.description = "";
+        break;
+      }
+      case "autoreview": {
+        const denialCount =
+          ctx.autoReviewDenials?.length ?? ctx.guardianDenialCount ?? 0;
+        visible =
+          (ctx.permissionMode === undefined || ctx.permissionMode === "auto") &&
+          denialCount > 0;
+        break;
+      }
+      case "pet": {
+        visible = true;
+        break;
+      }
+      case "share": {
+        visible = isThread && ctx.shareAvailable === true;
+        break;
+      }
+      case "pin": {
+        visible = isThread && !isSideChat;
+        break;
+      }
+      case "archive":
+      case "delete": {
+        visible = isThread && (!isSideChat || sideChatPersistent);
+        break;
+      }
+      case "rename": {
+        visible = isThread;
+        break;
+      }
+      case "local": {
+        visible = isHome && isLocal && Boolean(ctx.useWorktree);
+        break;
+      }
+      case "worktree": {
+        visible = isHome && isLocal && hasGitRepo;
+        if (ctx.repoName && ctx.repoName.trim()) {
+          cmd.title = `新的 ${ctx.repoName.trim()} 工作树`;
+        }
+        cmd.description = ctx.useWorktree
+          ? "关闭工作树模式"
+          : "在新的工作树中运行此聊天";
+        break;
+      }
+      case "ide-context": {
+        visible = ctx.ideBridgeConnected === true;
+        cmd.description = ctx.ideContextEnabled
+          ? "关闭 IDE 上下文"
+          : "包含当前选择、打开的文件以及其他来自你的 IDE 的上下文";
+        break;
+      }
+      case "sketch": {
+        visible = !ctx.chatgptMode;
+        if (ctx.sketchSupported === true) {
+          cmd.disabled = false;
+          cmd.disabledReason = undefined;
+        } else {
+          cmd.disabled = true;
+          cmd.disabledReason = "当前桌面版暂未支持内置绘图画板";
+        }
+        break;
+      }
+      case "feedback": {
+        visible = true;
+        if (ctx.feedbackSupported === false) {
+          cmd.disabled = true;
+          cmd.disabledReason = "当前运行环境暂不支持反馈提交";
+        } else {
+          cmd.disabled = false;
+          cmd.disabledReason = undefined;
+        }
+        break;
+      }
+      default:
+        visible = true;
+    }
+
+    if (visible) resolved.push(cmd);
+  }
+
+  // Dynamic `~/.codex/prompts/*.md` custom prompts (`993845#sE` / `sL`).
+  if (composerEmpty && ctx.customPrompts && ctx.customPrompts.length > 0) {
+    for (const prompt of ctx.customPrompts) {
+      if (!prompt.id || !prompt.id.trim()) continue;
+      resolved.push(createCustomPromptSlashCommand(prompt));
+    }
+  }
+
+  return resolved.sort(compareSlashCommandTitles);
+}
+
+export const getVisibleSlashCommands = getContextualSlashCommands;
+
+/**
+ * Detect when a user types `/skill`, `/skills`, or `/技能` in the `/` slash menu
+ * so the empty-state UI can offer a non-fake hint & one-click switch to `$` skills picker
+ * without inventing a non-official slash command.
+ */
+export function isSkillIntentSlashQuery(query: string | null | undefined): boolean {
+  const normalized = (query ?? "").trim().toLowerCase().replace(/^\/+/, "");
+  if (!normalized) return false;
+  return (
+    normalized === "skill" ||
+    normalized === "skills" ||
+    normalized === "技能" ||
+    normalized.startsWith("skill") ||
+    normalized.startsWith("技能")
+  );
+}
+
+/**
+ * Search Official slash commands by English command ID (`/compact`, `plan`, `/star`, `prompts:foo`)
+ * OR localized `zh-CN` title & description.
+ */
+export function findSlashCommands(
+  query: string,
+  ctx?: SlashCommandContext
+): SlashCommand[] {
+  const candidates = getContextualSlashCommands(ctx);
+  const normalized = (query ?? "").trim().toLowerCase().replace(/^\/+/, "");
+  if (!normalized) return candidates;
+
+  return candidates.filter((cmd) => {
+    const effectiveQuery =
+      cmd.id === "goal" ? normalizeGoalSlashSearchQuery(normalized) : normalized;
+    const command = cmd.command.toLowerCase().replace(/^\/+/, "");
+    const aliases = cmd.aliases ?? [];
     return (
-      command.includes(normalized) ||
-      cmd.id.toLowerCase().includes(normalized) ||
-      cmd.title.toLowerCase().includes(normalized) ||
-      cmd.description.toLowerCase().includes(normalized)
+      command.includes(effectiveQuery) ||
+      cmd.id.toLowerCase().includes(effectiveQuery) ||
+      cmd.title.toLowerCase().includes(effectiveQuery) ||
+      cmd.description.toLowerCase().includes(effectiveQuery) ||
+      aliases.some((alias) =>
+        alias.toLowerCase().replace(/^\/+/, "").includes(effectiveQuery)
+      )
     );
   });
 }

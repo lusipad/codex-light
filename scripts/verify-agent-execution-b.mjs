@@ -173,10 +173,18 @@ for (const branch of ["first-resume", "history-fallback", "identity-change"]) {
     reviewResultsRef: { current: { getRuns: () => [], hydrate() {} } },
     turnLifecycleRef: { current: 0 }, threadHistoryBufferRef: { current: { begin() {}, release: () => [] } },
     finishedTurnIdsRef: { current: new Set() }, earlierRequestRef: { current: false }, followTimelineRef: { current: false }, prependScrollRef: { current: null },
+    terminalStdinBuffersRef: { current: new Map() },
+    knownSubagentRowMetaRef: { current: new Map() },
+    childThreadsStoreRef: { current: {} },
+    extractSubagentParentId: () => null,
+    isSubagentThread: () => false,
+    upsertSubagentThreadMetadata: prev => prev,
+    resolveSubagentDisplayName: () => "子智能体",
+    resolveSubagentRole: () => null,
     normalizeTurnsFromList: () => [], normalizeTurnsFromThread: () => [], workspacesRef: { current: [] },
     listThreadAttachments: async () => [], mergeAttachmentItems: () => [], goalGet: async () => null,
   });
-  for (const name of ["LoadingEarlierTurns", "LoadingThread", "HistoryError", "ThreadUsage", "ActiveThreadStatus", "PlanSteps", "TurnDiffFiles", "TurnsCursor", "HasMoreTurns", "WorkbenchChatSession"]) context[`set${name}`] = () => {};
+  for (const name of ["LoadingEarlierTurns", "LoadingThread", "HistoryError", "ThreadUsage", "ActiveThreadStatus", "PlanSteps", "TurnDiffFiles", "TurnsCursor", "HasMoreTurns", "WorkbenchChatSession", "PendingPlanConfirmation", "ShowScrollToBottom", "ActiveThreadSubagentParentId", "ActiveThreadSubagentRecord", "ChildThreadsStore", "ThreadGenerateMemories"]) context[`set${name}`] = () => {};
   let finish, resumes = 0;
   context.callAppServer = async (method, params) => {
     view.calls.push([method, plain(params)]);

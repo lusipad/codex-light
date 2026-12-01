@@ -17,9 +17,9 @@ import { baseNameFsPath, getMetadata, joinFsPath } from "../fsClient";
 import { createFuzzyFileSearch } from "../fuzzyFileSearch";
 import { createChatSearchMatcher, type ChatMatchRange } from "../chatSearchMatch";
 import { MainViewRoute, ProjectScriptCommands, SettingsSectionSlug, SkillInfoItem, ThreadSummary } from "../types";
-import { SLASH_COMMANDS } from "../slashCommands";
+import { getVisibleSlashCommands } from "../slashCommands";
 import { SearchFolderDialog } from "./SearchFolderDialog";
-import type { SlashCommand } from "../slashCommands";
+import type { SlashCommand, SlashCommandContext } from "../slashCommands";
 
 export interface QuickSearchModalProps {
   open: boolean;
@@ -49,7 +49,10 @@ export interface QuickSearchModalProps {
   onStartNewChat: () => void;
   onOpenFolder?: () => void;
   onTriggerCommand: (cmd: string) => void;
+  onCopyLastCodeBlock?: () => void;
   onSelectSlashCommand: (command: SlashCommand) => void;
+  onOpenSlashSubmenu?: (command: SlashCommand) => void;
+  slashContext?: SlashCommandContext;
 }
 
 interface SearchResultItem {
@@ -61,6 +64,8 @@ interface SearchResultItem {
   subtitleRanges?: ChatMatchRange[];
   shortcut?: string;
   rightLabel?: string;
+  disabled?: boolean;
+  disabledReason?: string;
   icon: React.ReactNode;
   onSelect: () => void;
 }
@@ -329,7 +334,10 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
   onStartNewChat,
   onOpenFolder,
   onTriggerCommand,
+  onCopyLastCodeBlock,
   onSelectSlashCommand,
+  onOpenSlashSubmenu,
+  slashContext,
 }) => {
   const [rootSubTab, setRootSubTab] = useState<"all" | "actions" | "space">("all");
   const [modeOverride, setModeOverride] = useState<{
@@ -683,15 +691,20 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
       return results;
     }
 
-    // ── 0. 斜杠命令索引 (Slash commands) ──
+    // ── 0. 斜杠命令索引 (Slash commands — B14: context-gated, disabled-safe, submenu-aware) ──
     const isSlashOnly = q.startsWith("/");
-    const matchingSlashCommands = SLASH_COMMANDS.filter((cmd) => {
+    const visibleSlashCommands = getVisibleSlashCommands(slashContext);
+    const matchingSlashCommands = visibleSlashCommands.filter((cmd) => {
       if (!q) return false;
       const cleanQ = q.startsWith("/") ? q.slice(1) : q;
+      if (!cleanQ) return true;
+      const aliases = cmd.aliases ?? [];
       return (
         cmd.command.toLowerCase().includes(q) ||
+        cmd.id.toLowerCase().includes(cleanQ) ||
         cmd.title.toLowerCase().includes(cleanQ) ||
-        cmd.description.toLowerCase().includes(cleanQ)
+        cmd.description.toLowerCase().includes(cleanQ) ||
+        aliases.some((alias) => alias.toLowerCase().replace(/^\/+/, "").includes(cleanQ))
       );
     });
     const slashItems: SearchResultItem[] = matchingSlashCommands.map((cmd) => ({
@@ -699,11 +712,24 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
       category: "action",
       section: "斜杠命令",
       title: `${cmd.command} ${cmd.title}`,
-      subtitle: cmd.description,
-      rightLabel: cmd.kind === "action" ? "动作" : "指令",
+      subtitle: cmd.disabled && cmd.disabledReason ? cmd.disabledReason : cmd.description,
+      rightLabel: cmd.disabled
+        ? "不可用"
+        : cmd.hasSubmenu
+          ? "子菜单"
+          : cmd.kind === "action"
+            ? "动作"
+            : "指令",
+      disabled: Boolean(cmd.disabled),
+      disabledReason: cmd.disabledReason,
       icon: <Command size={14} />,
       onSelect: () => {
-        onSelectSlashCommand(cmd);
+        if (cmd.disabled) return;
+        if (cmd.hasSubmenu && onOpenSlashSubmenu) {
+          onOpenSlashSubmenu(cmd);
+        } else {
+          onSelectSlashCommand(cmd);
+        }
         onClose();
       },
     }));
@@ -726,6 +752,22 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
           onClose();
         },
       },
+      ...(typeof onCopyLastCodeBlock === "function"
+        ? [
+            {
+              id: "act-copy-last-code-block",
+              category: "action" as const,
+              section: "快捷操作",
+              title: "复制最后一个代码块",
+              subtitle: "复制当前对话中最后一段代码块",
+              icon: <Command size={14} />,
+              onSelect: () => {
+                onCopyLastCodeBlock();
+                onClose();
+              },
+            },
+          ]
+        : []),
       {
         id: "act-run-dev",
         category: "action",
@@ -1156,7 +1198,10 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
     pathLookup,
     onStartNewChat,
     onTriggerCommand,
+    onCopyLastCodeBlock,
     onSelectSlashCommand,
+    onOpenSlashSubmenu,
+    slashContext,
     onNavigateSettings,
     onNavigateRoute,
     onSelectThread,
@@ -1292,7 +1337,7 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
       }
     } else if (e.key === "Enter") {
       e.preventDefault();
-      if (items[selectedIndex]) {
+      if (items[selectedIndex] && !items[selectedIndex].disabled) {
         items[selectedIndex].onSelect();
       }
     } else if (e.key === "Escape") {
@@ -1512,12 +1557,19 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
                     id={`quick-search-option-${index}`}
                     role="option"
                     aria-selected={index === effectiveSelectedIndex}
+                    aria-disabled={item.disabled || undefined}
+                    title={item.disabledReason || undefined}
                     className={`quick-search-row${chatRow ? " quick-search-chat-row" : ""} ${
                       index === effectiveSelectedIndex ? "active" : ""
-                    }`}
+                    }${item.disabled ? " disabled" : ""}`}
+                    style={item.disabled ? { opacity: 0.48, cursor: "not-allowed" } : undefined}
                     data-search-index={index}
-                    onClick={item.onSelect}
-                    onMouseEnter={() => selectResult(index)}
+                    onClick={() => {
+                      if (!item.disabled) item.onSelect();
+                    }}
+                    onMouseEnter={() => {
+                      if (!item.disabled) selectResult(index);
+                    }}
                   >
                     <div className="quick-search-row-icon">{item.icon}</div>
                     <div className="quick-search-row-content">

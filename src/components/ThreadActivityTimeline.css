@@ -2,20 +2,20 @@
    Matches .summary-fnAD_7, .indented-NdDHUk.steps-SF26rj, and .stack-eQ550z tokens. */
 
 .thread-activity-timeline {
-  --timeline-summary-color: rgba(255, 255, 255, 0.52);
+  --timeline-summary-color: rgba(255, 255, 255, 0.5);
   --timeline-summary-hover: var(--text-primary, #ffffff);
   --timeline-rail-color: var(--border-default, rgba(255, 255, 255, 0.1));
   --timeline-accent: var(--accent-blue, #3a83f7);
 
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
   min-width: 0;
   width: 100%;
 }
 
 [data-theme="light"] .thread-activity-timeline {
-  --timeline-summary-color: rgba(26, 28, 31, 0.52);
+  --timeline-summary-color: rgba(26, 28, 31, 0.5);
   --timeline-summary-hover: var(--text-primary, #1a1c1f);
   --timeline-rail-color: var(--border-default, rgba(26, 28, 31, 0.118));
   --timeline-accent: var(--accent-blue, #0285ff);
@@ -33,29 +33,54 @@
   margin: 0;
 }
 
-/* Borderless single-line disclosure trigger (turn-level `用时 {time} ▸` & group summary) */
+/* Borderless single-line disclosure trigger (turn-level `用时 12s ▸` & group summary) */
 .thread-turn-disclosure-btn,
 .activity-group-trigger {
   display: inline-flex;
   align-items: center;
   align-self: flex-start;
-  gap: 5px;
+  gap: 4px;
   max-width: 100%;
-  min-height: 24px;
-  padding: 2px 0;
+  min-height: 21px;
+  padding: 0;
   margin: 0;
   background: transparent;
   border: 0;
-  border-radius: 4px;
+  border-radius: 8px;
   color: var(--timeline-summary-color);
   font-family: var(--font-sans);
-  font-size: var(--text-sm, 13px);
+  font-size: calc(14px * var(--font-ui-scale, 1));
   font-weight: 430;
-  line-height: 1.45;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
   text-align: start;
   cursor: pointer;
   user-select: none;
   transition: color 120ms ease;
+}
+
+.activity-group-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  margin-inline-end: 2px;
+  color: currentColor;
+  opacity: 0.78;
+}
+
+.thread-turn-stopped-status {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  min-height: 21px;
+  color: var(--timeline-summary-color);
+  font-family: var(--font-sans);
+  font-size: calc(14px * var(--font-ui-scale, 1));
+  font-weight: 430;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+  user-select: none;
 }
 
 .thread-turn-disclosure-btn:hover,

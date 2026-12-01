@@ -71,6 +71,12 @@ function createReactHarness() {
       if (!(idx in store)) store[idx] = `rid-${++idSeq}`;
       return store[idx];
     },
+    useRef(initial) {
+      const store = instanceHooks.get(currentPath);
+      const idx = hookCursor++;
+      if (!(idx in store)) store[idx] = { current: initial };
+      return store[idx];
+    },
     useState(initial) {
       const store = instanceHooks.get(currentPath);
       const idx = hookCursor++;
@@ -475,15 +481,15 @@ const {
   partitionTurnTimeline,
 } = pureTimeline;
 
-// Duration formatting (zh-CN)
+// Duration formatting (Official 26.1120 compact elapsed format: `12s`, `1m 15s`)
 assert.equal(formatWorkedDuration(null), null);
 assert.equal(formatWorkedDuration(0), null);
-assert.equal(formatWorkedDuration(450), "1 秒");
-assert.equal(formatWorkedDuration(8400), "8 秒");
-assert.equal(formatWorkedDuration(60_000), "1 分钟");
-assert.equal(formatWorkedDuration(72_000), "1 分 12 秒");
-assert.equal(formatWorkedDuration(3_600_000), "1 小时");
-assert.equal(formatWorkedDuration(3_665_000), "1 小时 1 分 5 秒");
+assert.equal(formatWorkedDuration(450), "1s");
+assert.equal(formatWorkedDuration(8400), "8s");
+assert.equal(formatWorkedDuration(60_000), "1m");
+assert.equal(formatWorkedDuration(72_000), "1m 12s");
+assert.equal(formatWorkedDuration(3_600_000), "1h");
+assert.equal(formatWorkedDuration(3_665_000), "1h 1m 5s");
 
 // Assistant turn status labels (pure zh-CN, no bilingual parentheses)
 assert.deepEqual({ ...formatTurnStatusLabel("running", true) }, { text: "处理中", tone: "running" });
@@ -653,11 +659,11 @@ function mountTimeline(turn, extraProps = {}) {
   const mounted = mountTimeline(turn);
   let tree = mounted.render();
 
-  // Default collapsed: 1 turn disclosure `用时 8 秒`, 0 rendered CommandExecutionCard, final answer visible
+  // Default collapsed: 1 turn disclosure `用时 8s`, 0 rendered CommandExecutionCard, final answer visible
   const turnBtn = allNodes(tree).find((n) => Object.hasOwn(n.props ?? {}, "data-turn-disclosure-button"));
   assert.ok(turnBtn, "A-AC1: completed turn renders data-turn-disclosure-button");
   assert.equal(turnBtn.props["aria-expanded"], false, "A-AC1: completed turn collapses by default");
-  assert.equal(textOf(turnBtn), "用时 8 秒", "A-AC1: displays official `用时 {time}` wording");
+  assert.equal(textOf(turnBtn), "用时 8s", "A-AC1: displays official compact `用时 {time}` wording");
   assert.equal(
     allNodes(tree).filter((n) => hasClass(n, "command-exec-card")).length,
     0,
@@ -797,6 +803,23 @@ function mountTimeline(turn, extraProps = {}) {
   assert.equal(textOf(groupBtn), "运行了命令");
 }
 
+// Plan-only pre-final turn must NOT collapse under `用时` disclosure (Official 26.1120 lAsD)
+{
+  const turn = {
+    id: "turn-plan-persistent",
+    status: "completed",
+    durationMs: 3000,
+    items: [
+      { id: "p1", type: "plan", text: "1. 核对布局" },
+      { id: "m-plan", type: "agentMessage", text: "计划已生成。" },
+    ],
+  };
+  const part = partitionTurnTimeline(turn);
+  assert.equal(part.shouldAllowCollapse, false, "plan item alone must not create turn disclosure");
+  assert.equal(part.collapsedUnits.length, 0);
+  assert.equal(part.visibleUnits.length, 2);
+}
+
 // Interrupted turn keeps shouldAllowCollapse = false (Official SISf) while grouping commands cleanly
 {
   const turn = {
@@ -807,6 +830,7 @@ function mountTimeline(turn, extraProps = {}) {
   };
   const part = partitionTurnTimeline(turn);
   assert.equal(part.shouldAllowCollapse, false, "cancelled/interrupted turn does not auto-collapse");
+  assert.equal(part.stoppedLabel, "你已停止，已用时 4s", "interrupted turn displays Official userStoppedAfter label");
   assert.equal(part.visibleUnits.length, 2);
   assert.equal(part.visibleUnits[0].kind, "activity-group");
 }

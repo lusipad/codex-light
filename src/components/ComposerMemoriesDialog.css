@@ -1,0 +1,203 @@
+/* Official Codex App 26.1120.6357.0 `/memories` Dialog (`993845`) */
+
+.composer-memories-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 420;
+  background: rgba(0, 0, 0, 0.45);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+
+.composer-memories-dialog {
+  width: min(460px, 94vw);
+  border-radius: 16px;
+  background: #2b2b2b;
+  color: var(--text-primary);
+  box-shadow:
+    0 0 0 1px rgba(255, 255, 255, 0.10),
+    0 18px 42px -8px rgba(0, 0, 0, 0.55);
+  padding: 18px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+[data-theme="light"] .composer-memories-dialog {
+  background: #ffffff;
+  box-shadow:
+    0 0 0 1px rgba(0, 0, 0, 0.08),
+    0 18px 42px -8px rgba(0, 0, 0, 0.16);
+}
+
+.composer-memories-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.composer-memories-title-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.composer-memories-title {
+  margin: 0;
+  font-size: calc(16px * var(--font-ui-scale, 1));
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.composer-memories-subtitle {
+  margin: 0;
+  font-size: calc(13px * var(--font-ui-scale, 1));
+  color: var(--text-secondary);
+}
+
+.composer-memories-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.composer-memories-close:hover {
+  background: var(--bg-pill);
+  color: var(--text-primary);
+}
+
+.composer-memories-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.composer-memories-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.04);
+}
+
+[data-theme="light"] .composer-memories-item {
+  background: rgba(26, 28, 31, 0.04);
+}
+
+.composer-memories-item-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.composer-memories-item-label {
+  font-size: calc(13.5px * var(--font-ui-scale, 1));
+  font-weight: 500;
+  color: var(--text-primary);
+}
+
+.composer-memories-item-desc {
+  font-size: calc(12px * var(--font-ui-scale, 1));
+  line-height: 1.4;
+  color: var(--text-tertiary);
+}
+
+.composer-memories-switch {
+  position: relative;
+  width: 38px;
+  height: 22px;
+  border: 0;
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.20);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 0.15s ease;
+  padding: 0;
+}
+
+[data-theme="light"] .composer-memories-switch {
+  background: rgba(26, 28, 31, 0.22);
+}
+
+.composer-memories-switch[aria-checked="true"] {
+  background: var(--accent-blue, #3a83f7);
+}
+
+.composer-memories-switch:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.composer-memories-switch-thumb {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 18px;
+  height: 18px;
+  border-radius: 9999px;
+  background: #ffffff;
+  transition: transform 0.15s ease;
+}
+
+.composer-memories-switch[aria-checked="true"] .composer-memories-switch-thumb {
+  transform: translateX(16px);
+}
+
+.composer-memories-error {
+  font-size: calc(12px * var(--font-ui-scale, 1));
+  color: var(--accent-red, #ef4444);
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: rgba(239, 68, 68, 0.10);
+}
+
+.composer-memories-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.composer-memories-btn {
+  height: 32px;
+  padding: 0 14px;
+  border-radius: 9999px;
+  font: inherit;
+  font-size: calc(13px * var(--font-ui-scale, 1));
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.composer-memories-btn.secondary {
+  border: 1px solid var(--border-default);
+  background: transparent;
+  color: var(--text-primary);
+}
+
+.composer-memories-btn.secondary:hover:not(:disabled) {
+  background: var(--bg-pill);
+}
+
+.composer-memories-btn.primary {
+  border: 0;
+  background: var(--composer-action-bg, #ffffff);
+  color: var(--composer-action-fg, #0d0d0d);
+}
+
+.composer-memories-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}

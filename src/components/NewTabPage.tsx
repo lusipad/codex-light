@@ -3,7 +3,7 @@ import {
   DiffIcon,
   FolderIcon,
   GlobeIcon,
-  MessagePlusIcon,
+  SideChatBubbleIcon,
   TerminalIcon,
 } from "./Icons";
 import { shortcutById } from "../shortcuts";
@@ -21,6 +21,8 @@ export interface NewTabPageProps {
   onOpenTerminal: () => void;
   onOpenFiles: () => void;
   onOpenSideChat?: () => void;
+  canOpenSideChat?: boolean;
+  sideChatDisabledReason?: string;
   onNavigateUrl: (url: string) => void;
   onClose: () => void;
   onNotify: (message: string) => void;
@@ -33,13 +35,26 @@ export const NewTabPage: React.FC<NewTabPageProps> = ({
   onOpenTerminal,
   onOpenFiles,
   onOpenSideChat,
+  canOpenSideChat = true,
+  sideChatDisabledReason,
   onNavigateUrl,
   onClose,
   onNotify,
   recentTabs = [],
   onSelectRecent,
 }) => {
+  const sideChatEnabled = Boolean(onOpenSideChat) && canOpenSideChat;
+  const resolvedSideChatDisabledReason = sideChatEnabled
+    ? ""
+    : sideChatDisabledReason || "此处无法使用侧边聊天";
   const tools = [
+    {
+      title: "侧边聊天",
+      icon: <SideChatBubbleIcon size={16} />,
+      onClick: sideChatEnabled ? onOpenSideChat : undefined,
+      shortcut: shortcutById("open-side-chat")?.keys || "Ctrl+Alt+S",
+      disabledReason: resolvedSideChatDisabledReason,
+    },
     {
       title: "变更",
       icon: <DiffIcon size={16} />,
@@ -60,13 +75,6 @@ export const NewTabPage: React.FC<NewTabPageProps> = ({
       onClick: onOpenFiles,
       shortcut: shortcutById("file-search")?.keys,
       disabledReason: "",
-    },
-    {
-      title: "侧边聊天",
-      icon: <MessagePlusIcon size={16} />,
-      onClick: onOpenSideChat,
-      shortcut: onOpenSideChat ? shortcutById("open-side-chat")?.keys : undefined,
-      disabledReason: onOpenSideChat ? "" : "独立侧边聊天将在后续阶段提供",
     },
   ];
 

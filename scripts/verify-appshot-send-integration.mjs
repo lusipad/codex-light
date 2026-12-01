@@ -91,31 +91,55 @@ for (const mode of ["start", "steer", "queue"]) {
     { type: "image", url: inline.imageDataUrl }, { type: "image", url: shot.context.imageDataUrl }];
   const restored = historyModule.restoreAppshotHistory({ type: "userMessage", content: input });
   assert.equal(restored.uncertain, false);
+  const protocolModule = {}, outputActionsModule = {};
+  vm.runInNewContext(ts.transpileModule(fs.readFileSync("src/protocol.ts", "utf8"), { compilerOptions }).outputText, { exports: protocolModule });
+  vm.runInNewContext(ts.transpileModule(fs.readFileSync("src/threadOutputActions.ts", "utf8"), { compilerOptions }).outputText, {
+    exports: outputActionsModule, require: name => name === "./protocol" ? protocolModule : assert.fail(name),
+  });
   let edit;
   function visit(node) {
-    if (ts.isJsxOpeningElement(node) && node.attributes.properties.some(property => ts.isJsxAttribute(property) && property.name.getText(source) === "title" && property.initializer?.text === "重新填入输入框编辑")) {
-      edit = node.attributes.properties.find(property => ts.isJsxAttribute(property) && property.name.getText(source) === "onClick").initializer.expression;
+    if (ts.isJsxSelfClosingElement(node) && node.tagName.getText(source) === "UserMessageBubble") {
+      const prop = node.attributes.properties.find(property => ts.isJsxAttribute(property) && property.name.getText(source) === "onCommitEdit");
+      if (prop?.initializer?.expression) edit = prop.initializer.expression;
     }
     ts.forEachChild(node, visit);
   }
   visit(source); assert.ok(edit, "production edit-message handler exists");
-  const state = {};
-  let serial = 0;
-  vm.runInNewContext(ts.transpileModule(`(${edit.getText(source)})`, { compilerOptions }).outputText, {
-    userText: restored.text, userAppshots: restored.appshots, userImages: restored.nonAppshotImageUrls,
-    appshotScope: "fixture-account:thread:thread-a", crypto: { randomUUID: () => `restored-${++serial}` },
-    setPromptInput: value => { state.prompt = value; },
-    retireAppshotCapture: scope => { state.retiredScope = scope; },
-    setScopedAppshots: (_scope, value) => { state.appshots = value; },
-    setAttachedFiles: value => { state.files = value; },
-    createAttachedFileItem() { assert.fail("an inline URI must never be turned into a local file"); },
-    composerTextareaRef: { current: { focus() {} } }, showAppToast() {},
-  })();
-  const view = mountProjectContext({ threadId: "thread-a" });
-  Object.assign(view.context, { promptInput: state.prompt, attachedFiles: state.files, appshots: state.appshots });
-  await view.send();
-  const sent = view.calls.find(([method]) => method === "turn/start");
-  assert.deepEqual(sent[1].input, input, "actual history → edit handler → sender retains ordinary image, Appshot image, AX and visible prompt");
+  const sampleTurn = { id: "turn-1", items: [{ type: "userMessage", content: input }] };
+  const rpcCalls = [];
+  let streamingStarted = false;
+  const editContext = {
+    activeThreadIdRef: { current: "thread-a" },
+    threadsRef: { current: [{ id: "thread-a" }] },
+    turnsCursorRef: { current: null },
+    turnsRef: { current: [sampleTurn] },
+    isStreaming: false,
+    activeThreadObj: { cwd: "D:/workspace" },
+    activeWorkspace: null,
+    restoreAppshotHistory: historyModule.restoreAppshotHistory,
+    buildAppshotPrompt: exports.buildAppshotPrompt,
+    editUserMessageTurn: outputActionsModule.editUserMessageTurn,
+    setPendingPlanConfirmation() {},
+    setTurns() {},
+    setIsStreaming(value) { streamingStarted = value; },
+    showAppToast() {},
+    callAppServer: async (method, params) => {
+      rpcCalls.push([method, plain(params)]);
+      return method === "thread/rollback" ? { thread: { id: "thread-a" } } : { turn: { id: "rewritten-turn" } };
+    },
+  };
+  const handleEditUserMessageTurn = callback("handleEditUserMessageTurn", editContext);
+  await vm.runInNewContext(ts.transpileModule(`(${edit.getText(source)})`, { compilerOptions }).outputText, {
+    turn: sampleTurn,
+    handleEditUserMessageTurn,
+  })(restored.text);
+  assert.equal(streamingStarted, true, "inline edit enters streaming state after turn/start");
+  assert.equal(rpcCalls[0][0], "thread/rollback", "inline edit rolls back the target turn before resubmitting");
+  const sent = rpcCalls.find(([method]) => method === "turn/start");
+  assert.ok(sent, "inline edit submits turn/start");
+  assert.equal(sent[1].input[0].type, "text");
+  assert.equal(sent[1].input[0].text, input[0].text, "actual history → inline edit handler → sender retains escaped Appshot AX context and visible prompt");
+  assert.deepEqual(sent[1].input.slice(1), input.slice(1), "actual history → inline edit handler → sender retains ordinary image and Appshot image without inventing local files");
 }
 
 for (const scenario of ["failure", "unknown", "added", "account-changed"]) {

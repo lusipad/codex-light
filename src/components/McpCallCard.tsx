@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import type { TurnItem } from "../types";
 import { CloseIcon, SparklesIcon } from "./Icons";
 import "./McpCallCard.css";
+import "./OutputActivityCards.css";
 
 function createdScheduleId(item: TurnItem): string | null {
   const result = item.result;
@@ -16,6 +17,24 @@ function createdScheduleId(item: TurnItem): string | null {
   } catch {
     return null;
   }
+}
+
+function renderChevronRightSvg() {
+  return (
+    <svg
+      width={12}
+      height={12}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <polyline points="9 18 15 12 9 6" />
+    </svg>
+  );
 }
 
 export const McpCallCard: React.FC<{
@@ -84,39 +103,53 @@ export const McpCallCard: React.FC<{
     if (running && !failed) return <div className="scheduled-task-progress" role="status">正在创建计划任务</div>;
   }
 
-  return <div className="mcp-call-card">
-    <div className="mcp-call-header">
-      <SparklesIcon size={13} />
-      <span className="mcp-call-tool">{server ? `${server} · ` : ""}{tool}</span>
-      <span className={`mcp-call-status status-${failed ? "failed" : item.status || "completed"}`}>
-        {failed ? "失败" : running ? "调用中…" : item.status === "completed" || !item.status ? "完成" : item.status}
-      </span>
-      <button ref={triggerRef} type="button" className="mcp-raw-trigger"
-        title="显示原始工具调用输出" aria-label="显示原始工具调用输出"
-        onClick={() => setRawOpen(true)}>{"{}"}</button>
-    </div>
-    {running && item.progressMessage && <div className="mcp-call-progress">{item.progressMessage}</div>}
-    {failed ? errorText && <div className="mcp-call-error">{errorText}</div> : <>
-      {typeof result === "string" && result && <pre className="mcp-call-result">{result}</pre>}
-      {blocks.map((block: any, index: number) => {
-        if (block?.type === "text") return <section key={index} className="mcp-text-block">
-          <div>纯文本</div><pre className="mcp-call-result">{block.text}</pre>
-        </section>;
-        if (block?.type === "image") return <img key={index} className="mcp-result-image"
-          src={`data:${block.mimeType};base64,${block.data}`} alt="工具返回的图片" />;
-        if (block?.type === "audio") return <audio key={index} controls preload="metadata"
-          src={`data:${block.mimeType};base64,${block.data}`} />;
-        if (block?.type === "resource_link") return <div key={index}>已读取 {block.title ?? block.name ?? block.uri}</div>;
-        if ((block?.type === "resource" || block?.type === "embedded_resource") && block.resource) return <section key={index}>
-          <div>URI {block.resource.uri}</div>
-          {block.resource.mimeType && <div>MIME type {block.resource.mimeType}</div>}
-          <pre className="mcp-call-result">{block.resource.text ?? block.resource.blob ?? ""}</pre>
-        </section>;
-        return <pre key={index} className="mcp-call-result">{JSON.stringify(block, null, 2)}</pre>;
-      })}
-      {structured != null && <pre className="mcp-call-result">{JSON.stringify(structured, null, 2)}</pre>}
-      {!running && !hasContent && <p className="mcp-no-result">工具未返回任何内容</p>}
-    </>}
+  return <div className="mcp-call-card" data-mcp-status={failed ? "failed" : running ? "inProgress" : "completed"}>
+    <details className="mcp-call-disclosure" open={failed || running ? true : undefined}>
+      <summary className="mcp-call-header">
+        <SparklesIcon size={13} />
+        <span className={`mcp-call-tool${running ? " activity-shimmer" : ""}`}>
+          {running ? "正在调用 " : "已调用 "}
+          {server ? `${server} · ` : ""}{tool}
+        </span>
+        <span className={`mcp-call-status status-${failed ? "failed" : item.status || "completed"}`}>
+          {failed ? "失败" : running ? "调用中…" : item.status === "completed" || !item.status ? "完成" : item.status}
+        </span>
+        <span className="mcp-call-chevron" aria-hidden="true">
+          {renderChevronRightSvg()}
+        </span>
+        <button ref={triggerRef} type="button" className="mcp-raw-trigger"
+          title="显示原始工具调用输出" aria-label="显示原始工具调用输出"
+          onClick={(event) => {
+            event?.preventDefault?.();
+            event?.stopPropagation?.();
+            setRawOpen(true);
+          }}>{"{}"}</button>
+      </summary>
+      <div className="mcp-call-body">
+        {running && item.progressMessage && <div className="mcp-call-progress">{item.progressMessage}</div>}
+        {failed ? errorText && <div className="mcp-call-error">{errorText}</div> : <>
+          {typeof result === "string" && result && <pre className="mcp-call-result">{result}</pre>}
+          {blocks.map((block: any, index: number) => {
+            if (block?.type === "text") return <section key={index} className="mcp-text-block">
+              <div>纯文本</div><pre className="mcp-call-result">{block.text}</pre>
+            </section>;
+            if (block?.type === "image") return <img key={index} className="mcp-result-image"
+              src={`data:${block.mimeType};base64,${block.data}`} alt="工具返回的图片" />;
+            if (block?.type === "audio") return <audio key={index} controls preload="metadata"
+              src={`data:${block.mimeType};base64,${block.data}`} />;
+            if (block?.type === "resource_link") return <div key={index}>已读取 {block.title ?? block.name ?? block.uri}</div>;
+            if ((block?.type === "resource" || block?.type === "embedded_resource") && block.resource) return <section key={index}>
+              <div>URI {block.resource.uri}</div>
+              {block.resource.mimeType && <div>MIME 类型 {block.resource.mimeType}</div>}
+              <pre className="mcp-call-result">{block.resource.text ?? block.resource.blob ?? ""}</pre>
+            </section>;
+            return <pre key={index} className="mcp-call-result">{JSON.stringify(block, null, 2)}</pre>;
+          })}
+          {structured != null && <pre className="mcp-call-result">{JSON.stringify(structured, null, 2)}</pre>}
+          {!running && !hasContent && <p className="mcp-no-result">工具未返回任何内容</p>}
+        </>}
+      </div>
+    </details>
     {rawOpen && <dialog ref={dialogRef} className="mcp-raw-dialog" aria-label={`原始 ${server}.${tool} 工具调用输出`}
       onCancel={(event) => { event.preventDefault(); setRawOpen(false); }}
       onKeyDown={(event) => {

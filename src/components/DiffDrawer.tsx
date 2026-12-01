@@ -4,7 +4,16 @@ import { MarkdownView } from "./MarkdownView";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { copyTextToClipboard } from "../clipboard";
+import { highlightCodeLines } from "../codeSyntaxHighlight";
+import type { ComposerDiffCommentAttachment } from "../composerInputSerialization";
 import { isTauriRuntime, tauriInvoke, tauriListen } from "../bridge";
+
+function inferCodeLanguageFromPath(filePath: string): string {
+  const base = (filePath.split(/[\\/]/).pop() || "").toLowerCase();
+  if (base === "dockerfile") return "dockerfile";
+  const dot = base.lastIndexOf(".");
+  return dot > 0 ? base.slice(dot + 1) : "text";
+}
 import { generateGitMessage, type GitGenerationMode } from "../gitMessageGeneration";
 import { saveFileEditorSnapshot } from "../fileEditorSave";
 import { FileDiscardDialog } from "./FileDiscardDialog";
@@ -13,6 +22,7 @@ import {
   FilePreviewResult,
   GitCommitInfo,
   GitStatusInfo,
+  PendingServerRequest,
   TurnData,
   WorkspaceFileHit,
 } from "../types";
@@ -32,6 +42,7 @@ import {
   type FsUnwatch,
 } from "../fsClient";
 import {
+  ArchiveIcon,
   CheckIcon,
   ChevronDownIcon,
   ChevronRightIcon,
@@ -45,9 +56,12 @@ import {
   FullscreenIcon,
   GitBranchIcon,
   GlobeIcon,
+  PencilIcon,
   PlusIcon,
   RefreshIcon,
   SearchIcon,
+  SideChatBubbleIcon,
+  SideChatUnreadBadgeIcon,
   SparklesIcon,
   SplitViewIcon,
   TrashIcon,
@@ -55,7 +69,26 @@ import {
 } from "./Icons";
 import { NewTabPage } from "./NewTabPage";
 import { BrowserToolbar } from "./BrowserToolbar";
-import { SideChatPanel } from "./SideChatPanel";
+import { SideChatPanel, type SideChatSendPayload } from "./SideChatPanel";
+import { SideChatCloseConfirmModal } from "./SideChatCloseConfirmModal";
+import {
+  deriveSideChatTabTitle,
+  nextSideChatIndex,
+  readSkipSideChatCloseConfirmation,
+  shouldConfirmSideChatClose,
+  sideChatLoadingTabId,
+  type SideChatTabRecord,
+} from "../sideChatProtocol";
+import type { SelectedTextAttachment } from "../selectedTextSerialization";
+import type { RequestResponseState } from "../approvalRequests";
+import {
+  isClosedSubagentThread,
+  type SubagentRow,
+  type SubagentThreadRecord,
+} from "../subagents";
+import { SubagentAvatar } from "./SubagentAvatar";
+import type { SubagentLookupMap } from "./SubagentActivityItems";
+import { BackgroundAgentTranscriptView, SubagentsPanel } from "./SubagentsPanel";
 import "./FileExplorer.css";
 import "./DiffDrawer.css";
 import "./DiffDrawerWorkspace.css";
@@ -155,9 +188,40 @@ function WorkspaceDirectoryEntry({ item, depth, refreshToken, renderRow, reveal 
   </React.Fragment>;
 }
 
+function SubagentsTabIcon() {
+  return (
+    <svg
+      width={13}
+      height={13}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.9"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <circle cx="12" cy="5.5" r="2.5" />
+      <circle cx="6.5" cy="18" r="2.5" />
+      <circle cx="17.5" cy="18" r="2.5" />
+      <path d="M12 8v3.5M12 11.5 7.8 15.8M12 11.5l4.2 4.3" />
+    </svg>
+  );
+}
+
+export function backgroundAgentTabId(conversationId: string): string {
+  return `bg-agent:${conversationId}`;
+}
+
+export interface BackgroundAgentTabRecord {
+  tabId?: string;
+  conversationId: string;
+  displayName?: string | null;
+}
+
 export interface WorkbenchTabItem {
   id: string;
-  kind: "newTab" | "changes" | "files" | "summary" | "browser" | "sideChat";
+  kind: "newTab" | "changes" | "files" | "summary" | "browser" | "sideChat" | "subagents" | "backgroundAgent";
   title: string;
   icon: React.ReactNode;
   url?: string;
@@ -169,6 +233,8 @@ export interface WorkbenchTabItem {
   browserError?: string | null;
   closable?: boolean;
   badge?: number;
+  sideChatRecord?: SideChatTabRecord;
+  backgroundAgentId?: string;
 }
 
 export interface DiffDrawerProps {
@@ -188,21 +254,78 @@ export interface DiffDrawerProps {
   selectedPreviewFile?: string | null;
   previewRequestId?: number;
   previewLine?: number;
+  previewLineRange?: { start: number; end?: number } | null;
   directoryReveal?: { cwd: string; root?: string; path: string } | null;
   onSelectPreviewFile?: (file: string | null) => void;
   onFilePreviewHandlerChange?: (handler: ((path: string) => Promise<boolean>) | null) => void;
   onFileAccess?: (workspace: string, path: string) => void;
   onSendReviewComment?: (commentPrompt: string) => void;
+  onAddCommentAttachment?: (comment: ComposerDiffCommentAttachment) => void;
   modelReviewComments?: ModelReviewComment[];
   selectedReviewFinding?: ModelReviewComment | null;
-  initialTab?: "newTab" | "changes" | "files" | "summary" | "browser" | "sideChat";
+  initialTab?:
+    | "newTab"
+    | "changes"
+    | "files"
+    | "summary"
+    | "browser"
+    | "sideChat"
+    | "subagents"
+    | "backgroundAgent";
   initialTabRequestKey?: number;
   initialSidePrompt?: string;
   reviewTarget?: { cwd: string; baseBranch: string | null; mergeBase: string | null } | null;
   onOpenTerminal?: () => void;
   onOpenSideChat?: () => void;
   onFocusMainChat?: () => void;
+  /** @deprecated Official 26.1120 has no insert-to-main button; kept temporarily optional until App.tsx Phase 2 cleanup. */
   onInsertToMainChat?: (content: string) => void;
+  /** Controlled multi-tab Side Chats for the active parent thread (Official 26.1120 Phase 2). */
+  sideChatTabs?: ReadonlyArray<SideChatTabRecord>;
+  activeSideChatTabId?: string | null;
+  sideChatFocusToken?: number;
+  canOpenSideChat?: boolean;
+  sideChatDisabledReason?: string;
+  sideChatModel?: string | null;
+  sideChatReasoningEffort?: string | null;
+  sideChatServiceTier?: string | null;
+  sideChatApprovalPolicy?: string | null;
+  sideChatSandbox?: string | null;
+  onSelectSideChatTab?: (tabId: string) => void;
+  onCloseSideChatTab?: (tabId: string, options?: { skipConfirmation?: boolean }) => void | Promise<void>;
+  onSendSideChatMessage?: (tabId: string, payload: SideChatSendPayload) => void | Promise<void>;
+  onInterruptSideChat?: (tabId: string) => void | Promise<void>;
+  onRetrySideChatOpen?: (tabId: string) => void | Promise<void>;
+  onRecreateSideChat?: (tabId: string) => void | Promise<void>;
+  onSideChatDraftChange?: (tabId: string, draft: string) => void;
+  onAddSideChatSelection?: (tabId: string, attachment: SelectedTextAttachment) => void;
+  onRemoveSideChatSelection?: (tabId: string, attachmentId: string) => void;
+  onRenameSideChatTab?: (tabId: string) => void;
+  onArchiveSideChatTab?: (tabId: string) => void;
+  onDeleteSideChatTab?: (tabId: string) => void;
+  onRespondSideChatApproval?: (tabId: string, id: any, result: any, generation: number) => void;
+  onRespondSideChatApprovalError?: (tabId: string, id: any, message: string, generation: number) => void;
+  onOpenSideChatFile?: (path: string, line?: number, endLine?: number) => void;
+  /** Official 26.1120 Subagents singleton panel & per-subagent closeable tabs (P14). */
+  subagents?: ReadonlyArray<SubagentRow>;
+  subagentRecords?: Record<string, SubagentThreadRecord>;
+  subagentLookup?: SubagentLookupMap;
+  subagentLoadingIds?: ReadonlySet<string> | ReadonlyArray<string>;
+  subagentPendingRequests?: PendingServerRequest[];
+  subagentResponseStates?: Record<string, RequestResponseState>;
+  selectedSubagentId?: string | null;
+  selectedSubagentDisplayName?: string | null;
+  onSelectSubagent?: (conversationId: string | null, displayName?: string | null) => void;
+  backgroundAgentTabs?: ReadonlyArray<BackgroundAgentTabRecord>;
+  activeBackgroundAgentId?: string | null;
+  backgroundAgentFocusToken?: number;
+  onOpenBackgroundAgentTab?: (conversationId: string, displayName?: string | null) => void;
+  onCloseBackgroundAgentTab?: (conversationId: string) => void;
+  onRespondSubagentRequest?: (id: any, result: any, generation: number) => void;
+  onRespondSubagentRequestError?: (id: any, message: string, generation: number) => void;
+  onSendSubagentMessage?: (threadId: string, text: string) => void | Promise<void>;
+  onInterruptSubagent?: (threadId: string) => void | Promise<void>;
+  onOpenSubagentInMainView?: (threadId: string) => void;
   shortcutRequest?: { id: string; requestId: number; cwd: string; wasOpen?: boolean };
   onShortcutHandled?: (requestId: number) => void;
 }
@@ -567,11 +690,13 @@ export const DiffDrawer: React.FC<DiffDrawerProps> = ({
   selectedPreviewFile,
   previewRequestId,
   previewLine,
+  previewLineRange,
   directoryReveal,
   onSelectPreviewFile,
   onFilePreviewHandlerChange,
   onFileAccess,
   onSendReviewComment,
+  onAddCommentAttachment,
   modelReviewComments = [],
   selectedReviewFinding,
   initialTab = "changes",
@@ -581,20 +706,86 @@ export const DiffDrawer: React.FC<DiffDrawerProps> = ({
   onOpenTerminal,
   onOpenSideChat,
   onFocusMainChat,
-  onInsertToMainChat,
+  sideChatTabs,
+  activeSideChatTabId,
+  sideChatFocusToken = 0,
+  canOpenSideChat = true,
+  sideChatDisabledReason,
+  sideChatModel,
+  sideChatReasoningEffort,
+  sideChatServiceTier,
+  sideChatApprovalPolicy,
+  sideChatSandbox,
+  onSelectSideChatTab,
+  onCloseSideChatTab,
+  onSendSideChatMessage,
+  onInterruptSideChat,
+  onRetrySideChatOpen,
+  onRecreateSideChat,
+  onSideChatDraftChange,
+  onAddSideChatSelection,
+  onRemoveSideChatSelection,
+  onRenameSideChatTab,
+  onArchiveSideChatTab,
+  onDeleteSideChatTab,
+  onRespondSideChatApproval,
+  onRespondSideChatApprovalError,
+  onOpenSideChatFile,
+  subagents,
+  subagentRecords,
+  subagentLookup,
+  subagentLoadingIds,
+  subagentPendingRequests,
+  subagentResponseStates,
+  selectedSubagentId,
+  selectedSubagentDisplayName,
+  onSelectSubagent,
+  backgroundAgentTabs,
+  activeBackgroundAgentId,
+  backgroundAgentFocusToken = 0,
+  onOpenBackgroundAgentTab,
+  onCloseBackgroundAgentTab,
+  onRespondSubagentRequest,
+  onRespondSubagentRequestError,
+  onSendSubagentMessage,
+  onInterruptSubagent,
+  onOpenSubagentInMainView,
   shortcutRequest,
   onShortcutHandled,
 }) => {
   const [isFullWidth, setIsFullWidth] = useState(false);
   const [fileTreeWidth, setFileTreeWidth] = useState(250);
   const [selectedTreePath, setSelectedTreePath] = useState<string | null>(null);
-  const [openTabs, setOpenTabs] = useState<WorkbenchTabItem[]>([
-    { id: "newTab", kind: "newTab", title: "新标签页", icon: <GlobeIcon size={13} />, closable: true },
-    { id: "changes", kind: "changes", title: "变更", icon: <DiffIcon size={13} />, closable: false },
-    { id: "files", kind: "files", title: "文件", icon: <FolderIcon size={13} />, closable: false },
-    { id: "summary", kind: "summary", title: "摘要", icon: <SparklesIcon size={13} />, closable: false },
-  ]);
-  const [activeTabId, setActiveTabId] = useState<string>(initialTab);
+  const [openTabs, setOpenTabs] = useState<WorkbenchTabItem[]>(() => {
+    const base: WorkbenchTabItem[] = [
+      { id: "newTab", kind: "newTab", title: "新标签页", icon: <GlobeIcon size={13} />, closable: true },
+      { id: "changes", kind: "changes", title: "变更", icon: <DiffIcon size={13} />, closable: false },
+      { id: "files", kind: "files", title: "文件", icon: <FolderIcon size={13} />, closable: false },
+      { id: "summary", kind: "summary", title: "摘要", icon: <SparklesIcon size={13} />, closable: false },
+    ];
+    if (initialTab === "subagents") {
+      base.push({
+        id: "subagents",
+        kind: "subagents",
+        title: "子智能体",
+        icon: <SubagentsTabIcon />,
+        closable: true,
+      });
+    }
+    return base;
+  });
+  const [activeTabId, setActiveTabId] = useState<string>(() =>
+    initialTab === "backgroundAgent" && activeBackgroundAgentId
+      ? backgroundAgentTabId(activeBackgroundAgentId)
+      : initialTab
+  );
+  const isControlledSideChats = sideChatTabs !== undefined;
+  const parentScopeKey = threadId || "__default__";
+  const [localSideChatsByParent, setLocalSideChatsByParent] = useState<Record<string, SideChatTabRecord[]>>({});
+  const [pendingCloseSideChatTabId, setPendingCloseSideChatTabId] = useState<string | null>(null);
+  const [sideChatContextMenu, setSideChatContextMenu] = useState<{ tabId: string; x: number; y: number } | null>(null);
+  const sideChatContextMenuRef = useRef<HTMLDivElement>(null);
+  const sideChatSeqRef = useRef(0);
   const [browserReloadTokens, setBrowserReloadTokens] = useState<Record<string, number>>({});
   const nativeBrowserSupported = typeof isTauriRuntime === "function" && isTauriRuntime();
   const browserHostRef = useRef<HTMLDivElement>(null);
@@ -603,15 +794,252 @@ export const DiffDrawer: React.FC<DiffDrawerProps> = ({
   const [browserToolbarPopoverOpen, setBrowserToolbarPopoverOpen] = useState(false);
   const [browserDomOccluded, setBrowserDomOccluded] = useState(false);
   const browserMountedRef = useRef(true);
-  const openTabsRef = useRef(openTabs);
-  openTabsRef.current = openTabs;
+  const resolvedSideChatTabs = useMemo<ReadonlyArray<SideChatTabRecord>>(
+    () => (isControlledSideChats ? (sideChatTabs ?? []) : (localSideChatsByParent[parentScopeKey] ?? [])),
+    [isControlledSideChats, sideChatTabs, localSideChatsByParent, parentScopeKey]
+  );
+  const isControlledBgAgents = backgroundAgentTabs !== undefined;
+  const [localBgAgentsByParent, setLocalBgAgentsByParent] = useState<
+    Record<string, BackgroundAgentTabRecord[]>
+  >({});
+  const [internalSelectedSubagent, setInternalSelectedSubagent] = useState<{
+    id: string | null;
+    name: string | null;
+  }>({ id: null, name: null });
+  const resolvedSelectedSubagentId =
+    selectedSubagentId !== undefined ? selectedSubagentId : internalSelectedSubagent.id;
+  const resolvedSelectedSubagentName =
+    selectedSubagentDisplayName !== undefined
+      ? selectedSubagentDisplayName
+      : internalSelectedSubagent.name;
+  useEffect(() => {
+    setInternalSelectedSubagent({ id: null, name: null });
+  }, [parentScopeKey]);
+  const resolvedBackgroundAgentTabs = useMemo<ReadonlyArray<BackgroundAgentTabRecord>>(
+    () =>
+      isControlledBgAgents
+        ? (backgroundAgentTabs ?? [])
+        : (localBgAgentsByParent[parentScopeKey] ?? []),
+    [isControlledBgAgents, backgroundAgentTabs, localBgAgentsByParent, parentScopeKey]
+  );
+  const resolveBgAgentTitle = useCallback(
+    (conversationId: string, explicitName?: string | null): string => {
+      const lookupEntry = subagentLookup
+        ? subagentLookup instanceof Map
+          ? subagentLookup.get(conversationId)
+          : (
+              subagentLookup as Record<
+                string,
+                Partial<SubagentThreadRecord> | { agentNickname?: string | null }
+              >
+            )[conversationId]
+        : undefined;
+      const candidates = [
+        explicitName,
+        subagents?.find((r) => r.conversationId === conversationId)?.displayName,
+        subagentRecords?.[conversationId]?.agentNickname,
+        lookupEntry?.agentNickname,
+      ];
+      for (const raw of candidates) {
+        const cleaned = raw?.replace(/^@+/, "").trim();
+        if (cleaned) return cleaned;
+      }
+      return "后台智能体";
+    },
+    [subagents, subagentRecords, subagentLookup]
+  );
+  const isSubagentLoading = useCallback(
+    (conversationId: string): boolean => {
+      if (!subagentLoadingIds) return false;
+      return Array.isArray(subagentLoadingIds)
+        ? subagentLoadingIds.includes(conversationId)
+        : (subagentLoadingIds as ReadonlySet<string>).has(conversationId);
+    },
+    [subagentLoadingIds]
+  );
+  const activeSubagentCount = useMemo(
+    () => (subagents ?? []).filter((r) => r.status !== "done").length,
+    [subagents]
+  );
+  const visibleTabs = useMemo<WorkbenchTabItem[]>(() => {
+    const baseTabs = openTabs.filter((t) => t.kind !== "sideChat" && t.kind !== "backgroundAgent");
+    const mappedSideTabs: WorkbenchTabItem[] = resolvedSideChatTabs.map((sc) => ({
+      id: sc.tabId,
+      kind: "sideChat",
+      title: sc.title,
+      icon: <SideChatBubbleIcon size={14} />,
+      closable: true,
+      sideChatRecord: sc,
+    }));
+    const mappedBgAgentTabs: WorkbenchTabItem[] = resolvedBackgroundAgentTabs.map((bg) => {
+      const tabId = bg.tabId || backgroundAgentTabId(bg.conversationId);
+      const row = subagents?.find((r) => r.conversationId === bg.conversationId);
+      return {
+        id: tabId,
+        kind: "backgroundAgent",
+        title: resolveBgAgentTitle(bg.conversationId, bg.displayName),
+        icon: <SubagentAvatar seed={bg.conversationId} size={14} />,
+        closable: true,
+        badge: row?.hasPendingApproval ? 1 : undefined,
+        backgroundAgentId: bg.conversationId,
+      };
+    });
+    return [...baseTabs, ...mappedSideTabs, ...mappedBgAgentTabs];
+  }, [openTabs, resolvedSideChatTabs, resolvedBackgroundAgentTabs, subagents, resolveBgAgentTitle]);
+  const openTabsRef = useRef(visibleTabs);
+  openTabsRef.current = visibleTabs;
   const openRef = useRef(open);
   openRef.current = open;
   const activeTabIdRef = useRef(activeTabId);
   activeTabIdRef.current = activeTabId;
 
+  const createLocalSideChatTab = useCallback(
+    (parentKey: string, existing: ReadonlyArray<SideChatTabRecord>): SideChatTabRecord => {
+      sideChatSeqRef.current += 1;
+      const index = nextSideChatIndex(existing);
+      const tabId = sideChatLoadingTabId(`${parentKey}-${sideChatSeqRef.current}`);
+      return {
+        tabId,
+        parentThreadId: threadId ?? "",
+        threadId: null,
+        status: "active",
+        persistent: false,
+        index,
+        title: deriveSideChatTabTitle({ index }),
+        turns: [],
+        activeTurnId: null,
+        isStreaming: false,
+        hasUnread: false,
+        latestTurnStatus: null,
+        latestTurnError: null,
+        selectedTextAttachments: [],
+        composerDraft: "",
+        pendingRequests: [],
+        createdAt: Date.now(),
+      };
+    },
+    [threadId]
+  );
+
+  useEffect(() => {
+    if (
+      isControlledSideChats &&
+      activeSideChatTabId &&
+      resolvedSideChatTabs.some((t) => t.tabId === activeSideChatTabId)
+    ) {
+      setActiveTabId(activeSideChatTabId);
+    }
+  }, [isControlledSideChats, activeSideChatTabId, resolvedSideChatTabs]);
+
+  useEffect(() => {
+    if (!activeBackgroundAgentId) return;
+    const targetTabId = backgroundAgentTabId(activeBackgroundAgentId);
+    if (isControlledBgAgents) {
+      if (
+        resolvedBackgroundAgentTabs.some(
+          (t) => (t.tabId || backgroundAgentTabId(t.conversationId)) === targetTabId
+        )
+      ) {
+        setActiveTabId(targetTabId);
+      }
+      return;
+    }
+    if (initialTab === "backgroundAgent" || backgroundAgentFocusToken > 0) {
+      setLocalBgAgentsByParent((prev) => {
+        const existing = prev[parentScopeKey] ?? [];
+        if (existing.some((t) => t.conversationId === activeBackgroundAgentId)) return prev;
+        return {
+          ...prev,
+          [parentScopeKey]: [
+            ...existing,
+            { tabId: targetTabId, conversationId: activeBackgroundAgentId },
+          ],
+        };
+      });
+      setActiveTabId(targetTabId);
+    }
+  }, [
+    isControlledBgAgents,
+    activeBackgroundAgentId,
+    backgroundAgentFocusToken,
+    resolvedBackgroundAgentTabs,
+    initialTab,
+    parentScopeKey,
+  ]);
+
+  useEffect(() => {
+    if (!sideChatContextMenu) return;
+    const handleOutside = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (sideChatContextMenuRef.current?.contains(target)) return;
+      setSideChatContextMenu(null);
+    };
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.isComposing || e.keyCode === 229) return;
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        setSideChatContextMenu(null);
+      }
+    };
+    document.addEventListener("mousedown", handleOutside);
+    document.addEventListener("keydown", handleKey, true);
+    return () => {
+      document.removeEventListener("mousedown", handleOutside);
+      document.removeEventListener("keydown", handleKey, true);
+    };
+  }, [sideChatContextMenu]);
+
   useEffect(() => {
     if (initialTab) {
+      if (initialTab === "sideChat") {
+        if (isControlledSideChats) {
+          const targetId =
+            (activeSideChatTabId && resolvedSideChatTabs.some((t) => t.tabId === activeSideChatTabId)
+              ? activeSideChatTabId
+              : resolvedSideChatTabs[resolvedSideChatTabs.length - 1]?.tabId) ?? null;
+          if (targetId) {
+            setActiveTabId(targetId);
+          }
+          return;
+        }
+        setLocalSideChatsByParent((prev) => {
+          const existing = prev[parentScopeKey] ?? [];
+          if (existing.length > 0) {
+            setActiveTabId(existing[existing.length - 1].tabId);
+            return prev;
+          }
+          const created = createLocalSideChatTab(parentScopeKey, existing);
+          setActiveTabId(created.tabId);
+          return { ...prev, [parentScopeKey]: [created] };
+        });
+        return;
+      }
+      if (initialTab === "backgroundAgent") {
+        if (activeBackgroundAgentId) {
+          const targetTabId = backgroundAgentTabId(activeBackgroundAgentId);
+          if (!isControlledBgAgents) {
+            setLocalBgAgentsByParent((prev) => {
+              const existing = prev[parentScopeKey] ?? [];
+              if (existing.some((t) => t.conversationId === activeBackgroundAgentId)) return prev;
+              return {
+                ...prev,
+                [parentScopeKey]: [
+                  ...existing,
+                  { tabId: targetTabId, conversationId: activeBackgroundAgentId },
+                ],
+              };
+            });
+          }
+          setActiveTabId(targetTabId);
+          return;
+        }
+        const lastBg = resolvedBackgroundAgentTabs[resolvedBackgroundAgentTabs.length - 1];
+        if (lastBg) {
+          setActiveTabId(lastBg.tabId || backgroundAgentTabId(lastBg.conversationId));
+        }
+        return;
+      }
       setActiveTabId(initialTab);
       setOpenTabs((prev) => {
         if (prev.some((t) => t.id === initialTab)) return prev;
@@ -621,10 +1049,16 @@ export const DiffDrawer: React.FC<DiffDrawerProps> = ({
             ...prev,
           ];
         }
-        if (initialTab === "sideChat") {
+        if (initialTab === "subagents") {
           return [
             ...prev,
-            { id: "sideChat", kind: "sideChat", title: "侧边对话", icon: <SparklesIcon size={13} />, closable: true },
+            {
+              id: "subagents",
+              kind: "subagents",
+              title: "子智能体",
+              icon: <SubagentsTabIcon />,
+              closable: true,
+            },
           ];
         }
         return prev;
@@ -632,7 +1066,7 @@ export const DiffDrawer: React.FC<DiffDrawerProps> = ({
     }
   }, [initialTab, initialTabRequestKey]);
 
-  const activeTabObj = openTabs.find((t) => t.id === activeTabId) || openTabs[0];
+  const activeTabObj = visibleTabs.find((t) => t.id === activeTabId) || visibleTabs[0];
   const activeKind = activeTabObj?.kind || "changes";
   const activeTab = activeKind === "files" || activeKind === "summary" ? activeKind : "changes";
   const setActiveTab = (tab: "changes" | "files" | "summary") => {
@@ -653,15 +1087,117 @@ export const DiffDrawer: React.FC<DiffDrawerProps> = ({
   };
 
   const handleOpenSideChatTab = () => {
-    setOpenTabs((prev) => {
-      if (prev.some((t) => t.kind === "sideChat")) return prev;
-      return [
-        ...prev,
-        { id: "sideChat", kind: "sideChat", title: "侧边对话", icon: <SparklesIcon size={13} />, closable: true },
-      ];
+    if (isControlledSideChats) {
+      onOpenSideChat?.();
+      return;
+    }
+    setLocalSideChatsByParent((prev) => {
+      const existing = prev[parentScopeKey] ?? [];
+      const created = createLocalSideChatTab(parentScopeKey, existing);
+      setActiveTabId(created.tabId);
+      return { ...prev, [parentScopeKey]: [...existing, created] };
     });
-    setActiveTabId("sideChat");
     onOpenSideChat?.();
+  };
+
+  const selectFallbackTabAfterClose = (closingId: string) => {
+    if (activeTabId !== closingId) return;
+    const idx = visibleTabs.findIndex((t) => t.id === closingId);
+    const remaining = visibleTabs.filter((t) => t.id !== closingId);
+    const fallback = remaining[Math.max(0, idx - 1)] || remaining[0];
+    setActiveTabId(fallback?.id || "changes");
+  };
+
+  const performCloseSideChatTab = (tabId: string, options?: { skipConfirmation?: boolean }) => {
+    selectFallbackTabAfterClose(tabId);
+    if (sideChatContextMenu?.tabId === tabId) {
+      setSideChatContextMenu(null);
+    }
+    if (isControlledSideChats) {
+      void onCloseSideChatTab?.(tabId, options);
+      return;
+    }
+    setLocalSideChatsByParent((prev) => ({
+      ...prev,
+      [parentScopeKey]: (prev[parentScopeKey] ?? []).filter((t) => t.tabId !== tabId),
+    }));
+  };
+
+  const handleOpenBackgroundAgentTab = useCallback(
+    (conversationId: string, displayName?: string | null) => {
+      const targetTabId = backgroundAgentTabId(conversationId);
+      if (isControlledBgAgents) {
+        onOpenBackgroundAgentTab?.(conversationId, displayName ?? null);
+        return;
+      }
+      setLocalBgAgentsByParent((prev) => {
+        const existing = prev[parentScopeKey] ?? [];
+        if (existing.some((t) => t.conversationId === conversationId)) return prev;
+        return {
+          ...prev,
+          [parentScopeKey]: [
+            ...existing,
+            { tabId: targetTabId, conversationId, displayName: displayName ?? null },
+          ],
+        };
+      });
+      setActiveTabId(targetTabId);
+      onOpenBackgroundAgentTab?.(conversationId, displayName ?? null);
+    },
+    [isControlledBgAgents, onOpenBackgroundAgentTab, parentScopeKey]
+  );
+
+  const handleSelectSubagent = useCallback(
+    (conversationId: string | null, displayName?: string | null) => {
+      if (selectedSubagentId === undefined) {
+        setInternalSelectedSubagent({ id: conversationId, name: displayName ?? null });
+      }
+      onSelectSubagent?.(conversationId, displayName ?? null);
+    },
+    [selectedSubagentId, onSelectSubagent]
+  );
+
+  const handleSubagentOpenFile = useCallback(
+    (filePath: string, line?: number) => {
+      if (onOpenSideChatFile) {
+        onOpenSideChatFile(filePath, line);
+        return;
+      }
+      if (onSelectPreviewFile) {
+        onSelectPreviewFile(filePath);
+        setActiveTabId("files");
+      }
+    },
+    [onOpenSideChatFile, onSelectPreviewFile]
+  );
+
+  const handleRequestCloseTab = (id: string) => {
+    const closingTab = visibleTabs.find((t) => t.id === id);
+    if (closingTab?.kind === "sideChat" && closingTab.sideChatRecord) {
+      if (shouldConfirmSideChatClose(closingTab.sideChatRecord, readSkipSideChatCloseConfirmation())) {
+        setPendingCloseSideChatTabId(closingTab.id);
+        return;
+      }
+      performCloseSideChatTab(closingTab.id);
+      return;
+    }
+    if (closingTab?.kind === "backgroundAgent" && closingTab.backgroundAgentId) {
+      const targetConvId = closingTab.backgroundAgentId;
+      selectFallbackTabAfterClose(closingTab.id);
+      if (isControlledBgAgents) {
+        onCloseBackgroundAgentTab?.(targetConvId);
+      } else {
+        setLocalBgAgentsByParent((prev) => ({
+          ...prev,
+          [parentScopeKey]: (prev[parentScopeKey] ?? []).filter(
+            (t) => t.conversationId !== targetConvId
+          ),
+        }));
+        onCloseBackgroundAgentTab?.(targetConvId);
+      }
+      return;
+    }
+    handleCloseTab(id);
   };
 
   const handleCloseTab = (id: string) => {
@@ -1204,9 +1740,29 @@ export const DiffDrawer: React.FC<DiffDrawerProps> = ({
   const [activeReviewFinding, setActiveReviewFinding] = useState<ModelReviewComment | null>(null);
   const fileEditorRef = useRef<HTMLTextAreaElement | null>(null);
   const filePreviewPaneRef = useRef<HTMLDivElement | null>(null);
+  const codePreviewRef = useRef<HTMLDivElement | null>(null);
+  const [fileEditMode, setFileEditMode] = useState(false);
   const [previewFocusRequest, setPreviewFocusRequest] = useState<{
-    context: typeof gitContextRef.current; request: number; path: string; line?: number;
+    context: typeof gitContextRef.current; request: number; path: string; line?: number; endLine?: number;
   } | null>(null);
+  const [highlightedFileRange, setHighlightedFileRange] = useState<{
+    path: string; start: number; end: number;
+  } | null>(null);
+  const effectivePropLineRange = useMemo(() => {
+    if (previewLineRange && Number.isFinite(previewLineRange.start) && previewLineRange.start >= 1) {
+      const start = Math.floor(previewLineRange.start);
+      const end =
+        previewLineRange.end != null && Number.isFinite(previewLineRange.end) && previewLineRange.end >= start
+          ? Math.floor(previewLineRange.end)
+          : start;
+      return { start, end };
+    }
+    if (typeof previewLine === "number" && Number.isFinite(previewLine) && previewLine >= 1) {
+      const line = Math.floor(previewLine);
+      return { start: line, end: line };
+    }
+    return null;
+  }, [previewLineRange, previewLine]);
   const [editedContent, setEditedContent] = useState<string>("");
   const [inFileSearch, setInFileSearch] = useState("");
   const [inFileSearchIdx, setInFileSearchIdx] = useState(-1);
@@ -1912,7 +2468,7 @@ export const DiffDrawer: React.FC<DiffDrawerProps> = ({
    */
   const openFilePreview = async (
     path: string,
-    options?: { silent?: boolean; reveal?: boolean; line?: number }
+    options?: { silent?: boolean; reveal?: boolean; line?: number; endLine?: number }
   ): Promise<boolean> => {
     if (isDirtyRef.current) {
       if (!options?.silent) showToast("请先保存当前文件的修改，再打开其他文件。");
@@ -1934,12 +2490,29 @@ export const DiffDrawer: React.FC<DiffDrawerProps> = ({
       editedContentRef.current = preview.content ?? "";
       setEditedContent(preview.content ?? "");
       setIsDirty(false);
-      if (!options?.silent) onFileAccess?.(context.cwd, preview.path);
+      if (!options?.silent) {
+        if (typeof setFileEditMode === "function") setFileEditMode(false);
+        onFileAccess?.(context.cwd, preview.path);
+      }
       if (options?.reveal) {
         setActiveTab("files");
         setSelectedTreePath(preview.path);
       }
-      if (options?.reveal || options?.line !== undefined) setPreviewFocusRequest({ context, request, path: preview.path, line: options.line });
+      if (typeof setHighlightedFileRange === "function") {
+        if (options?.line !== undefined) {
+          const start = Math.max(1, Math.floor(options.line));
+          const end =
+            options.endLine !== undefined && options.endLine >= start
+              ? Math.floor(options.endLine)
+              : start;
+          setHighlightedFileRange({ path: preview.path, start, end });
+        } else if (!options?.silent) {
+          setHighlightedFileRange(null);
+        }
+      }
+      if (options?.reveal || options?.line !== undefined) {
+        setPreviewFocusRequest({ context, request, path: preview.path, line: options.line, endLine: options.endLine });
+      }
       return true;
     };
     try {
@@ -1981,6 +2554,16 @@ export const DiffDrawer: React.FC<DiffDrawerProps> = ({
       if (!editorOpenRef.current || context !== gitContextRef.current
         || request !== previewRequestRef.current || preview?.path !== path) return;
       const editor = fileEditorRef.current;
+      const previewHost = typeof codePreviewRef !== "undefined" ? codePreviewRef.current : null;
+      if (previewHost && !preview.isBinary && !preview.isImage) {
+        if (line !== undefined) {
+          setPreviewFocusRequest(null);
+          const targetEl = previewHost.querySelector?.(`[data-line-number="${line}"]`) as HTMLElement | null;
+          targetEl?.scrollIntoView?.({ block: "center", behavior: "smooth" });
+        }
+        filePreviewPaneRef.current?.focus();
+        return;
+      }
       (preview.isBinary || preview.isImage ? filePreviewPaneRef.current : editor)?.focus();
       if (line === undefined) return;
       setPreviewFocusRequest(null);
@@ -1992,7 +2575,7 @@ export const DiffDrawer: React.FC<DiffDrawerProps> = ({
       if (Number.isFinite(lineHeight)) editor.scrollTop = Math.max(0, (line - 2) * lineHeight);
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [previewFocusRequest, open, activeKind, cwd, connectionIdentity]);
+  }, [previewFocusRequest, open, activeKind, cwd, connectionIdentity, fileEditMode]);
 
   const saveEditedFile = (): Promise<boolean> => {
     if (savePromiseRef.current) return savePromiseRef.current;
@@ -2088,12 +2671,18 @@ export const DiffDrawer: React.FC<DiffDrawerProps> = ({
         else { setActiveTab("files"); setFileTreeWidth(250); }
       }
       else if (id === "next-tab" || id === "previous-tab") {
-        const index = openTabs.findIndex(tab => tab.id === activeTabId);
-        const next = openTabs[(Math.max(0, index) + (id === "next-tab" ? 1 : -1) + openTabs.length) % openTabs.length];
-        if (next) setActiveTabId(next.id);
+        const index = visibleTabs.findIndex(tab => tab.id === activeTabId);
+        const next = visibleTabs[(Math.max(0, index) + (id === "next-tab" ? 1 : -1) + visibleTabs.length) % visibleTabs.length];
+        if (next) {
+          setActiveTabId(next.id);
+          if (next.kind === "sideChat") onSelectSideChatTab?.(next.id);
+        }
       } else if (/^focus-tab-[1-9]$/.test(id)) {
-        const tab = openTabs[Number(id.slice(-1)) - 1];
-        if (tab) setActiveTabId(tab.id);
+        const tab = visibleTabs[Number(id.slice(-1)) - 1];
+        if (tab) {
+          setActiveTabId(tab.id);
+          if (tab.kind === "sideChat") onSelectSideChatTab?.(tab.id);
+        }
       } else if (id === "file-save") {
         if (activeKind === "files" && filePreview && !filePreview.isBinary && !filePreview.isImage && isDirty) void saveEditedFile();
       } else if (["git-commit", "git-create-pull-request", "git-create-draft-pull-request"].includes(id)) {
@@ -2111,7 +2700,7 @@ export const DiffDrawer: React.FC<DiffDrawerProps> = ({
       }
     }
     onShortcutHandled?.(requestId);
-  }, [shortcutRequest, open, cwd, activeTabId, openTabs, activeKind, filePreview, isDirty, lastTurnOnly, gitWriteBusy, creatingPr, gitPreferences, onShortcutHandled]);
+  }, [shortcutRequest, open, cwd, activeTabId, visibleTabs, activeKind, filePreview, isDirty, lastTurnOnly, gitWriteBusy, creatingPr, gitPreferences, onShortcutHandled, onSelectSideChatTab]);
 
   useEffect(() => {
     if (!open || (shortcutGitCwd && shortcutGitCwd !== cwd)) setShortcutGitCwd(null);
@@ -2135,17 +2724,47 @@ export const DiffDrawer: React.FC<DiffDrawerProps> = ({
       return;
     }
     if (selectedReviewFinding && selectedReviewFinding.absolutePath === selectedPreviewFile) return;
-    const requestKey = JSON.stringify([cwd, connectionIdentity, selectedPreviewFile, previewRequestId ?? 0]);
+    const propRange = typeof previewLineRange !== "undefined" ? previewLineRange : null;
+    const resolvedStart = propRange?.start ?? previewLine;
+    const resolvedEnd = propRange?.end ?? resolvedStart;
+    const requestKey = JSON.stringify([
+      cwd,
+      connectionIdentity,
+      selectedPreviewFile,
+      previewRequestId ?? 0,
+      resolvedStart ?? null,
+      resolvedEnd ?? null,
+    ]);
     if (lastExternalPreviewRequestRef.current === requestKey) return;
     lastExternalPreviewRequestRef.current = requestKey;
     setActiveTab("files");
     if (filePreviewRef.current?.path === selectedPreviewFile) {
       const request = ++previewRequestRef.current;
-      if (previewLine !== undefined) setPreviewFocusRequest({ context: gitContextRef.current, request, path: selectedPreviewFile, line: previewLine });
+      if (resolvedStart !== undefined) {
+        if (!isDirtyRef.current && typeof setFileEditMode === "function") setFileEditMode(false);
+        if (typeof setHighlightedFileRange === "function") {
+          const start = Math.max(1, Math.floor(resolvedStart));
+          const end =
+            resolvedEnd !== undefined && resolvedEnd >= start
+              ? Math.floor(resolvedEnd)
+              : start;
+          setHighlightedFileRange({ path: selectedPreviewFile, start, end });
+        }
+        setPreviewFocusRequest({
+          context: gitContextRef.current,
+          request,
+          path: selectedPreviewFile,
+          line: resolvedStart,
+          endLine: resolvedEnd,
+        });
+      }
       return;
     }
-    void openFilePreview(selectedPreviewFile, { line: previewLine });
-  }, [open, cwd, connectionIdentity, selectedPreviewFile, previewRequestId, previewLine, selectedReviewFinding]);
+    void openFilePreview(selectedPreviewFile, {
+      line: resolvedStart,
+      endLine: resolvedEnd,
+    });
+  }, [open, cwd, connectionIdentity, selectedPreviewFile, previewRequestId, previewLine, previewLineRange, selectedReviewFinding]);
 
   useEffect(() => {
     if (!open || !directoryReveal || directoryReveal.cwd !== cwd || lastDirectoryRevealRef.current === directoryReveal) return;
@@ -2432,6 +3051,13 @@ export const DiffDrawer: React.FC<DiffDrawerProps> = ({
         aria-level={depth + 1} aria-expanded={item.isDirectory ? expanded : undefined}
         aria-owns={item.isDirectory && expanded ? groupId : undefined}
         aria-selected={selected}
+        draggable={true}
+        onDragStart={(event) => {
+          if (!event.dataTransfer) return;
+          event.dataTransfer.setData("application/x-codex-workspace-path", item.path);
+          event.dataTransfer.setData("text/plain", item.path);
+          event.dataTransfer.effectAllowed = "copyLink";
+        }}
         style={{ paddingLeft: depth * 16 + 8 }}
         onClick={() => setSelectedTreePath(item.path)}
         onDoubleClick={() => {
@@ -2508,20 +3134,47 @@ export const DiffDrawer: React.FC<DiffDrawerProps> = ({
       {/* Workbench tab strip */}
       <div className="diff-drawer-header">
         <div className="diff-drawer-tabs">
-          {openTabs.map((tab) => {
+          {visibleTabs.map((tab) => {
             const isActive = tab.id === activeTabId;
             const badgeCount =
-              tab.kind === "changes" ? gitStatus?.entries?.length || 0 : tab.badge;
+              tab.kind === "changes"
+                ? gitStatus?.entries?.length || 0
+                : tab.kind === "subagents"
+                  ? activeSubagentCount
+                  : tab.badge;
+            const sc = tab.sideChatRecord;
+            const tabIcon =
+              tab.kind === "sideChat" && sc
+                ? sc.isStreaming || sc.status === "loading"
+                  ? <span className="side-chat-tab-spinner" aria-label="运行中" />
+                  : sc.hasUnread && !isActive
+                    ? <SideChatUnreadBadgeIcon size={14} unread />
+                    : <SideChatBubbleIcon size={14} />
+                : tab.icon;
 
             return (
               <button
                 key={tab.id}
                 type="button"
                 className={`diff-tab-pill ${isActive ? "active" : ""}`}
-                onClick={() => setActiveTabId(tab.id)}
+                data-tab-kind={tab.kind}
+                data-side-chat-tab-id={sc ? sc.tabId : undefined}
+                data-background-agent-id={tab.backgroundAgentId}
+                onClick={() => {
+                  setActiveTabId(tab.id);
+                  if (tab.kind === "sideChat") {
+                    onSelectSideChatTab?.(tab.id);
+                  }
+                }}
+                onContextMenu={(e) => {
+                  if (tab.kind === "sideChat" && sc?.persistent && sc.threadId) {
+                    e.preventDefault();
+                    setSideChatContextMenu({ tabId: sc.tabId, x: e.clientX, y: e.clientY });
+                  }
+                }}
                 title={tab.url ? `${tab.title}\n${tab.url}` : tab.title}
               >
-                <span className="diff-tab-icon">{tab.icon}</span>
+                <span className="diff-tab-icon">{tabIcon}</span>
                 <span className="diff-tab-label">{tab.kind === "files" && filePreview ? `${baseNameFsPath(filePreview.path)}${isDirty ? " •" : ""}` : tab.title}</span>
                 {badgeCount !== undefined && badgeCount > 0 && (
                   <span className="badge-pill">{badgeCount}</span>
@@ -2532,7 +3185,7 @@ export const DiffDrawer: React.FC<DiffDrawerProps> = ({
                     title="关闭标签页"
                     onClick={(e) => {
                       e.stopPropagation();
-                      handleCloseTab(tab.id);
+                      handleRequestCloseTab(tab.id);
                     }}
                   >
                     <XIcon size={11} />
@@ -2586,6 +3239,8 @@ export const DiffDrawer: React.FC<DiffDrawerProps> = ({
           onOpenTerminal={() => onOpenTerminal?.()}
           onOpenFiles={() => setActiveTabId("files")}
           onOpenSideChat={handleOpenSideChatTab}
+          canOpenSideChat={canOpenSideChat}
+          sideChatDisabledReason={sideChatDisabledReason}
           onNavigateUrl={handleNavigateUrl}
           onClose={() => handleCloseTab(activeTabId)}
           onNotify={showToast}
@@ -2594,16 +3249,204 @@ export const DiffDrawer: React.FC<DiffDrawerProps> = ({
         />
       )}
 
-      {/* TAB: SIDE CHAT */}
-      {activeKind === "sideChat" && (
-        <SideChatPanel
-          initialPrompt={initialSidePrompt}
-          workspacePath={cwd}
-          onClose={() => handleCloseTab(activeTabId)}
-          onFocusMainChat={onFocusMainChat}
-          onInsertToMainChat={onInsertToMainChat}
-        />
+      {/* TABS: SIDE CHAT (hidden CSS keep-alive — never unmounts while switching right-panel tabs) */}
+      {resolvedSideChatTabs.map((sc) => {
+        const isVisible = activeKind === "sideChat" && activeTabId === sc.tabId;
+        return (
+          <div
+            key={sc.tabId}
+            className="side-chat-tab-keepalive"
+            data-side-chat-tab-id={sc.tabId}
+            data-side-chat-visible={isVisible ? "true" : "false"}
+            style={{ display: isVisible ? "flex" : "none" }}
+            aria-hidden={!isVisible || undefined}
+          >
+            <SideChatPanel
+              tab={isControlledSideChats ? sc : undefined}
+              parentThreadId={sc.parentThreadId || threadId}
+              initialPrompt={isControlledSideChats ? undefined : initialSidePrompt}
+              workspacePath={cwd}
+              model={sideChatModel}
+              reasoningEffort={sideChatReasoningEffort}
+              serviceTier={sideChatServiceTier}
+              approvalPolicy={sideChatApprovalPolicy}
+              sandbox={sideChatSandbox}
+              canRecreate={Boolean(threadId) && canOpenSideChat}
+              focusToken={isVisible ? sideChatFocusToken : 0}
+              onClose={() => handleRequestCloseTab(sc.tabId)}
+              onFocusMainChat={onFocusMainChat}
+              onSend={onSendSideChatMessage ? (payload) => onSendSideChatMessage(sc.tabId, payload) : undefined}
+              onInterrupt={onInterruptSideChat ? () => onInterruptSideChat(sc.tabId) : undefined}
+              onRetryOpen={onRetrySideChatOpen ? () => onRetrySideChatOpen(sc.tabId) : undefined}
+              onRecreate={onRecreateSideChat ? () => onRecreateSideChat(sc.tabId) : undefined}
+              onDraftChange={onSideChatDraftChange ? (draft) => onSideChatDraftChange(sc.tabId, draft) : undefined}
+              onAddSelectedText={onAddSideChatSelection ? (att) => onAddSideChatSelection(sc.tabId, att) : undefined}
+              onRemoveSelectedText={onRemoveSideChatSelection ? (attId) => onRemoveSideChatSelection(sc.tabId, attId) : undefined}
+              onRename={onRenameSideChatTab ? () => onRenameSideChatTab(sc.tabId) : undefined}
+              onArchive={onArchiveSideChatTab ? () => onArchiveSideChatTab(sc.tabId) : undefined}
+              onDelete={onDeleteSideChatTab ? () => onDeleteSideChatTab(sc.tabId) : undefined}
+              onRespondApproval={onRespondSideChatApproval ? (id, res, gen) => onRespondSideChatApproval(sc.tabId, id, res, gen) : undefined}
+              onRespondApprovalError={onRespondSideChatApprovalError ? (id, msg, gen) => onRespondSideChatApprovalError(sc.tabId, id, msg, gen) : undefined}
+              onOpenFile={onOpenSideChatFile}
+            />
+          </div>
+        );
+      })}
+
+      {/* Persistent Side Chat Tab Right-Click Context Menu (`hy81`) */}
+      {sideChatContextMenu && (
+        <div
+          ref={sideChatContextMenuRef}
+          className="side-chat-tab-context-menu"
+          role="menu"
+          aria-label="侧边聊天标签页操作"
+          data-testid="side-chat-tab-context-menu"
+          style={{ left: `${sideChatContextMenu.x}px`, top: `${sideChatContextMenu.y}px` }}
+        >
+          <button
+            type="button"
+            role="menuitem"
+            className="side-chat-tab-context-item"
+            onClick={() => {
+              const targetId = sideChatContextMenu.tabId;
+              setSideChatContextMenu(null);
+              onRenameSideChatTab?.(targetId);
+            }}
+          >
+            <PencilIcon size={14} />
+            <span>重命名</span>
+          </button>
+          <div className="side-chat-tab-context-sep" role="separator" />
+          <button
+            type="button"
+            role="menuitem"
+            className="side-chat-tab-context-item"
+            onClick={() => {
+              const targetId = sideChatContextMenu.tabId;
+              setSideChatContextMenu(null);
+              onArchiveSideChatTab?.(targetId);
+            }}
+          >
+            <ArchiveIcon size={14} />
+            <span>归档</span>
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            className="side-chat-tab-context-item side-chat-tab-context-item--danger"
+            onClick={() => {
+              const targetId = sideChatContextMenu.tabId;
+              setSideChatContextMenu(null);
+              onDeleteSideChatTab?.(targetId);
+            }}
+          >
+            <TrashIcon size={14} />
+            <span>删除</span>
+          </button>
+        </div>
       )}
+
+      {/* Ephemeral Side Chat Close Confirmation Modal (`117392 @14890`) */}
+      <SideChatCloseConfirmModal
+        open={pendingCloseSideChatTabId !== null}
+        onCancel={() => setPendingCloseSideChatTabId(null)}
+        onConfirm={({ dontAskAgain }) => {
+          const targetId = pendingCloseSideChatTabId;
+          setPendingCloseSideChatTabId(null);
+          if (targetId) {
+            performCloseSideChatTab(targetId, { skipConfirmation: dontAskAgain });
+          }
+        }}
+      />
+
+      {/* TAB: SUBAGENTS SINGLETON OVERVIEW & DRILL-DOWN PANEL (Official `268819`) */}
+      {activeKind === "subagents" && (
+        <div
+          className="diff-drawer-body diff-drawer-subagents-body"
+          data-testid="diff-drawer-subagents-tab"
+          style={{
+            padding: 0,
+            display: "flex",
+            flexDirection: "column",
+            flex: 1,
+            minHeight: 0,
+            overflow: "hidden",
+          }}
+        >
+          <SubagentsPanel
+            subagents={subagents ?? []}
+            selectedConversationId={resolvedSelectedSubagentId}
+            selectedDisplayName={resolvedSelectedSubagentName}
+            selectedRecord={
+              resolvedSelectedSubagentId
+                ? (subagentRecords?.[resolvedSelectedSubagentId] ?? null)
+                : null
+            }
+            isLoadingDetail={
+              resolvedSelectedSubagentId ? isSubagentLoading(resolvedSelectedSubagentId) : false
+            }
+            pendingRequests={subagentPendingRequests}
+            responseStates={subagentResponseStates}
+            subagentLookup={subagentLookup}
+            onSelect={handleSelectSubagent}
+            onRespondServerRequest={onRespondSubagentRequest}
+            onRespondServerRequestError={onRespondSubagentRequestError}
+            onSendMessage={onSendSubagentMessage}
+            onInterrupt={onInterruptSubagent}
+            onOpenFile={handleSubagentOpenFile}
+            onOpenInMainView={onOpenSubagentInMainView}
+          />
+        </div>
+      )}
+
+      {/* TAB: PER-SUBAGENT BACKGROUND AGENT TRANSCRIPT TAB (`bg-agent:<threadId>`, Official `728869`) */}
+      {activeKind === "backgroundAgent" && activeTabObj?.backgroundAgentId && (() => {
+        const bgId = activeTabObj.backgroundAgentId;
+        const row = subagents?.find((r) => r.conversationId === bgId) ?? null;
+        const record = subagentRecords?.[bgId] ?? null;
+        const canInteract = Boolean(row?.canInteract);
+        const isClosed = row ? row.isClosed : isClosedSubagentThread(turns, bgId);
+        const childPending = (subagentPendingRequests ?? []).filter((req) => {
+          const p = req.params as Record<string, unknown> | undefined;
+          return p?.threadId === bgId || p?.conversationId === bgId;
+        });
+        return (
+          <div
+            className="diff-drawer-body diff-drawer-bg-agent-body"
+            data-testid="diff-drawer-background-agent-tab"
+            data-background-agent-id={bgId}
+            style={{
+              padding: 0,
+              display: "flex",
+              flexDirection: "column",
+              flex: 1,
+              minHeight: 0,
+              overflow: "hidden",
+            }}
+          >
+            <BackgroundAgentTranscriptView
+              conversationId={bgId}
+              displayName={activeTabObj.title}
+              record={record}
+              row={row}
+              canInteract={canInteract}
+              isClosed={isClosed}
+              isLoading={isSubagentLoading(bgId)}
+              pendingRequests={childPending}
+              responseStates={subagentResponseStates}
+              subagentLookup={subagentLookup}
+              onRespondServerRequest={onRespondSubagentRequest}
+              onRespondServerRequestError={onRespondSubagentRequestError}
+              onSendMessage={onSendSubagentMessage}
+              onInterrupt={onInterruptSubagent}
+              onOpenFile={handleSubagentOpenFile}
+              onOpenSubagent={handleOpenBackgroundAgentTab}
+              onOpenInMainView={onOpenSubagentInMainView}
+              showStandaloneHeader={true}
+            />
+          </div>
+        );
+      })()}
 
       {/* TAB: IN-APP BROWSER */}
       {activeKind === "browser" && activeTabObj?.url && (
@@ -3043,13 +3886,34 @@ export const DiffDrawer: React.FC<DiffDrawerProps> = ({
                     <div className={`diff-pre ${wordWrap ? "diff-word-wrap" : ""}`}>
                       {parsedLines.map((line, i) => {
                         const isCommentable = line.type !== "meta" && line.type !== "hunk";
-                        const submitInlineComment = () => {
-                          if (!commentText.trim()) return;
+                        const buildInlineCommentPrompt = () => {
                           const targetLabel = line.file || "当前变更";
-                          const prompt = `请查看 \`${targetLabel}\` 中的这行变更：\n\`\`\`diff\n${line.raw}\n\`\`\`\n评审意见：${commentText.trim()}`;
-                          onSendReviewComment?.(prompt);
+                          return `请查看 \`${targetLabel}\` 中的这行变更：\n\`\`\`diff\n${line.raw}\n\`\`\`\n评审意见：${commentText.trim()}`;
+                        };
+                        const sendInlineCommentNow = () => {
+                          if (!commentText.trim()) return;
+                          onSendReviewComment?.(buildInlineCommentPrompt());
                           setCommentText("");
                           setCommentLineIdx(null);
+                        };
+                        const submitInlineComment = () => {
+                          if (!commentText.trim()) return;
+                          if (onAddCommentAttachment) {
+                            const targetLabel = line.file || selectedFile || "当前变更";
+                            const lineNum = line.newLine ?? line.oldLine ?? 1;
+                            onAddCommentAttachment({
+                              id: `diff-comment-${Date.now()}-${i}`,
+                              filePath: targetLabel,
+                              startLine: lineNum,
+                              endLine: lineNum,
+                              comment: commentText.trim(),
+                              codeExcerpt: line.raw,
+                            });
+                            setCommentText("");
+                            setCommentLineIdx(null);
+                            return;
+                          }
+                          sendInlineCommentNow();
                         };
                         return (
                         <React.Fragment key={i}>
@@ -3091,8 +3955,17 @@ export const DiffDrawer: React.FC<DiffDrawerProps> = ({
                                 className="primary-btn compact"
                                 onClick={submitInlineComment}
                               >
-                                发送给 Codex
+                                {onAddCommentAttachment ? "添加到对话" : "发送给 Codex"}
                               </button>
+                              {onAddCommentAttachment && onSendReviewComment && (
+                                <button
+                                  type="button"
+                                  className="ghost-btn compact"
+                                  onClick={sendInlineCommentNow}
+                                >
+                                  立即发送
+                                </button>
+                              )}
                             </div>
                           )}
                         </React.Fragment>
@@ -3393,6 +4266,13 @@ export const DiffDrawer: React.FC<DiffDrawerProps> = ({
                     selectedTreePath === hit.absPath ? "active" : ""
                   }`}
                   role="button" tabIndex={0} aria-label={hit.relPath}
+                  draggable={true}
+                  onDragStart={(event) => {
+                    if (!event.dataTransfer) return;
+                    event.dataTransfer.setData("application/x-codex-workspace-path", hit.absPath);
+                    event.dataTransfer.setData("text/plain", hit.absPath);
+                    event.dataTransfer.effectAllowed = "copyLink";
+                  }}
                   onClick={() => setSelectedTreePath(hit.absPath)}
                   onDoubleClick={() => void openFilePreview(hit.absPath)}
                   onKeyDown={event => {
@@ -3444,7 +4324,7 @@ export const DiffDrawer: React.FC<DiffDrawerProps> = ({
                   {filePreview.path.split(/[\\/]/).pop()}
                   {isDirty ? " •" : ""}
                 </span>
-                <div style={{ display: "flex", alignItems: "center", gap: 6, flex: 1, minWidth: 0 }}>
+                <div className="file-editor-search-wrap">
                   <input
                     className="in-file-search-input"
                     placeholder="查找内容..."
@@ -3493,24 +4373,44 @@ export const DiffDrawer: React.FC<DiffDrawerProps> = ({
                     </>
                   )}
                 </div>
-                {!filePreview.isBinary && !filePreview.isImage && (
+                <div className="file-editor-actions">
+                  {!filePreview.isBinary && !filePreview.isImage && (
+                    <>
+                      <button
+                        type="button"
+                        className="ghost-btn compact"
+                        data-testid="file-viewer-mode-toggle"
+                        title={fileEditMode ? "切换到代码预览模式" : "切换到编辑模式"}
+                        onClick={() => {
+                          setFileEditMode((prev) => {
+                            const next = !prev;
+                            if (next) {
+                              window.requestAnimationFrame(() => fileEditorRef.current?.focus());
+                            }
+                            return next;
+                          });
+                        }}
+                      >
+                        {fileEditMode ? "预览" : "编辑"}
+                      </button>
+                      <button
+                        className="primary-btn compact"
+                        disabled={!isDirty || savingFile}
+                        onClick={saveEditedFile}
+                      >
+                        {savingFile ? "保存中..." : isDirty ? "保存修改" : "已保存"}
+                      </button>
+                    </>
+                  )}
                   <button
-                    className="primary-btn compact"
-                    disabled={!isDirty || savingFile}
-                    onClick={saveEditedFile}
+                    type="button"
+                    className="diff-tab-close"
+                    title="关闭预览"
+                    onClick={() => { void closeFilePreview(); }}
                   >
-                    {savingFile ? "保存中..." : isDirty ? "保存修改" : "已保存"}
+                    <CloseIcon size={12} />
                   </button>
-                )}
-                <button
-                  type="button"
-                  className="diff-tab-close"
-                  title="关闭预览"
-                  style={{ marginLeft: 4 }}
-                  onClick={() => { void closeFilePreview(); }}
-                >
-                  <CloseIcon size={12} />
-                </button>
+                </div>
               </div>
               {filePreview.isImage && filePreview.base64DataUrl ? (
                 <div className="file-image-preview">
@@ -3524,42 +4424,98 @@ export const DiffDrawer: React.FC<DiffDrawerProps> = ({
                   <ModelFinding comment={visibleReviewFinding} />
                   {!reviewSelectionRange(filePreview.content ?? "", visibleReviewFinding.startLine, visibleReviewFinding.endLine) && <div className="diff-model-finding-location" role="status">发现所指行范围超出当前文件，未定位到该行</div>}
                 </div>}
-                <textarea
-                  ref={fileEditorRef}
-                  className="file-editor-textarea"
-                  value={editedContent}
-                  onChange={(e) => {
-                    ++editRevisionRef.current;
-                    isDirtyRef.current = true;
-                    editedContentRef.current = e.target.value;
-                    setEditedContent(e.target.value);
-                    setIsDirty(true);
-                  }}
-                  onKeyDown={(e) => {
-                    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
-                      e.preventDefault();
-                      if (isDirty && !savingFile) {
-                        void saveEditedFile();
-                      }
-                    } else if (e.key === "Tab") {
-                      e.preventDefault();
-                      const target = e.currentTarget;
-                      const start = target.selectionStart;
-                      const end = target.selectionEnd;
-                      const val = target.value;
-                      const next = val.substring(0, start) + "  " + val.substring(end);
+                {fileEditMode ? (
+                  <textarea
+                    ref={fileEditorRef}
+                    className="file-editor-textarea"
+                    value={editedContent}
+                    onChange={(e) => {
                       ++editRevisionRef.current;
                       isDirtyRef.current = true;
-                      editedContentRef.current = next;
-                      setEditedContent(next);
+                      editedContentRef.current = e.target.value;
+                      setEditedContent(e.target.value);
                       setIsDirty(true);
-                      window.requestAnimationFrame(() => {
-                        target.selectionStart = target.selectionEnd = start + 2;
-                      });
-                    }
-                  }}
-                  spellCheck={false}
-                />
+                    }}
+                    onKeyDown={(e) => {
+                      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
+                        e.preventDefault();
+                        if (isDirty && !savingFile) {
+                          void saveEditedFile();
+                        }
+                      } else if (e.key === "Tab") {
+                        e.preventDefault();
+                        const target = e.currentTarget;
+                        const start = target.selectionStart;
+                        const end = target.selectionEnd;
+                        const val = target.value;
+                        const next = val.substring(0, start) + "  " + val.substring(end);
+                        ++editRevisionRef.current;
+                        isDirtyRef.current = true;
+                        editedContentRef.current = next;
+                        setEditedContent(next);
+                        setIsDirty(true);
+                        window.requestAnimationFrame(() => {
+                          target.selectionStart = target.selectionEnd = start + 2;
+                        });
+                      }
+                    }}
+                    spellCheck={false}
+                  />
+                ) : (() => {
+                  const previewText = editedContent || filePreview.content || "";
+                  const lang = inferCodeLanguageFromPath(filePreview.path);
+                  const codeLines: Array<Array<{ text: string; className?: string }>> =
+                    typeof highlightCodeLines === "function"
+                      ? highlightCodeLines(previewText, lang)
+                      : previewText.split(/\r?\n/).map((ln) => (ln ? [{ text: ln }] : []));
+                  const activeRange =
+                    visibleReviewFinding && reviewPathKey(filePreview.path) === reviewPathKey(visibleReviewFinding.absolutePath)
+                      ? { start: visibleReviewFinding.startLine, end: visibleReviewFinding.endLine }
+                      : highlightedFileRange && reviewPathKey(filePreview.path) === reviewPathKey(highlightedFileRange.path)
+                        ? { start: highlightedFileRange.start, end: highlightedFileRange.end }
+                        : effectivePropLineRange && (!selectedPreviewFile || reviewPathKey(filePreview.path) === reviewPathKey(selectedPreviewFile))
+                          ? effectivePropLineRange
+                          : null;
+                  return (
+                    <div
+                      ref={codePreviewRef}
+                      className="fe-code-preview"
+                      data-testid="file-viewer-code-preview"
+                      data-file-lang={lang}
+                      role="region"
+                      aria-label="代码预览"
+                    >
+                      {codeLines.map((tokens, lineIdx) => {
+                        const lineNo = lineIdx + 1;
+                        const isHighlighted = Boolean(
+                          activeRange && lineNo >= activeRange.start && lineNo <= activeRange.end
+                        );
+                        return (
+                          <div
+                            key={lineNo}
+                            className={`fe-code-line${isHighlighted ? " is-highlighted" : ""}`}
+                            data-line-number={lineNo}
+                            data-highlighted={isHighlighted ? "true" : undefined}
+                            onDoubleClick={() => setFileEditMode(true)}
+                          >
+                            <span className="fe-code-gutter" aria-hidden="true">{lineNo}</span>
+                            <span className="fe-code-text">
+                              {tokens.length > 0
+                                ? tokens.map((tok, tIdx) =>
+                                    tok.className ? (
+                                      <span key={tIdx} className={tok.className}>{tok.text}</span>
+                                    ) : (
+                                      <React.Fragment key={tIdx}>{tok.text}</React.Fragment>
+                                    )
+                                  )
+                                : " "}
+                            </span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  );
+                })()}
                 </>
               )}
             </div>

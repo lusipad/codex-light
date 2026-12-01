@@ -316,15 +316,24 @@ function loadComponents(rt, invoke) {
   const threadActionsMenu = load("src/components/ThreadActionsMenu.tsx", {
     "./Icons": icons,
   });
+  const subagents = {
+    sortSubagentRowsByRecency: (rows) => [...rows],
+  };
+  const subagentAvatar = load("src/components/SubagentAvatar.tsx");
   const projectSourcesPopover = load("src/components/ProjectSourcesPopover.tsx", {
     "./Icons": icons,
     "./EnvironmentActions": envActions,
+    "../subagents": subagents,
+    "./SubagentAvatar": subagentAvatar,
+    "../sideChatProtocol": {},
   });
   const threadHeaderToolbar = load("src/components/ThreadHeaderToolbar.tsx", {
     "./Icons": icons,
     "./EnvironmentActions": envActions,
     "./ProjectSourcesPopover": projectSourcesPopover,
     "./ThreadActionsMenu": threadActionsMenu,
+    "../subagents": subagents,
+    "../sideChatProtocol": {},
   });
   return {
     icons,

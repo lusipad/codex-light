@@ -2,6 +2,17 @@
 
 文中的 `.ref/`、`.omx/` 和 `dist-artifacts/` 指各轮测试机器上的原始证据和本地构建。仓库内可查阅相应的验收记录，已发布安装包见[GitHub Releases](https://github.com/lusipad/codex-light/releases)。
 
+## 2026-12-01 — `v0.2.0-preview.31` 发布前收口（26.1120 P09–P14 主界面输入/输出、斜杠技能、格式交互、侧边聊天与子代理对齐）
+
+- **主界面核心功能与交互对齐（P09–P14）**：
+  - **P09 主界面输入区**：对齐官方 `26.1120` 首页上置顶棚（`UtilityBarSlot`）与会话单层输入卡 + 下置透明 `ComposerUtilityBar` 拓扑；统一 `+`/`@` 全宽上下文弹层并补齐 `$` 技能弹层、模型/推理档滑块与右上角“重置为默认”、多条排队消息托盘（编辑/拖拽重排/暂停恢复/撤销）、Escape 优先级状态机与空输入 `Backspace` 退出计划模式。
+  - **P10 主界面输出流**：对齐无边框用户消息气泡、20 行折叠与行内编辑重发（`thread/rollback`/`thread/revert` + `turn/start`，并在 `handleEditUserMessageTurn` 中保持应用快照 AX 上下文与非文本附件无损传递）、无头像助手流、紧凑 `用时 12s` 活动折叠轨、5 图标底栏与 `…` 溢出菜单（分支到新聊天 `thread/fork`）、居中滚底按钮及底部停靠审批/多题提问/计划实施确认卡片。
+  - **P11 `/skill` 澄清与全部 `/` 命令**：主流程改接真实 `skills/list` RPC（支持首页内置/用户/项目/插件技能）与 `@`/`+` 技能分组，修正技能结构化载荷为 `{ type: "skill", name, path }`；修复斜杠空输入判定、上下文门控、全量子菜单实时搜索与内联提交拦截，补齐本地自定义提示词 `/prompts:<id>`（`prompts_list_local`）与 `/feedback` 本地诊断 `.zip` 保存（`feedback/save` + `pick_save_feedback_zip_dialog`）。
+  - **P12 输入与输出格式交互**：零新增依赖实现内联原子提及芯片（`@file`/`$skill`/`@plugin`/`@app` 一键原子删除）、格式快捷键与实时 `#RRGGBB` 色块、5,000–25,000 字符长文本粘贴芯片、非图片文件与选中文本 URL 成链粘贴、`Shift` 拖放添加引用、Diff 评论与选区引用芯片及目标横幅汉化；输出端升级递归 GFM 解析（嵌套列表/引用、`<details>`、原生 MathML 公式且排除单 `$` 误伤、官方 8 组明暗语法高亮与安全 SVG 预览）、文件行号范围跳转高亮与右键菜单、表格双 MIME 复制/展开弹窗及复用图片灯箱。
+  - **P13 侧边聊天与主聊天双向交互**：以父线程 `thread/fork` + `thread/inject_items` 替代原自造面板，支持多标签按主线程隔离与切签保活，打通 `/side <问题>`、划词提问（`添加到对话` / `在侧边聊天中提问`）、排队转侧边、关闭确认弹窗、过期重建、未读汇总与级联删除，移除自造顶栏与“引入主聊天”按钮，并修复 `src-tauri/src/app_server.rs` 中内部私密会话误吞前端侧边聊天临时线程通知的竞态。
+  - **P14 子代理实时显示与审批路由**：支持 `collabAgentToolCall`（9 类工具）与 `subAgentActivity` 渲染分组、输入区「后台智能体」折叠托盘与批量停止、`@` 在线/自定义智能体补全、标题栏摘要与右侧「子智能体」总览/详情面板及独立后台智能体标签页、父级聊天面包屑、侧栏子代理过滤、已关闭子代理发送拦截以及子代理审批/`request_user_input` 上浮路由防死锁。详见 [v0.2.0-preview.31.md](releases/v0.2.0-preview.31.md) 与 `docs/research/interactive-parity/P09..P14*.md`。
+- **发布前回归与验证**：同步更新 `scripts/verify-appshot-send-integration.mjs` 适配 P10 `<UserMessageBubble onCommitEdit={...} />` 行内编辑链路并验证 Appshot 上下文与图片保真；全量验证全部退出码 `0`：`cargo test --locked`（**1,251 passed / 0 failed**）、`node scripts/verify-ui-parity-release.mjs`（**232/232 PASS**）、`node scripts/verify-release-metadata.mjs`、`node scripts/verify-appshot-send-integration.mjs`、9 项新增 P09–P14 专项校验脚本（含 `verify-p09-*`、`verify-p10-*`、`verify-p11-slash-skills-e2e.mjs`、`verify-p12-format-interactions.mjs` 40 cases、`verify-p13-side-chat.mjs`、`verify-p14-subagents.mjs`）、`npm run build` 与 `git diff --check`。物理中文 IME 手测、实时云端语音流、跨设备远控实测、Mermaid 渲染与原位安装迁移继续留作未验边界，仍为预览版。
+
 ## 2026-12-01 — `v0.2.0-preview.30` 发布前收口（26.1120 P02–P08 像素/交互对齐、云端与图像补齐及便携发布合入）
 
 - **功能与像素对齐**：在 `P01` 基础上完成会话工作台（`P02` 活动时间线与命令折叠、右上角工具栏与浅色模式“更多”菜单）、个人资料（`P03` 全宽 `/profile`、头像形状/裁剪/分享、52 周热力图与展示编辑）、Images `picture_v2`、Codex 云端环境与 Personal Vault（支持带请求体 `DELETE`）、应用快照（`P04` `26.1120` 捕获流程、`PlaySoundW` 提示音与启动竞态修复）、钩子（`P05` 四处交互面与空工作区保护）、连接（`P06` `RemoteConnectionsSettings` SSH/WSL2/控制本机实时配对 + MCP 收敛至插件）、项目与 Worktrees（`P07`/`P08` 官方 `/projects` 全宽列表、`ProjectAppearancePicker` 30 图标/8 色/Emoji 选择器、统一弹窗、设置内 Worktrees 规则管理与退役非官方 `/worktrees` 路由），并将便携程序打包/启动校验流程同步至 `master`。详见 [v0.2.0-preview.30.md](releases/v0.2.0-preview.30.md) 与 `docs/research/interactive-parity/`。

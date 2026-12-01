@@ -31,6 +31,14 @@ const executionModule = { exports: {} };
 vm.runInNewContext(ts.transpileModule(fs.readFileSync("src/executionPolicy.ts", "utf8"), {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
 }).outputText, { exports: executionModule.exports });
+const selectedTextModule = { exports: {} };
+vm.runInNewContext(ts.transpileModule(fs.readFileSync("src/selectedTextSerialization.ts", "utf8"), {
+  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+}).outputText, { exports: selectedTextModule.exports });
+const composerInputModule = { exports: {} };
+vm.runInNewContext(ts.transpileModule(fs.readFileSync("src/composerInputSerialization.ts", "utf8"), {
+  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+}).outputText, { exports: composerInputModule.exports, require: name => name === "./selectedTextSerialization" ? selectedTextModule.exports : {} });
 export function mountProjectContext({ pending = null, membership = metadata, workspace = root, threadId = null, start, turn, worktree = false, projectless = false, configuration, selectionPending = false } = {}) {
   const calls = [], state = { promptInput: "hello", turns: [] };
   const context = {
@@ -43,12 +51,17 @@ export function mountProjectContext({ pending = null, membership = metadata, wor
     workModelRequest: { current: 0 }, workModelCommitting: { current: new Map() }, workHomePickerRef: { current: null },
     workThreadRestoreController: { current: null },
     loadingThread: false, workThreadRestoreState: null,
+    activeSubagentReadonly: false, activeSubagentIsClosed: false, CLOSED_SUBAGENT_ERROR_MESSAGE: "",
+    customPrompts: [], parseInlineSlashSubmit: () => null,
+    composerPastedTextsRef: { current: [] }, mainSelectedTextAttachmentsRef: { current: [] }, composerCommentAttachmentsRef: { current: [] },
+    trackedMentionsRef: { current: [] }, workspaceFileHits: [], workspaceFiles: [], skills: [],
+    clearScopedPastedTexts() {}, handleClearMainSelectedTexts() {}, handleClearCommentAttachments() {},
     committedWorkHost: { current: "fixture-host" },
     restoreWorkLocalThread: async () => ({ kind: "ordinary" }),
     appServerStatus: { appServerVersion: "0.165.0" }, workCustomInstructions: {},
     workThreadContexts: { current: new Map() }, workHostIdentity: "fixture-host",
     readWorkThreadProvenance: async () => null,
-    ...module.exports, ...executionModule.exports, ...appshotModule.exports, promptInput: "hello", attachedFiles: [], isStreaming: false,
+    ...module.exports, ...executionModule.exports, ...appshotModule.exports, buildComposerTurnInput: composerInputModule.exports.buildComposerTurnInput, promptInput: "hello", attachedFiles: [], isStreaming: false,
     appshots: [], appshotScope: `fixture-account:thread:${threadId}`, modelAccountIdentity: "fixture-account",
     appshotCaptureGenerations: { current: {} },
     retireAppshotCapture() {},

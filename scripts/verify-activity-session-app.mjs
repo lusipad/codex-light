@@ -275,7 +275,7 @@ for(const change of ['close','identity','hide-priority','independent-pin','sched
 }
 {
   let threads=[{id:'archived'},{id:'keep'}],started=0,ticks=0,rpc=0;const errors=[],pending=deferred();
-  const context={...activity.exports,activitySessionRef:{current:null},archiveMutationPendingRef:{current:false},pinMutationPendingRef:{current:false},threadPinRevisionRef:{current:0},setPinnedThreadIds:()=>{},activeThreadIdRef:{current:'archived'},refreshThreadsGenerationRef:{current:0},setThreads:update=>{threads=update(threads);},setArchiveRefreshTick:()=>ticks++,startNewThread:()=>started++,showAppToast:(...args)=>errors.push(args),tauriInvoke:async()=>{rpc++;return pending.promise;}};
+  const context={...activity.exports,activitySessionRef:{current:null},archiveMutationPendingRef:{current:false},pinMutationPendingRef:{current:false},threadPinRevisionRef:{current:0},setPinnedThreadIds:()=>{},activeThreadIdRef:{current:'archived'},refreshThreadsGenerationRef:{current:0},setThreads:update=>{threads=update(threads);},setArchiveRefreshTick:()=>ticks++,startNewThread:()=>started++,cleanupParentSideChats:()=>{},showAppToast:(...args)=>errors.push(args),tauriInvoke:async()=>{rpc++;return pending.promise;}};
   context.archiveLocalThread=run('archiveLocalThread',context);
   const archive=run('handleArchiveThread',context);const first=archive({id:'archived'});await archive({id:'archived'});assert.equal(rpc,1,'no-event and duplicate gestures reach one real boundary');
   context.activeThreadIdRef.current='new-thread';pending.resolve({pinnedThreadIds:[],pinPlacement:null,localStateError:false});await first;
@@ -290,7 +290,7 @@ for(const change of ['close','identity','hide-priority','independent-pin','sched
   const context={...activity.exports,activitySessionRef:{current:null},archiveMutationPendingRef:{current:false},pinMutationPendingRef:{current:false},
     threadPinRevisionRef:{current:0},threadsRef:{current:threads},activeThreadIdRef:{current:'target'},refreshThreadsGenerationRef:{current:0},
     setThreads:update=>{threads=update(threads);},setArchiveRefreshTick:()=>{},setPinnedThreadIds:ids=>{pins=ids;},
-    refreshThreads:async()=>{threads=[target];},startNewThread:()=>assert.fail('project archive changed route'),
+    refreshThreads:async()=>{threads=[target];},startNewThread:()=>assert.fail('project archive changed route'),cleanupParentSideChats:()=>{},
     showAppToast:(...args)=>toasts.push(args),tauriInvoke:async(method,args)=>{
       invokes.push([method,args]);
       if(method==='automations_list')return schedules;
@@ -349,16 +349,20 @@ for(const change of ['close','identity','hide-priority','independent-pin','sched
   assert.deepEqual(pins,['a','b','z']);
 }
 {
+  const subagents={exports:{}};
+  vm.runInNewContext(transpile(fs.readFileSync('src/subagents.ts','utf8')),{exports:subagents.exports,require:()=>({})});
   const pending=deferred();const generation={current:0};let threads=[{id:'gone'},{id:'keep'}];
-  const context={...activity.exports,activitySessionRef:{current:null},refreshThreadsGenerationRef:generation,callAppServer:async()=>pending.promise,setThreads:update=>{threads=typeof update==='function'?update(threads):update;},setChatHistoryReady:()=>assert.fail('stale catalog must not mark history ready'),console:{warn(error){throw error;}}};
+  const context={...activity.exports,isSubagentThread:subagents.exports.isSubagentThread,activitySessionRef:{current:null},refreshThreadsGenerationRef:generation,callAppServer:async()=>pending.promise,setThreads:update=>{threads=typeof update==='function'?update(threads):update;},setChatHistoryReady:()=>assert.fail('stale catalog must not mark history ready'),console:{warn(error){throw error;}}};
   const refresh=run('refreshThreads',context)();await flush();
   vm.runInNewContext(transpile(`(()=>${removal})()`),{...context,params:{threadId:'gone'},activeThreadIdRef:{current:'different'}});
   pending.resolve({data:[{id:'gone'},{id:'keep'}],nextCursor:null});await refresh;
   assert.deepEqual(threads,[{id:'keep'}],'archive/delete notification invalidates older directory read');
 }
 {
+  const subagents={exports:{}};
+  vm.runInNewContext(transpile(fs.readFileSync('src/subagents.ts','utf8')),{exports:subagents.exports,require:()=>({})});
   const old=deferred(), latest=deferred();
-  const context={...activity.exports,...protocol.exports,refreshThreadsGenerationRef:{current:0},threadListRestoreRef:{current:null},
+  const context={...activity.exports,...protocol.exports,isSubagentThread:subagents.exports.isSubagentThread,refreshThreadsGenerationRef:{current:0},threadListRestoreRef:{current:null},
     callAppServer:()=>context.refreshThreadsGenerationRef.current===1?old.promise:latest.promise,
     setThreads:()=>{},setChatHistoryReady:()=>{}};
   const refresh=run('refreshThreads',context);

@@ -43,9 +43,10 @@ const invokeCommand=(command,args)=>{
  assert.equal(command,"app_server_respond","only actual protocol response writes count toward duplicate protection");
  responseCalls.push(args);return invoke(command,args);
 };
-const handler=compile(["pendingRequestsRef","activeThreadIdRef","pendingRequestKey","requestThreadId","respondingRequestsRef","setRequestResponses","tauriInvoke","pendingRequestRevisionRef","setPendingRequests","refreshPendingRequests","notificationRequestCategory","showAppToast"],response)(
+const handler=compile(["pendingRequestsRef","activeThreadIdRef","pendingRequestKey","requestThreadId","respondingRequestsRef","setRequestResponses","tauriInvoke","pendingRequestRevisionRef","setPendingRequests","refreshPendingRequests","notificationRequestCategory","showAppToast","childThreadsStoreRef","derivedSubagentRowsRef","backgroundAgentTabsByParentRef","sideChatStoreRef","findSideChatTabByThreadId"],response)(
  {get current(){return rows}},{current:"a"},pendingRequestKey,requestThreadId,inFlight,flags,invokeCommand,revision,updating,async()=>{refreshes++;if(refreshAvailable)rows=rows.map(r=>({...r,responseDeliveryUnknown:false}))},
  ()=>"permission",message=>{throw Error(message)},
+ {current:{}},{current:[]},{current:{}},{current:{tabsByParent:{}}},()=>null,
 );
 const first=handler(1,1,{decision:"accept"},null);
 assert.equal(rows.length,1,"pending card must remain until write completes");

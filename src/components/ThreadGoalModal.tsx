@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from "react";
 import { TargetIcon, CloseIcon } from "./Icons";
+import "./ThreadGoalModal.css";
 
 export interface ThreadGoalModalProps {
   isOpen: boolean;
@@ -7,10 +8,11 @@ export interface ThreadGoalModalProps {
   initialObjective?: string;
   isExistingGoal?: boolean;
   onSaveGoal: (objective: string) => void;
+  onClearGoal?: () => void;
 }
 
 /**
- * Official 1:1 Thread Goal Editor Dialog (matches `composer.threadGoal.editDialog` in Codex App)
+ * Official 1:1 Thread Goal Editor Dialog (matches `composer.threadGoal.editDialog` in Codex App 26.1120)
  */
 export const ThreadGoalModal: React.FC<ThreadGoalModalProps> = ({
   isOpen,
@@ -18,6 +20,7 @@ export const ThreadGoalModal: React.FC<ThreadGoalModalProps> = ({
   initialObjective = "",
   isExistingGoal = false,
   onSaveGoal,
+  onClearGoal,
 }) => {
   const [objective, setObjective] = useState<string>(initialObjective);
 
@@ -27,6 +30,20 @@ export const ThreadGoalModal: React.FC<ThreadGoalModalProps> = ({
     }
   }, [isOpen, initialObjective]);
 
+  useEffect(() => {
+    if (!isOpen || typeof document === "undefined") return;
+    const handleGlobalKeyDown = (event: KeyboardEvent) => {
+      if (event.isComposing || event.keyCode === 229) return;
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        onClose();
+      }
+    };
+    document.addEventListener("keydown", handleGlobalKeyDown, true);
+    return () => document.removeEventListener("keydown", handleGlobalKeyDown, true);
+  }, [isOpen, onClose]);
+
   if (!isOpen) return null;
 
   const handleSubmit = (e?: React.FormEvent) => {
@@ -34,6 +51,11 @@ export const ThreadGoalModal: React.FC<ThreadGoalModalProps> = ({
     const trimmed = objective.trim();
     if (!trimmed) return;
     onSaveGoal(trimmed);
+    onClose();
+  };
+
+  const handleClear = () => {
+    onClearGoal?.();
     onClose();
   };
 
@@ -59,60 +81,76 @@ export const ThreadGoalModal: React.FC<ThreadGoalModalProps> = ({
     }
   };
 
+  const showClear = Boolean(isExistingGoal && onClearGoal);
+
   return (
-    <div className="modal-backdrop" onClick={onClose}>
+    <div className="thread-goal-backdrop" onClick={onClose}>
       <div
-        className="modal-card thread-goal-modal-card"
+        className="thread-goal-dialog"
         role="dialog"
         aria-modal="true"
-        aria-label={isExistingGoal ? "Edit goal" : "Set goal"}
+        aria-label={isExistingGoal ? "编辑目标" : "目标"}
         onClick={(e) => e.stopPropagation()}
         onKeyDown={handleDialogKeyDown}
-        style={{ maxWidth: 520, width: "90%" }}
       >
-        <div className="modal-header">
-          <div className="modal-title-with-badge">
+        <div className="thread-goal-header">
+          <div className="thread-goal-title-row">
             <TargetIcon size={16} className="text-secondary" />
-            <h3 style={{ margin: 0, fontSize: "calc(15px * var(--font-ui-scale, 1))", fontWeight: 600 }}>
-              {isExistingGoal ? "Edit goal" : "Set goal"}
+            <h3 className="thread-goal-title">
+              {isExistingGoal ? "编辑目标" : "目标"}
             </h3>
           </div>
           <button
             type="button"
-            className="icon-btn"
+            className="thread-goal-close"
             onClick={onClose}
-            title="Close (Esc)"
-            aria-label="Close"
+            title="关闭 (Esc)"
+            aria-label="关闭"
           >
-            <CloseIcon size={16} />
+            <CloseIcon size={15} />
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+        <form className="thread-goal-form" onSubmit={handleSubmit}>
           <div className="thread-goal-input-container">
             <textarea
               className="thread-goal-textarea"
-              rows={8}
+              rows={7}
               autoFocus
-              aria-label="Goal"
-              placeholder="Set a goal to keep pursuing..."
+              aria-label="目标"
+              placeholder="描述你的目标，并设定可衡量的预期成果，以取得最佳效果"
               value={objective}
               onChange={(e) => setObjective(e.target.value)}
               onKeyDown={handleKeyDown}
             />
           </div>
 
-          <div className="modal-footer" style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
-            <button type="button" className="btn btn-secondary" onClick={onClose}>
-              Cancel
-            </button>
-            <button
-              type="submit"
-              className="btn btn-primary"
-              disabled={!objective.trim()}
-            >
-              {isExistingGoal ? "Save" : "Set goal"}
-            </button>
+          <div className={`thread-goal-footer${showClear ? " has-clear" : ""}`}>
+            {showClear && (
+              <button
+                type="button"
+                className="thread-goal-btn secondary"
+                onClick={handleClear}
+              >
+                清除目标
+              </button>
+            )}
+            <div className="thread-goal-footer-right">
+              <button
+                type="button"
+                className="thread-goal-btn secondary"
+                onClick={onClose}
+              >
+                取消
+              </button>
+              <button
+                type="submit"
+                className="thread-goal-btn primary"
+                disabled={!objective.trim()}
+              >
+                保存
+              </button>
+            </div>
           </div>
         </form>
       </div>

@@ -1626,6 +1626,24 @@ async fn pick_files_dialog() -> Result<Vec<String>, String> {
 }
 
 #[tauri::command]
+async fn pick_save_feedback_zip_dialog(
+    default_file_name: Option<String>,
+) -> Result<Option<String>, String> {
+    let file_name = default_file_name
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or_else(|| "codex-diagnostics.zip".to_string());
+    let picked = tokio::task::spawn_blocking(move || {
+        rfd::FileDialog::new()
+            .add_filter("Diagnostic archive", &["zip"])
+            .set_file_name(&file_name)
+            .save_file()
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    Ok(picked.map(|p| state::normalize_fs_path(&p.to_string_lossy())))
+}
+
+#[tauri::command]
 async fn workspace_agents_md(cwd: String) -> Result<Value, String> {
     tokio::task::spawn_blocking(move || match find_agents_md(&cwd) {
         Some((path, content)) => Ok(json!({ "found": true, "path": path, "content": content })),
@@ -2942,6 +2960,13 @@ async fn skills_list_local(workspace_root: Option<String>) -> Result<Vec<SkillIn
 }
 
 #[tauri::command]
+async fn prompts_list_local() -> Result<Vec<config_skills::CustomPromptItem>, String> {
+    tokio::task::spawn_blocking(move || Ok(config_skills::list_local_custom_prompts()))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 fn skill_save_or_install(
     id: String,
     content: String,
@@ -3336,6 +3361,7 @@ pub fn run() {
             pick_folder_dialog,
             pick_project_source_folders,
             pick_files_dialog,
+            pick_save_feedback_zip_dialog,
             workspace_agents_md,
             fs_list_dir,
             fs_recent_workspace_files,
@@ -3440,6 +3466,7 @@ pub fn run() {
             config_update,
             config_generate_models_api,
             skills_list_local,
+            prompts_list_local,
             recommended_skills_list,
             recommended_skill_install,
             skill_save_or_install,

@@ -4,6 +4,15 @@ import vm from "node:vm";
 import ts from "typescript";
 import { mountProjectContext } from "./verify-new-thread-project-context.mjs";
 
+const shortcutsMod = { exports: {} };
+vm.runInNewContext(ts.transpileModule(fs.readFileSync(new URL("../src/shortcuts.ts", import.meta.url), "utf8"), {
+  compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
+}).outputText, { exports: shortcutsMod.exports });
+const keymapMod = { exports: {} };
+vm.runInNewContext(ts.transpileModule(fs.readFileSync(new URL("../src/composerKeymap.ts", import.meta.url), "utf8"), {
+  compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
+}).outputText, { exports: keymapMod.exports, require: id => id.includes("shortcuts") ? shortcutsMod.exports : {} });
+
 const source = fs.readFileSync(new URL("../src/components/ComposerBox.tsx", import.meta.url), "utf8");
 const ast = ts.createSourceFile("ComposerBox.tsx", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
 let handler;
@@ -14,12 +23,18 @@ function visit(node) {
 visit(ast); assert.ok(handler);
 let sent = 0, queued = 0, prevented = 0;
 const context = vm.createContext({
-  isStreaming: true, autocompleteMode: null, composerEnterBehavior: "enter", promptInput: "hello",
-  submissionDisabled: false, keyBindings: [], commandId: id => `composer.${id.slice(9)}`,
+  isStreaming: true, autocompleteMode: null, autocompleteItems: [], autocompleteIndex: 0, activeSubmenu: null,
+  composingRef: { current: false }, isDictating: false, openMenu: null, planMode: false, queuedCount: 0, hasActiveApproval: false,
+  composerEnterBehavior: "enter", promptInput: "hello",
+  submissionDisabled: false, keyBindings: [], commandId: shortcutsMod.exports.commandId,
   cloudActive: false, followUpMode: "steer",
+  resolveComposerKeyAction: keymapMod.exports.resolveComposerKeyAction,
   acceleratorFromEvent: e => `${e.ctrlKey || e.metaKey ? "Ctrl+" : ""}${e.shiftKey ? "Shift+" : ""}${e.key}`,
   normalizeAccelerator: value => value.toLowerCase(),
   onSendMessage: () => sent++, onQueueMessage: () => queued++,
+  onInterruptTurn() {}, onTogglePlanMode() {}, onEditLastQueued() {},
+  closeComposerMenu() {}, closeAutocomplete() {}, stopDictation() {},
+  actualTextareaRef: { current: { blur() {} } },
 });
 const keyDown = vm.runInContext(ts.transpileModule(`(${handler})`, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText, context);
 const press = (options = {}) => {

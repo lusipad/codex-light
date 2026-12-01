@@ -1,0 +1,198 @@
+/* ============================================================================
+   AssistantTurnFooter — Official 26.1120.6357.0 Pixel Parity
+   5 ghost icon buttons (26x26, r=8px): Copy, Feedback, Read Aloud, Share, More
+   Always visible on latest turn; hover/focus/menu-open visible on earlier turns.
+   ============================================================================ */
+
+.assistant-turn-footer {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 2px;
+  min-height: 26px;
+  margin-top: 6px;
+  opacity: 0;
+  transition: opacity 0.14s ease;
+}
+
+.assistant-turn-footer[data-always-visible="true"],
+.assistant-turn-footer:hover,
+.assistant-turn-footer:focus-within,
+.assistant-turn-block:hover .assistant-turn-footer,
+.assistant-turn-block:focus-within .assistant-turn-footer {
+  opacity: 1;
+}
+
+.assistant-footer-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--color-text-secondary, rgba(255, 255, 255, 0.65));
+  cursor: pointer;
+  transition: background-color 0.12s ease, color 0.12s ease, opacity 0.12s ease;
+}
+
+.assistant-footer-btn:hover:not(:disabled),
+.assistant-footer-btn[aria-expanded="true"] {
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--color-text, #ffffff);
+}
+
+.assistant-footer-btn:focus-visible {
+  outline: 2px solid var(--accent-blue, #3b82f6);
+  outline-offset: 1px;
+}
+
+.assistant-footer-btn:disabled,
+.assistant-footer-btn[aria-disabled="true"] {
+  opacity: 0.38;
+  cursor: not-allowed;
+}
+
+:root[data-theme="light"] .assistant-footer-btn,
+html.light .assistant-footer-btn,
+[data-theme="light"] .assistant-footer-btn {
+  color: var(--color-text-secondary, rgba(26, 28, 31, 0.65));
+}
+
+:root[data-theme="light"] .assistant-footer-btn:hover:not(:disabled),
+:root[data-theme="light"] .assistant-footer-btn[aria-expanded="true"],
+html.light .assistant-footer-btn:hover:not(:disabled),
+html.light .assistant-footer-btn[aria-expanded="true"],
+[data-theme="light"] .assistant-footer-btn:hover:not(:disabled),
+[data-theme="light"] .assistant-footer-btn[aria-expanded="true"] {
+  background: rgba(26, 28, 31, 0.06);
+  color: var(--color-text, #1a1c1f);
+}
+
+.assistant-footer-more-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.assistant-footer-menu {
+  position: absolute;
+  left: 0;
+  bottom: calc(100% + 6px);
+  z-index: 60;
+  min-width: 184px;
+  padding: 5px;
+  border-radius: 12px;
+  background: #242424;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+:root[data-theme="light"] .assistant-footer-menu,
+html.light .assistant-footer-menu,
+[data-theme="light"] .assistant-footer-menu {
+  background: #ffffff;
+  border-color: rgba(26, 28, 31, 0.1);
+  box-shadow: 0 10px 28px rgba(15, 23, 42, 0.12);
+}
+
+.assistant-footer-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 10px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--color-text, #ffffff);
+  font-size: calc(13px * var(--font-ui-scale, 1));
+  line-height: 18px;
+  text-align: left;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.12s ease;
+}
+
+.assistant-footer-menu-item:hover:not(:disabled),
+.assistant-footer-menu-item:focus-visible {
+  background: rgba(255, 255, 255, 0.08);
+  outline: none;
+}
+
+.assistant-footer-menu-item.danger {
+  color: #f87171;
+}
+
+:root[data-theme="light"] .assistant-footer-menu-item,
+html.light .assistant-footer-menu-item,
+[data-theme="light"] .assistant-footer-menu-item {
+  color: var(--color-text, #1a1c1f);
+}
+
+:root[data-theme="light"] .assistant-footer-menu-item:hover:not(:disabled),
+:root[data-theme="light"] .assistant-footer-menu-item:focus-visible,
+html.light .assistant-footer-menu-item:hover:not(:disabled),
+html.light .assistant-footer-menu-item:focus-visible,
+[data-theme="light"] .assistant-footer-menu-item:hover:not(:disabled),
+[data-theme="light"] .assistant-footer-menu-item:focus-visible {
+  background: rgba(26, 28, 31, 0.06);
+}
+
+.assistant-footer-menu-sep {
+  height: 1px;
+  margin: 3px 6px;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+:root[data-theme="light"] .assistant-footer-menu-sep,
+html.light .assistant-footer-menu-sep,
+[data-theme="light"] .assistant-footer-menu-sep {
+  background: rgba(26, 28, 31, 0.08);
+}
+
+.assistant-footer-slot {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 4px;
+}
+
+.assistant-footer-goal {
+  font-size: calc(12px * var(--font-ui-scale, 1));
+  line-height: 18px;
+  color: var(--color-text-tertiary, rgba(255, 255, 255, 0.5));
+  margin-left: 6px;
+  user-select: none;
+}
+
+.assistant-footer-timestamp {
+  font-size: calc(12px * var(--font-ui-scale, 1));
+  line-height: 18px;
+  color: var(--color-text-tertiary, rgba(255, 255, 255, 0.5));
+  margin-left: 6px;
+  opacity: 0;
+  transition: opacity 0.14s ease;
+  user-select: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.assistant-turn-footer:hover .assistant-footer-timestamp,
+.assistant-turn-block:hover .assistant-footer-timestamp {
+  opacity: 1;
+}
+
+:root[data-theme="light"] .assistant-footer-timestamp,
+:root[data-theme="light"] .assistant-footer-goal,
+html.light .assistant-footer-timestamp,
+html.light .assistant-footer-goal,
+[data-theme="light"] .assistant-footer-timestamp,
+[data-theme="light"] .assistant-footer-goal {
+  color: var(--color-text-tertiary, rgba(26, 28, 31, 0.5));
+}

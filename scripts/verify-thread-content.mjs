@@ -48,11 +48,11 @@ const cases = [
     const text = Array.from({ length: 40 }, (_, i) => `line-${i}`).join("\n");
     assert.match(render(text, { variant: "user-message" }), new RegExp(text));
   }],
-  ["RC08 user code never offers terminal execution", () => {
+  ["RC08 code blocks never offer non-official terminal execution button", () => {
     const props = { onRunCommand() {} };
     const content = "```sh\necho hello\n```";
     assert.doesNotMatch(render(content, { ...props, variant: "user-message" }), /在内置终端中运行/);
-    assert.match(render(content, props), /在内置终端中运行/);
+    assert.doesNotMatch(render(content, props), /在内置终端中运行/);
   }],
   ["streaming unclosed fence stays code", () => assert.match(render("```ts\nconst x = 1;"), /<pre[^>]*>/)],
   ["four backticks protect inner fence", () => {

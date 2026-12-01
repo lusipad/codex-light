@@ -28,6 +28,8 @@ const COMMAND_ROWS: CommandRow[] = [
   ["fork-thread","forkThread","分叉聊天","为当前聊天创建分支","thread","webview",[]],
   ["open-review-tab","openReviewTab","打开“变更”选项卡","打开“变更”选项卡","panels","webview",["Ctrl+Shift+G"]],
   ["open-side-chat","openSideChat","打开侧边聊天","在侧边聊天中打开当前聊天","thread","webview",["CmdOrCtrl+Alt+S"]],
+  ["focus-main-chat","focusMainChat","聚焦主聊天输入框","将键盘焦点移至主聊天输入框","composer","webview",["Alt+L"]],
+  ["focus-side-chat","focusSideChat","聚焦侧边聊天","将键盘焦点移至已打开的侧边聊天输入框","composer","webview",[]],
   ["copy-working-dir","copyWorkingDirectory","复制工作目录","复制当前聊天的工作目录","global","electron-only",["CmdOrCtrl+Shift+C"]],
   ["open-model-picker","composer.openModelPicker","选择推理强度","打开输入框中的模型推理强度设置","composer","webview",["Ctrl+Shift+M"]],
   ["composer-open-recent-models","composer.openRecentModels","打开最近使用的模型","打开最近使用的模型、强度和速度配置组合","composer","webview",["Alt+M"]],
