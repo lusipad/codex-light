@@ -102,20 +102,20 @@ const visit = node => {
   ts.forEachChild(node, visit);
 };
 visit(appAst);assert.ok(startedBody);assert.ok(installFinishedHistory);
-const runStarted = new Function("params", "finishedTurnIdsRef", "turnLifecycleRef", "setIsStreaming", "setActiveTurnId", "setTurns", "flushPendingAttachmentSave", startedBody);
+const runStarted = new Function("params", "finishedTurnIdsRef", "turnLifecycleRef", "setIsStreaming", "setActiveTurnId", "setTurns", "flushPendingAttachmentSave", "setPendingPlanConfirmation", startedBody);
 const installHistory = new Function("loadedTurns", "finishedTurnIdsRef", installFinishedHistory);
 for (const status of ["completed", "failed", "interrupted"]) {
   let streaming = false, active = null, rows = [{id:"t",status,items:[]}];
   const lifecycle = {current:0};
   const finished = {current:new Set()};installHistory(rows, finished);
   const pending = new ThreadHistoryBuffer();pending.begin(1,"a");pending.capture(notification("turn/started",{turn:{id:"t"}}),1);
-  for (const event of pending.release(1,"a",rows)) runStarted(event.params, finished, lifecycle, value=>{streaming=value}, value=>{active=value}, update=>{rows=update(rows)}, ()=>{});
+  for (const event of pending.release(1,"a",rows)) runStarted(event.params, finished, lifecycle, value=>{streaming=value}, value=>{active=value}, update=>{rows=update(rows)}, ()=>{}, ()=>{});
   assert.equal(streaming, false, status+" must ignore late started before changing streaming");
   assert.equal(active,null);assert.equal(lifecycle.current,0);assert.equal(rows[0].status,status);
 }
 for (const rows of [[{id:"t",status:"inProgress",items:[]}], []]) {
   let streaming=false, active=null;
-  runStarted({threadId:"a",turn:{id:"t"}}, {current:new Set()}, {current:0}, value=>{streaming=value}, value=>{active=value}, update=>update(rows), ()=>{});
+  runStarted({threadId:"a",turn:{id:"t"}}, {current:new Set()}, {current:0}, value=>{streaming=value}, value=>{active=value}, update=>update(rows), ()=>{}, ()=>{});
   assert.equal(streaming,true);assert.equal(active,"t");
 }
 console.log("PASS: actual App turn/started ignores finished history before changing running state");

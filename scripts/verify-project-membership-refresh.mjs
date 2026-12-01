@@ -40,6 +40,10 @@ export function mountMembershipRefresh(rpc, initial = [{ id: "a", projectId: "A"
   const context = vm.createContext({
     reviewResultsRef: { current: createResultsTracker() },
     NOTIFICATION, activeThreadIdRef: { current: "a" }, refreshThreadsGenerationRef: { current: 0 },
+    isSubagentThread: () => false, findSideChatTabByThreadId: () => null,
+    sideChatStoreRef: { current: { tabs: [] } }, knownSideChatIdsRef: { current: new Set() },
+    threadListRestoreRef: { current: null }, childThreadsStoreRef: { current: {} },
+    derivedSubagentRowsRef: { current: [] }, backgroundAgentTabsByParentRef: { current: {} },
     callAppServer: async (method, params) => { calls.push({ method, params }); return rpc(method, params, calls.length); },
     setThreads: update => { threads = typeof update === "function" ? update(threads) : update; },
     setChatHistoryReady: value => assert.equal(value, true),

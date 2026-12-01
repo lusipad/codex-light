@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import vm from "node:vm";
 import ts from "typescript";
 
@@ -49,8 +52,29 @@ const selection = (model = "native-b", reasoningEffort = "high") => ({ model, re
   await f.advance(319); assert.equal(f.calls.length, 0, "320ms is pending coalescing, never simulated success");
   await f.advance(1); assert.equal(f.calls.length, 1); assert.equal(f.commits.length, 0, "no local result before the actual RPC ACK");
   assert.deepEqual(JSON.parse(JSON.stringify(f.calls[0])), { threadId: "one", model: "native-b", effort: "high", multiAgentMode: "explicitRequestOnly" });
-  const schema = JSON.parse(fs.readFileSync(".ref/parity/16/desktop-host-r1-20261116-current/work-local-protocol-cli/schema-experimental/v2/ThreadSettingsUpdateParams.json", "utf8"));
-  assert.ok(Object.keys(f.calls[0]).every(key => Object.hasOwn(schema.properties, key)));
+  const refSchemaPath = ".ref/parity/16/desktop-host-r1-20261116-current/work-local-protocol-cli/schema-experimental/v2/ThreadSettingsUpdateParams.json";
+  const fallbackSettingsProperties = new Set([
+    "approvalPolicy", "approvalsReviewer", "collaborationMode", "cwd", "disabledPluginIds",
+    "effort", "model", "multiAgentMode", "permissions", "personality", "sandboxPolicy",
+    "serviceTier", "summary", "threadId",
+  ]);
+  let schemaProperties = null;
+  if (fs.existsSync(refSchemaPath)) {
+    schemaProperties = new Set(Object.keys(JSON.parse(fs.readFileSync(refSchemaPath, "utf8")).properties));
+  } else {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "codex-work-settings-schema-"));
+    try {
+      const generated = spawnSync("codex", ["app-server", "generate-json-schema", "--experimental", "--out", tmpRoot], { encoding: "utf8", shell: process.platform === "win32" });
+      const generatedPath = path.join(tmpRoot, "v2/ThreadSettingsUpdateParams.json");
+      if (generated.status === 0 && fs.existsSync(generatedPath)) {
+        schemaProperties = new Set(Object.keys(JSON.parse(fs.readFileSync(generatedPath, "utf8")).properties));
+      }
+    } finally {
+      fs.rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  }
+  const allowedProperties = schemaProperties ?? fallbackSettingsProperties;
+  assert.ok(Object.keys(f.calls[0]).every(key => allowedProperties.has(key)));
   for (const key of ["collaborationMode", "serviceTier", "versionId"]) assert.equal(key in f.calls[0], false);
   f.pendingRpc[0].resolve({}); assert.equal(await second, true);
   assert.equal(f.commits[0].model, "native-b"); assert.equal(f.commits[0].reasoningEffort, "high");

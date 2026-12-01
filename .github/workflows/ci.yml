@@ -32,8 +32,8 @@ on:
         default: true
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.event_name }}
+  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
 
 permissions:
   contents: write
@@ -46,12 +46,12 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
         with:
           fetch-depth: 0
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v6
         with:
           node-version: 20
           cache: 'npm'
@@ -91,7 +91,7 @@ jobs:
         run: powershell.exe -NoProfile -File scripts/build-desktop-notifications.ps1 -OutDir "$env:RUNNER_TEMP/native-notifications" -Test
 
       - name: Run Backend Unit Tests
-        run: cargo test --manifest-path src-tauri/Cargo.toml --verbose
+        run: cargo test --locked --manifest-path src-tauri/Cargo.toml --verbose
 
       - name: Prepare Verified Installer Tools
         shell: pwsh
@@ -108,7 +108,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
-          $metadata = & cargo metadata --no-deps --format-version 1 --manifest-path src-tauri/Cargo.toml
+          $metadata = & cargo metadata --locked --no-deps --format-version 1 --manifest-path src-tauri/Cargo.toml
           if ($LASTEXITCODE -ne 0) { throw 'Cannot resolve Cargo output directory' }
           $release = Join-Path ($metadata | ConvertFrom-Json).target_directory 'release'
           $out = Join-Path $env:GITHUB_WORKSPACE 'dist-artifacts'
@@ -155,8 +155,8 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
           $out = Join-Path $env:GITHUB_WORKSPACE 'dist-artifacts'
-          $unpacked = Join-Path $env:RUNNER_TEMP 'codex-light-portable-unpacked'
-          Expand-Archive -LiteralPath (Join-Path $out "Codex-Light_${version}_windows-x64.zip") -DestinationPath $unpacked
+          $unpacked = Join-Path $env:RUNNER_TEMP "codex-light-portable-unpacked-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+          Expand-Archive -LiteralPath (Join-Path $out "Codex-Light_${version}_windows-x64.zip") -DestinationPath $unpacked -Force
           $executables = @(
             (Join-Path $out "Codex-Light_${version}_x64-portable.exe"),
             (Join-Path $unpacked 'Codex-Light.exe')
@@ -180,13 +180,14 @@ jobs:
               if ($process.HasExited) { throw "Portable app exited after opening its window: $($process.ExitCode)" }
               Write-Host "PASS $name opened the Codex Light window"
             } finally {
+              $process.Refresh()
               if (!$process.HasExited) {
-                if (!$process.CloseMainWindow() -or !$process.WaitForExit(5000)) { Stop-Process -Id $process.Id -Force }
+                if (!$process.CloseMainWindow() -or !$process.WaitForExit(5000)) { Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue }
               }
             }
           }
       - name: Upload Build Artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: codex-light-windows-x64
           path: dist-artifacts/*
@@ -204,7 +205,7 @@ jobs:
 
       - name: Publish GitHub Release
         if: startsWith(github.ref, 'refs/tags/v') || inputs.create_release == true
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           files: dist-artifacts/*
           tag_name: ${{ steps.release.outputs.tag }}

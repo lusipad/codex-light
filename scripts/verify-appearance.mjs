@@ -75,9 +75,22 @@ for(const result of ['saved','unconfirmed','failed']){
 }
 console.log('PASS AP03 field partial-success regression: confirmed and unconfirmed writes keep the new displayed size; write failure restores old size');
 
-const css=fs.readFileSync('src/styles.css','utf8');
-for(const selector of ['.markdown-body .inline-code','.markdown-body .code-block-pre','.diff-code-container','.file-editor-textarea','.code-editor-textarea','.command-exec-command','.command-exec-body','.approval-command-block code','.approval-raw-json','.mcp-call-result','.workbench-artifact-pre']){
- const start=css.indexOf(selector+' {');assert.ok(start>=0,selector);const block=css.slice(start,css.indexOf('}',start));assert.match(block,/font-size: var\(--font-code-size\)/,selector+' consumes independent code size');
+const css = fs.readFileSync('src/styles.css', 'utf8');
+const allCss = [
+  css,
+  fs.readFileSync('src/components/MarkdownView.css', 'utf8'),
+  fs.readFileSync('src/components/ApprovalCenter.css', 'utf8'),
+  fs.readFileSync('src/components/DiffDrawer.css', 'utf8'),
+  fs.readFileSync('src/components/CommandExecutionCard.css', 'utf8'),
+  fs.readFileSync('src/components/OutputActivityCards.css', 'utf8'),
+].join('\n');
+for (const selector of ['.markdown-body .inline-code','.markdown-body .code-block-pre','.diff-code-container','.file-editor-textarea','.code-editor-textarea','.command-exec-command','.command-exec-body','.approval-command-block code','.approval-raw-json','.mcp-call-result','.workbench-artifact-pre']) {
+ const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+ const blocks = [...allCss.matchAll(new RegExp(`(?:^|[},\\n])[^\\n{}]*${escaped}\\s*\\{([^}]*)\\}`, 'g'))].map(m => m[1]);
+ assert.ok(blocks.length > 0, selector);
+ const fontSizeBlocks = blocks.filter(block => /font-size\s*:/.test(block));
+ assert.ok(fontSizeBlocks.length > 0, selector + ' declares font-size');
+ assert.match(fontSizeBlocks.at(-1), /font-size:\s*var\(--font-code-size\)/, selector + ' consumes independent code size');
 }
 assert.match(css,/\[data-reduced-motion="true"\] \*/);
 assert.match(css,/--bg-primary: var\(--palette-bg-primary/);

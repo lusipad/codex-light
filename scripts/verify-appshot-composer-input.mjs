@@ -30,11 +30,22 @@ function fixture(overrides = {}) {
       }); },
   };
   const module = { exports: {} };
+  const localTsCache = new Map();
+  const loadLocalTs = rel => {
+    if (localTsCache.has(rel)) return localTsCache.get(rel);
+    const out = {}; localTsCache.set(rel, out);
+    const filePath = `src/${rel.replace(/^\.\.\//, "")}.ts`;
+    vm.runInNewContext(ts.transpileModule(fs.readFileSync(filePath, "utf8"), {
+      compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, esModuleInterop: true },
+    }).outputText, { exports: out, require: dep => dep.startsWith("./") && fs.existsSync(`src/${dep.slice(2)}.ts`) ? loadLocalTs(`../${dep.slice(2)}`) : {} });
+    return out;
+  };
   vm.runInNewContext(code, { exports: module.exports, console, ResizeObserver: class { observe() {} disconnect() {} },
     window: {}, navigator: {}, document: {}, require(name) {
       if (name === "react") return react;
       if (name === "../bridge") return { isTauriRuntime: () => false };
       if (name === "../fsClient") return { baseNameFsPath: value => value.split(/[\\/]/).at(-1) };
+      if (name === "../slashCommands" || name === "../composerInlineTokens" || name === "../composerInputSerialization" || name === "../markdownParser") return loadLocalTs(name);
       if (name === "./ComposerAutocomplete") return { ComposerAutocomplete: "autocomplete", getAutocompleteItems: () => [] };
       if (name === "../modelCapabilities") return { findModel: () => undefined, getDefaultModel: () => undefined,
         getSupportedEfforts: () => [], getFastServiceTier: () => null, resolveServiceTier: () => null, getModelEligibility: () => ({ available: false }) };

@@ -4471,7 +4471,7 @@ export const DiffDrawer: React.FC<DiffDrawerProps> = ({
                                 value={commentText}
                                 onChange={(e) => setCommentText(e.target.value)}
                                 onKeyDown={(e) => {
-                                  if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                                  if (e.nativeEvent?.isComposing || e.keyCode === 229) return;
                                   if (e.key === "Enter") {
                                     e.preventDefault();
                                     submitInlineComment();
@@ -4721,7 +4721,7 @@ export const DiffDrawer: React.FC<DiffDrawerProps> = ({
                     value={inFileSearch}
                     onChange={(e) => setInFileSearch(e.target.value)}
                     onKeyDown={(e) => {
-                      if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                      if (e.nativeEvent?.isComposing || e.keyCode === 229) return;
                       if (e.key === "Enter") {
                         e.preventDefault();
                         jumpToInFileMatch(e.shiftKey ? -1 : 1, false);
@@ -4828,7 +4828,7 @@ export const DiffDrawer: React.FC<DiffDrawerProps> = ({
                       setIsDirty(true);
                     }}
                     onKeyDown={(e) => {
-                      if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                      if (e.nativeEvent?.isComposing || e.keyCode === 229) return;
                       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
                         e.preventDefault();
                         if (isDirty && !savingFile) {
@@ -4949,7 +4949,7 @@ export const DiffDrawer: React.FC<DiffDrawerProps> = ({
                 value={commitMessage}
                 onChange={(e) => { commitDraftRef.current = e.target.value; setCommitMessage(e.target.value); }}
                 onKeyDown={(e) => {
-                  if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                  if (e.nativeEvent?.isComposing || e.keyCode === 229) return;
                   if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
                     e.preventDefault();
                     void handleCommit();

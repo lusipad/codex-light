@@ -19,10 +19,30 @@ function visit(node) {
 visit(ast);
 assert.equal(Object.keys(functions).length, 3);
 const compile = code => ts.transpileModule(`(${code})`, { fileName: "action.tsx", compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.React } }).outputText;
+const slashController = { exports: {} };
+vm.runInNewContext(ts.transpileModule(fs.readFileSync("src/composerSlashController.ts", "utf8"), {
+  compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
+}).outputText, { exports: slashController.exports, require: () => ({}) });
 const writes = [], toasts = [], invokes = [], shares = [], openTargets = [];
 let copySuccess = true;
 const context = vm.createContext({
   activeThreadId: "11111111-1111-4111-8111-111111111111",
+  activeThreadObj: null,
+  activeWorkspace: null,
+  gitStatus: null,
+  isStreaming: false,
+  turns: [],
+  activeThreadIsArchived: false,
+  isCloudChatRoute: false,
+  homeCloud: { active: false },
+  activeRoute: "thread",
+  planMode: false,
+  fastMode: false,
+  useWorktree: false,
+  selectedModelId: "",
+  reasoningEffort: "",
+  callAppServer: async () => ({}),
+  executeSlashCommand: slashController.exports.executeSlashCommand,
   showAppToast: (...args) => toasts.push(args),
   copyTextToClipboard: async text => { writes.push(text); return copySuccess; },
   navigator: { clipboard: { writeText: async text => { writes.push(text); if (!copySuccess) throw Error("clipboard denied"); } } },
@@ -69,6 +89,7 @@ const menuContext = {
   activeThreadObj: null, isThreadReadState: () => false,
   sidebarProjectMembership: { localProjects: [] }, projectMoveBusy: false,
   shareAvailable: false,
+  canOpenSideChat: false,
   workspaceOpenTargets: { items: null },
   React: { createElement: () => null },
 };

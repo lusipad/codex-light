@@ -39,6 +39,10 @@ const composerInputModule = { exports: {} };
 vm.runInNewContext(ts.transpileModule(fs.readFileSync("src/composerInputSerialization.ts", "utf8"), {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
 }).outputText, { exports: composerInputModule.exports, require: name => name === "./selectedTextSerialization" ? selectedTextModule.exports : {} });
+const slashControllerModule = { exports: {} };
+vm.runInNewContext(ts.transpileModule(fs.readFileSync("src/composerSlashController.ts", "utf8"), {
+  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+}).outputText, { exports: slashControllerModule.exports, require: () => ({}) });
 export function mountProjectContext({ pending = null, membership = metadata, workspace = root, threadId = null, start, turn, worktree = false, projectless = false, configuration, selectionPending = false } = {}) {
   const calls = [], state = { promptInput: "hello", turns: [] };
   const context = {
@@ -52,7 +56,8 @@ export function mountProjectContext({ pending = null, membership = metadata, wor
     workThreadRestoreController: { current: null },
     loadingThread: false, workThreadRestoreState: null,
     activeSubagentReadonly: false, activeSubagentIsClosed: false, CLOSED_SUBAGENT_ERROR_MESSAGE: "",
-    customPrompts: [], parseInlineSlashSubmit: () => null,
+    customPrompts: [], parseInlineSlashSubmit: slashControllerModule.exports.parseInlineSlashSubmit,
+    planModeRef: { current: false }, handleTogglePlanMode: async () => {},
     composerPastedTextsRef: { current: [] }, mainSelectedTextAttachmentsRef: { current: [] }, composerCommentAttachmentsRef: { current: [] },
     trackedMentionsRef: { current: [] }, workspaceFileHits: [], workspaceFiles: [], skills: [],
     clearScopedPastedTexts() {}, handleClearMainSelectedTexts() {}, handleClearCommentAttachments() {},

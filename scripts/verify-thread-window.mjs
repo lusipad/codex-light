@@ -101,6 +101,11 @@ function streamWindow() {
   const active = { current: "thread-123" }, buffer = new timeline.ThreadHistoryBuffer();
   const handler = vm.runInNewContext(compile(declarations.get("handleNotification").getText(ast)), {
     reviewResultsRef: { current: createResultsTracker() },
+    NOTIFICATION: notificationProtocol.NOTIFICATION,
+    isSubagentThread: () => false, findSideChatTabByThreadId: () => null,
+    sideChatStoreRef: { current: { tabs: [] } }, knownSideChatIdsRef: { current: new Set() },
+    childThreadsStoreRef: { current: {} }, derivedSubagentRowsRef: { current: [] },
+    backgroundAgentTabsByParentRef: { current: {} },
     activeThreadIdRef: active, threadRequestRef: { current: 1 }, threadHistoryBufferRef: { current: buffer },
     mergeTimelineItem: timeline.mergeTimelineItem, setTurns: update => { turns = update(turns); },
   });

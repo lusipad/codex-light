@@ -268,7 +268,7 @@
 .approval-center .approval-raw-json {
   margin: 0;
   font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
-  font-size: 12px;
+  font-size: var(--font-code-size);
   line-height: 1.45;
   color: rgba(255, 255, 255, 0.82);
   background: #1c1c1c;

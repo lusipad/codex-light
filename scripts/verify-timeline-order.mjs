@@ -39,6 +39,10 @@ const context = {
   },
   ToolCallCards: ({ items }) => { rendered.push(items[0].id); return items[0].id; },
   selectThread() {},
+  subagentLookup: new Map(),
+  selectedModelName: null,
+  selectedModelId: null,
+  handleOpenSubagentTab() {},
 };
 for (const name of ["Thought", "Command", "FileChange", "Plan", "McpCall", "WebSearch", "Image", "SystemEvent", "Message"]) {
   context[`render${name}`] = item => { rendered.push(item.id); return item.id; };

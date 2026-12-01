@@ -8015,7 +8015,7 @@ const AppWorkspace: React.FC = () => {
     modelAccountIdentity, workHostIdentity, appServerStatus.appServerVersion, showAppToast]);
 
   // Send or Steer Message
-  const handleSendMessage = useCallback(async (overrideText?: string) => {
+  const handleSendMessage = useCallback(async (overrideText?: string, options?: { skipInlineSlash?: boolean }) => {
     if (activeRouteRef.current === "chatgpt-thread") { await handleSendChatgptText(overrideText); return; }
     if (activeRouteRef.current === "cloud-draft" || activeRouteRef.current === "cloud-new-chat") return;
     if (activeRouteRef.current === "home" && homeCloud.active) return;
@@ -8143,7 +8143,7 @@ const AppWorkspace: React.FC = () => {
 
     // Official inline slash submit interception (`/rename`, `/goal`/`/goooal`, `/side`, `/prompts:<id>`, `/compact`)
     let effectiveRawText = rawText;
-    const inlineSlash = parseInlineSlashSubmit(rawText, customPrompts);
+    const inlineSlash = options?.skipInlineSlash ? null : parseInlineSlashSubmit(rawText, customPrompts);
     if (inlineSlash) {
       if (inlineSlash.kind === "rename") {
         if (!activeThreadId) {
@@ -8893,7 +8893,7 @@ const AppWorkspace: React.FC = () => {
         setServerGoal(goal);
         setShowGoalModal(false);
         // 官方协议：设定目标后发送 `/goal <objective>` 触发服务端自主推进
-        await handleSendMessage(buildGoalPrompt(trimmed));
+        await handleSendMessage(buildGoalPrompt(trimmed), { skipInlineSlash: true });
         showAppToast("已设定目标", "success");
       } catch (e: any) {
         showAppToast(`设定目标失败：${e?.message || e}`, "error");
@@ -10613,6 +10613,19 @@ const AppWorkspace: React.FC = () => {
       return;
     }
 
+    if (action === "reset_to_home") {
+      const reset = () => {
+        retireAppshotCapture(appshotScope);
+        setScopedAppshots(appshotScope, []);
+        setPromptInput("");
+        setAttachedFiles([]);
+        setActiveRoute("home");
+        showAppToast("已返回主页空白草稿", "info");
+      };
+      if (personalizationNavigationGuardRef.current?.(reset) !== false) reset();
+      return;
+    }
+
     const activeCwd = activeThreadObj?.cwd || activeWorkspace?.path || null;
     void executeSlashCommand(
       action,
@@ -10792,6 +10805,11 @@ const AppWorkspace: React.FC = () => {
     handleTogglePinThread,
     handleArchiveThread,
     setPromptInput,
+    setAttachedFiles,
+    setActiveRoute,
+    appshotScope,
+    retireAppshotCapture,
+    setScopedAppshots,
     turns.length,
     activeThreadIsArchived,
     isCloudChatRoute,

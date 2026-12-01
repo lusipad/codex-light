@@ -138,7 +138,10 @@ assert.ok(
 );
 const timelineSrc = fs.readFileSync("src/components/ThreadActivityTimeline.tsx", "utf8");
 assert.ok(
-  appSrc.includes("meaningfulThoughts = extractReasoningText(item).trim()") || appSrc.includes("meaningfulThoughts = thoughts.filter"),
+  appSrc.includes("meaningfulThoughts = extractReasoningText(item).trim()") ||
+    appSrc.includes("meaningfulThoughts = thoughts.filter") ||
+    (appSrc.includes("const reasoningText = extractReasoningText(item);") &&
+      appSrc.includes("if (!reasoningText.trim() && !itemIsThinking) return null;")),
   "App.tsx must filter for meaningful thoughts"
 );
 assert.ok(

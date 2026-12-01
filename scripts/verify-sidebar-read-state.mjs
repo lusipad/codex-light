@@ -76,6 +76,11 @@ function context(rpc) {
   const scope = vm.createContext({
     reviewResultsRef: { current: createResultsTracker() },
     ...protocol.exports, readStateWritesRef: { current: writes },
+    isSubagentThread: () => false, findSideChatTabByThreadId: () => null,
+    sideChatStoreRef: { current: { tabs: [] } }, knownSideChatIdsRef: { current: new Set() },
+    threadListRestoreRef: { current: null }, childThreadsStoreRef: { current: {} },
+    derivedSubagentRowsRef: { current: [] }, backgroundAgentTabsByParentRef: { current: {} },
+    setSideChatStore: () => {},
     callAppServer: async (...args) => { calls.push(args); return rpc(...args); },
     refreshThreads: async () => { refreshes.push(true); },
     showAppToast: (...args) => toasts.push(args),

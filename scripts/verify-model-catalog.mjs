@@ -172,6 +172,6 @@ function findAlias(node) {
 findAlias(settingsAst); assert.ok(alias);
 for (const initialSection of ["providers-models", "appearance"]) {
   const actual = vm.runInNewContext(transpile(`(${alias.getText(settingsAst)})`), { initialSection });
-  assert.equal(actual, initialSection === "providers-models" ? "agent" : initialSection);
+  assert.equal(actual, initialSection === "providers-models" ? "gateways" : initialSection);
 }
-console.log("PASS MC06: unsupported provider navigation/editor removed; legacy section resolves to agent");
+console.log("PASS MC06: unsupported legacy provider editor removed; legacy section resolves to gateways");

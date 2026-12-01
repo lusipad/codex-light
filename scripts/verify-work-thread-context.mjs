@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import vm from "node:vm";
 import ts from "typescript";
 assert.ok(fs.existsSync("src/workThreadContext.ts"), "Work threads need an owner-bound continuation receipt");
@@ -65,11 +68,47 @@ const resumeInput = { ...input, baseParams: { cwd: "C:/project", model: "home-mo
 const resumed = api.projectWorkThreadResume(resumeInput);
 assert.equal(resumed.request.model, null); assert.equal(resumed.request.developerInstructions, "real project instructions");
 assert.equal("reasoningEffort" in resumed.request, false, "internal runtime input is not a new top-level RPC field");
-for (const kind of ["schema", "schema-experimental"]) {
-  const schema = JSON.parse(fs.readFileSync(`.ref/parity/16/desktop-host-r1-20261116-current/work-local-protocol-cli/${kind}/v2/ThreadResumeParams.json`, "utf8"));
-  assert.equal(Object.hasOwn(schema.properties, "collaborationMode"), false, "both fixed CLI schemas exclude top-level resume collaborationMode");
-  assert.equal("collaborationMode" in resumed.request, false, "manager mode must not become an invented resume RPC field");
-  assert.ok(Object.keys(resumed.request).every(key => Object.hasOwn(schema.properties, key)), "projected resume contains only declared top-level fields");
+const refSchemaRoot = ".ref/parity/16/desktop-host-r1-20261116-current/work-local-protocol-cli";
+const fallbackResumeProperties = new Set([
+  "approvalPolicy", "approvalsReviewer", "baseInstructions", "config", "cwd", "developerInstructions",
+  "excludeTurns", "history", "initialTurnsPage", "model", "modelProvider", "path", "permissions",
+  "personality", "runtimeWorkspaceRoots", "sandbox", "serviceTier", "threadId",
+]);
+let generatedSchemaRoot = null;
+try {
+  const hasRefSchemas = ["schema", "schema-experimental"].every(kind =>
+    fs.existsSync(`${refSchemaRoot}/${kind}/v2/ThreadResumeParams.json`)
+  );
+  if (!hasRefSchemas) {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "codex-work-resume-schema-"));
+    const stdOut = path.join(tmpRoot, "schema");
+    const expOut = path.join(tmpRoot, "schema-experimental");
+    fs.mkdirSync(stdOut, { recursive: true });
+    fs.mkdirSync(expOut, { recursive: true });
+    const r1 = spawnSync("codex", ["app-server", "generate-json-schema", "--out", stdOut], { encoding: "utf8", shell: process.platform === "win32" });
+    const r2 = spawnSync("codex", ["app-server", "generate-json-schema", "--experimental", "--out", expOut], { encoding: "utf8", shell: process.platform === "win32" });
+    if (r1.status === 0 && r2.status === 0 &&
+        fs.existsSync(path.join(stdOut, "v2/ThreadResumeParams.json")) &&
+        fs.existsSync(path.join(expOut, "v2/ThreadResumeParams.json"))) {
+      generatedSchemaRoot = tmpRoot;
+    } else {
+      fs.rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  }
+  const schemaRoot = hasRefSchemas ? refSchemaRoot : generatedSchemaRoot;
+  if (schemaRoot) {
+    for (const kind of ["schema", "schema-experimental"]) {
+      const schema = JSON.parse(fs.readFileSync(path.join(schemaRoot, kind, "v2/ThreadResumeParams.json"), "utf8"));
+      assert.equal(Object.hasOwn(schema.properties, "collaborationMode"), false, "both fixed CLI schemas exclude top-level resume collaborationMode");
+      assert.equal("collaborationMode" in resumed.request, false, "manager mode must not become an invented resume RPC field");
+      assert.ok(Object.keys(resumed.request).every(key => Object.hasOwn(schema.properties, key)), "projected resume contains only declared top-level fields");
+    }
+  } else {
+    assert.equal("collaborationMode" in resumed.request, false, "manager mode must not become an invented resume RPC field");
+    assert.ok(Object.keys(resumed.request).every(key => fallbackResumeProperties.has(key)), "projected resume contains only declared top-level fields");
+  }
+} finally {
+  if (generatedSchemaRoot) fs.rmSync(generatedSchemaRoot, { recursive: true, force: true });
 }
 assert.equal(resumed.instructionOptions.threadId, "thread-1"); assert.equal(resumed.instructionOptions.heartbeatEnabled, true);
 assert.equal(api.projectWorkThreadResume({ ...resumeInput, heartbeatRegistry: null }).request, null);

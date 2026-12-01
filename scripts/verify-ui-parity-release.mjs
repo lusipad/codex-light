@@ -100,6 +100,11 @@ const scripts = [
   'verify-recommended-skills.mjs', 'verify-recommended-preview.mjs', 'verify-recommended-parent.mjs', 'verify-skill-actions.mjs',
   'verify-terminal-ui.mjs', 'verify-terminal-lifecycle.mjs', 'verify-terminal-output.mjs',
   'verify-terminal-command.mjs', 'verify-terminal-layout.mjs', 'verify-environment-terminal-c.mjs',
+  'verify-titlebar-window-state.mjs',
+  'verify-p09-composer-commands.mjs', 'verify-p09-composer-shell.mjs',
+  'verify-p10-output-activity.mjs', 'verify-p10-output-approvals.mjs', 'verify-p10-output-messages.mjs',
+  'verify-p11-slash-skills-e2e.mjs', 'verify-p12-format-interactions.mjs',
+  'verify-p13-side-chat.mjs', 'verify-p14-subagents.mjs',
 ];
 for (const script of scripts) {
   const result = spawnSync(process.execPath, [`scripts/${script}`], { stdio: 'inherit' });

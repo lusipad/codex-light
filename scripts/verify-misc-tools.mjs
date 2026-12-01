@@ -16,7 +16,7 @@ React.default = React;
 const imageExports = {};
 vm.runInNewContext(ts.transpileModule(fs.readFileSync("src/components/GeneratedImageCard.tsx", "utf8"), {
   compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.React },
-}).outputText, { exports: imageExports, require: name => { if (name === "../imageSave") return { saveGeneratedImageBytes() { assert.fail("render alone cannot save"); } }; assert.equal(name, "react"); return React; } });
+}).outputText, { exports: imageExports, require: name => { if (name === "../imageSave") return { saveGeneratedImageBytes() { assert.fail("render alone cannot save"); } }; if (name === "./ImageLightbox") return { ImageLightbox: () => null }; assert.equal(name, "react"); return React; } });
 
 let webSearchMapBody, imageViewsMapBody, systemEventsMapBody;
 
@@ -75,9 +75,24 @@ assert.ok(systemEventsMapBody, "App.tsx must contain the production system-event
   assert.ok(strProgress.includes("生成中") || strProgress.includes("inProgress"), "ImageGeneration must display inProgress status");
 }
 
+const toolCardsExports = {};
+vm.runInNewContext(ts.transpileModule(fs.readFileSync("src/components/ToolCallCards.tsx", "utf8"), {
+  compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.React, esModuleInterop: true },
+}).outputText, {
+  exports: toolCardsExports,
+  require: name => name === "react" ? React
+    : name === "./ImageLightbox" ? { ImageLightbox: () => null }
+    : name.endsWith(".css") ? {}
+    : new Proxy({}, { get: (_, key) => () => null }),
+});
+
 // 2. Sleep: 检查 durationMs 呈现
 {
-  const fakeContext = vm.createContext({ React });
+  const fakeContext = vm.createContext({
+    React,
+    SystemEventActivityRow: toolCardsExports.SystemEventActivityRow,
+    formatHookPromptItemText: () => "",
+  });
   const renderSys = vm.runInContext(compile(`(${systemEventsMapBody})`), fakeContext);
   const sleepEvt = {
     id: "sleep-1",

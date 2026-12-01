@@ -29,6 +29,7 @@ assert.deepEqual(keys(reconcile([{ kind: "pending", id: "A" }, { kind: "file", i
 const removed = [];
 function render(attachmentOrder, appshots, cloudActive = false) {
   return vm.runInNewContext(compile("(" + expression.getText(source) + ")"), { attachmentOrder, appshots, cloudActive,
+    composerGalleryImages: [],
     attachedFiles: [{ id: "file-a" }, { id: "file-b" }], React: { createElement: (type, props) => ({ type, props }) },
     ComposerAttachmentChip: "file", AppshotAttachment: "capture", onRemoveAttachedFile: id => removed.push(id), onRemoveAppshot: id => removed.push(id) });
 }

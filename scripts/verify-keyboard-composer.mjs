@@ -31,7 +31,7 @@ function mount(name, initial) {
         id.includes("AppshotAttachment") ? { AppshotAttachment: () => null } :
         id.includes("ModelSelector") || id.includes("WorkModelPicker") || id.includes("AttachmentChip") ? {} :
         id.endsWith("/bridge") ? { isTauriRuntime: () => false } : id.endsWith("/fsClient") ? { baseNameFsPath: p => p.split("/").at(-1) } :
-        load(path.resolve(path.dirname(file), id + ".ts")),
+        (() => { const base = path.resolve(path.dirname(file), id); return load(fs.existsSync(base + ".ts") ? base + ".ts" : base + ".tsx"); })(),
     }, { filename: file });
     return exports;
   }

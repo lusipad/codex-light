@@ -313,7 +313,7 @@ html.light .markdown-body .md-kbd,
   padding: 1.5px 6px;
   border-radius: 6px;
   font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
-  font-size: calc(13px * var(--font-ui-scale, 1));
+  font-size: var(--font-code-size);
   color: inherit;
   border: none;
   overflow-wrap: anywhere;
@@ -846,7 +846,7 @@ html.light .md-table-modal .code-action-btn:hover,
   padding: 10px 16px 14px;
   overflow-x: auto;
   font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
-  font-size: calc(13.5px * var(--font-ui-scale, 1));
+  font-size: var(--font-code-size);
   line-height: 1.6;
   color: var(--code-foreground, var(--text-primary));
   background: transparent;
@@ -866,7 +866,7 @@ html.light .md-table-modal .code-action-btn:hover,
   border-radius: 12px;
   background: rgba(255, 255, 255, 0.06);
   font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
-  font-size: calc(13px * var(--font-ui-scale, 1));
+  font-size: var(--font-code-size);
   line-height: 1.55;
   color: inherit;
 }

@@ -33,7 +33,7 @@ const React = { createElement: (type, props, ...children) => ({ type, props: pro
  useEffect: effect => { const index = cursor++; if (!(index in hooks)) { hooks[index] = true; cleanups.push(effect()); } } }; React.default = React;
 const component = {};
 vm.runInNewContext(ts.transpileModule(fs.readFileSync("src/components/GeneratedImageCard.tsx", "utf8"), { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.React } }).outputText,
- { exports: component, require: name => name === "react" ? React : name === "../imageSave" ? { saveGeneratedImageBytes: () => { saveCalls++; return new Promise((resolve, reject) => { pendingSave = { resolve, reject }; }); } } : assert.fail(name) });
+ { exports: component, require: name => name === "react" ? React : name === "./ImageLightbox" ? { ImageLightbox: () => null } : name === "../imageSave" ? { saveGeneratedImageBytes: () => { saveCalls++; return new Promise((resolve, reject) => { pendingSave = { resolve, reject }; }); } } : assert.fail(name) });
 const nodes = node => node && typeof node === "object" ? [node, ...(node.children ?? []).flatMap(nodes)] : [];
 const render = (result = "AAAA") => { cursor = 0; return component.GeneratedImageCard({ item: { id: "image", type: "imageGeneration", status: "completed", result }, onOpenFile() {} }); };
 const saveButton = tree => nodes(tree).find(node => node.type === "button" && node.children.some(text => typeof text === "string" && text.includes("保存")));
