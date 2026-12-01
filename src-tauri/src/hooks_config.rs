@@ -996,9 +996,10 @@ mod tests {
                 async_run: Some(idx % 4 == 0),
             };
             let result = add_command_hook_in(home.path(), &input).expect("append command hook");
+            let expected_hooks_file = canonical_dir_or_clean(home.path()).join("hooks.json");
             assert_eq!(
                 normalize_path_for_compare(&result.path),
-                normalize_path_for_compare(&display_path(&hooks_file))
+                normalize_path_for_compare(&display_path(&expected_hooks_file))
             );
         }
 
@@ -1131,13 +1132,11 @@ mod tests {
         const MARKER: &str = "CODEX_HOOKS_CONFIG_SUBPROCESS_TEST";
         if let Ok(expected_home) = std::env::var(MARKER) {
             let diag = hooks_workspace_diagnostics(None).expect("diagnostics via CODEX_HOME");
+            let expected_user_hooks =
+                canonical_dir_or_clean(Path::new(&expected_home)).join("hooks.json");
             assert_eq!(
                 normalize_path_for_compare(&diag.user_hooks_path),
-                normalize_path_for_compare(
-                    &PathBuf::from(&expected_home)
-                        .join("hooks.json")
-                        .to_string_lossy()
-                )
+                normalize_path_for_compare(&display_path(&expected_user_hooks))
             );
             assert!(!diag.user_hooks_exists);
             assert!(!diag.hooks_feature_disabled);
