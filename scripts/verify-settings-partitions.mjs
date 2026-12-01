@@ -13,13 +13,19 @@ const viewSource = fs.readFileSync(
   "utf8"
 );
 
-// 3. 检查 config.ts
+// 3. 检查 AgentSettings.tsx (CW-06: ExperimentalFeatures homed under agent)
+const agentSource = fs.readFileSync(
+  new URL("../src/components/AgentSettings.tsx", import.meta.url),
+  "utf8"
+);
+
+// 4. 检查 config.ts
 const configSource = fs.readFileSync(
   new URL("../src/config.ts", import.meta.url),
   "utf8"
 );
 
-const EXPECTED_26_SLUGS = [
+const EXPECTED_SLUGS = [
   "general-settings",
   "import",
   "appearance",
@@ -33,7 +39,9 @@ const EXPECTED_26_SLUGS = [
   "notifications",
   "plugins-settings",
   "mcp-settings",
+  "skills-settings",
   "hooks-settings",
+  "gateways",
   "connections",
   "git-settings",
   "local-environments",
@@ -50,28 +58,32 @@ const EXPECTED_26_SLUGS = [
   "profile",
 ];
 
-// ST01: 检查 types.ts 包含全部 26 个分区 slug
-for (const slug of EXPECTED_26_SLUGS) {
+// ST01: 检查 types.ts 包含全部分区 slug（含 gateways 与 skills-settings）
+for (const slug of EXPECTED_SLUGS) {
   assert.ok(
     typesSource.includes(`"${slug}"`),
     `types.ts SettingsSectionSlug must include "${slug}"`
   );
 }
 
-// ST02: 旧 providers-models 与重定向别名 mcp-settings 不应在侧栏单独显示
-for (const slug of EXPECTED_26_SLUGS.filter(slug => slug !== "providers-models" && slug !== "experimental" && slug !== "mcp-settings")) {
+// ST02: 旧 providers-models / experimental 与重定向别名 mcp-settings / skills-settings 不应在侧栏单独显示
+const ALIAS_SLUGS = new Set(["providers-models", "experimental", "mcp-settings", "skills-settings"]);
+for (const slug of EXPECTED_SLUGS.filter(slug => !ALIAS_SLUGS.has(slug))) {
   assert.ok(
     viewSource.includes(`slug: "${slug}"`),
     `SettingsView.tsx SETTINGS_NAV_GROUPS must define slug: "${slug}"`
   );
 }
 
-assert.ok(!viewSource.includes('slug: "providers-models"'), 'unsupported providers page must not be in navigation');
-assert.ok(!viewSource.includes('slug: "mcp-settings"'), 'mcp-settings redirects to plugins-settings?tab=mcps when plugins-settings is visible');
-assert.ok(viewSource.includes('initialSection === "providers-models" ? "agent" : initialSection'), 'legacy entry routes to agent');
-assert.ok(viewSource.includes('initialSection === "mcp-settings" ? "plugins-settings"'), 'mcp-settings redirects to plugins-settings');
-assert.ok(viewSource.includes("<RemoteConnectionsSettings"), 'connections section mounts RemoteConnectionsSettings');
-assert.ok(!viewSource.includes("<McpSettings"), 'connections section must not mount McpSettings');
+assert.ok(!viewSource.includes('slug: "providers-models"'), "legacy providers-models must not be in navigation");
+assert.ok(!viewSource.includes('slug: "mcp-settings"'), "mcp-settings redirects to plugins-settings?tab=mcps");
+assert.ok(!viewSource.includes('slug: "skills-settings"'), "skills-settings redirects to plugins-settings?tab=skills");
+assert.ok(viewSource.includes('initialSection === "providers-models"'), "legacy providers-models routes to gateways");
+assert.ok(viewSource.includes('? "gateways"'), "legacy providers-models maps to gateways");
+assert.ok(viewSource.includes('initialSection === "experimental"'), "CW-06: legacy experimental routes to agent");
+assert.ok(viewSource.includes('initialSection === "mcp-settings" || initialSection === "skills-settings"'), "mcp-settings and skills-settings redirect to plugins-settings");
+assert.ok(viewSource.includes("<RemoteConnectionsSettings"), "connections section mounts RemoteConnectionsSettings");
+assert.ok(!viewSource.includes("<McpSettings"), "connections section must not mount McpSettings");
 
 // ST03: 检查 config.ts 中的核心协议 RPC 封装
 assert.ok(
@@ -83,12 +95,13 @@ assert.ok(
   "config.ts: Must export complete config/* and experimentalFeature/* RPC clients"
 );
 
-// ST04: Dedicated settings own persistence; the wrapper must not batch-write unrelated config.
+// ST04: Dedicated settings own persistence; ExperimentalFeatures is homed in AgentSettings (CW-06).
 assert.ok(
   viewSource.includes("<AgentSettings") &&
-    viewSource.includes('<ExperimentalFeatures connected={appServerStatus.connected} />') &&
+    !viewSource.includes("<ExperimentalFeatures") &&
+    agentSource.includes("<ExperimentalFeatures") &&
     !viewSource.includes("handleSaveVisual") && !viewSource.includes("desktopPreferences"),
-  "SettingsView delegates config and desktop persistence to the real dedicated consumers"
+  "SettingsView delegates config/experimental to AgentSettings and desktop persistence to dedicated consumers"
 );
 
-console.log(`PASS settings route compatibility, ${EXPECTED_26_SLUGS.filter(slug => slug !== "providers-models" && slug !== "experimental").length} current navigation entries and protocol wiring (not full page acceptance)`);
+console.log(`PASS settings route compatibility, ${EXPECTED_SLUGS.filter(slug => !ALIAS_SLUGS.has(slug)).length} current navigation entries and protocol wiring (not full page acceptance)`);

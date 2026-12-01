@@ -5,12 +5,19 @@
   max-width: 680px;
   height: 520px;
   margin: 0 auto;
-  background: var(--bg-surface, #1e1e20);
-  border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.12));
-  border-radius: 12px;
-  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.45);
+  background: var(--bg-main, #181818);
+  color: var(--text-primary);
+  border: 1px solid var(--border-default, rgba(255, 255, 255, 0.1));
+  border-radius: 14px;
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.45);
   overflow: hidden;
   font-family: inherit;
+}
+
+[data-theme="light"] .hotkey-window-container {
+  background: var(--bg-main, #ffffff);
+  border-color: rgba(26, 28, 31, 0.12);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.14), 0 2px 8px rgba(0, 0, 0, 0.06);
 }
 
 .hotkey-window-container.native {
@@ -26,16 +33,22 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 10px 14px;
-  background: var(--bg-surface-elevated, #252528);
+  min-height: 44px;
+  padding: 8px 14px;
+  background: var(--bg-main, #181818);
   border-bottom: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.08));
   user-select: none;
+}
+
+[data-theme="light"] .hotkey-window-header {
+  background: var(--bg-main, #ffffff);
+  border-bottom-color: rgba(26, 28, 31, 0.08);
 }
 
 .hotkey-header-left {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
 }
 
 .hotkey-thread-header {
@@ -43,8 +56,12 @@
   height: var(--height-toolbar-sm, 36px);
   min-height: var(--height-toolbar-sm, 36px);
   padding: 0 12px;
-  background: var(--bg-surface);
+  background: var(--bg-main, #181818);
   border-bottom: 0;
+}
+
+[data-theme="light"] .hotkey-thread-header {
+  background: var(--bg-main, #ffffff);
 }
 
 .hotkey-thread-header .hotkey-brand-badge {
@@ -68,11 +85,11 @@
   align-items: center;
   gap: 6px;
   font-size: var(--text-sm);
-  color: #fff;
+  color: var(--text-primary);
 }
 
 .hotkey-brand-badge svg {
-  color: var(--accent-color, #10a37f);
+  color: var(--text-secondary);
 }
 
 .hotkey-cwd-pill {
@@ -80,10 +97,10 @@
   align-items: center;
   gap: 5px;
   padding: 2px 8px;
-  background: rgba(255, 255, 255, 0.06);
+  background: var(--bg-pill);
   border-radius: 6px;
   font-size: calc(11px * var(--font-ui-scale, 1));
-  color: var(--text-muted, #9999a0);
+  color: var(--text-secondary);
   max-width: 160px;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -93,25 +110,28 @@
 .hotkey-header-right {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
 }
 
 .hotkey-btn-icon {
+  width: 28px;
+  height: 28px;
   background: transparent;
   border: none;
-  color: var(--text-muted, #9999a0);
-  padding: 4px;
-  border-radius: 4px;
+  color: var(--text-secondary);
+  padding: 0;
+  border-radius: 8px;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  transition: all 0.12s ease;
+  transition: background-color 0.12s ease, color 0.12s ease;
 }
 
-.hotkey-btn-icon:hover {
-  background: var(--bg-hover, rgba(255, 255, 255, 0.08));
-  color: #fff;
+.hotkey-btn-icon:hover,
+.hotkey-btn-icon:focus-visible {
+  background: var(--bg-hover);
+  color: var(--text-primary);
 }
 
 .hotkey-messages-scroll {
@@ -122,6 +142,39 @@
   display: flex;
   flex-direction: column;
   gap: 12px;
+  color: var(--text-primary);
+}
+
+.hotkey-status-note {
+  font-size: var(--text-xs);
+  color: var(--text-secondary);
+}
+
+.hotkey-status-banner {
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: var(--bg-pill);
+  border: 1px solid var(--border-subtle);
+  font-size: var(--text-xs);
+  color: var(--text-primary);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.hotkey-retry-btn {
+  padding: 3px 10px;
+  border-radius: 9999px;
+  border: 1px solid var(--border-default);
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  cursor: pointer;
+}
+
+.hotkey-retry-btn:hover {
+  background: var(--bg-hover);
 }
 
 .hotkey-empty-state {
@@ -130,7 +183,7 @@
   align-items: center;
   justify-content: center;
   height: 100%;
-  color: var(--text-muted, #8a8a92);
+  color: var(--text-tertiary);
   font-size: var(--text-sm);
   gap: 14px;
 }
@@ -144,20 +197,19 @@
 }
 
 .starter-chip {
-  background: rgba(255, 255, 255, 0.05);
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: var(--bg-pill);
+  border: 1px solid var(--border-subtle);
   border-radius: 8px;
   padding: 6px 12px;
-  color: var(--text-primary, #e2e2e5);
+  color: var(--text-primary);
   font-size: var(--text-xs);
   cursor: pointer;
-  transition: all 0.12s ease;
+  transition: background-color 0.12s ease, border-color 0.12s ease;
 }
 
 .starter-chip:hover {
-  background: rgba(255, 255, 255, 0.1);
-  border-color: rgba(255, 255, 255, 0.16);
-  color: #fff;
+  background: var(--bg-hover);
+  border-color: var(--border-default);
 }
 
 .hotkey-msg-row {
@@ -176,49 +228,53 @@
 .hotkey-msg-bubble {
   max-width: 88%;
   padding: 8px 12px;
-  border-radius: 10px;
+  border-radius: 12px;
   font-size: var(--text-sm);
   line-height: 1.5;
+  color: var(--text-primary);
 }
 
 .hotkey-msg-row.user .hotkey-msg-bubble {
-  background: var(--bg-user-bubble, #2a2b32);
-  color: var(--text-primary, #e2e2e5);
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: var(--bg-pill);
+  color: var(--text-primary);
+  border: 1px solid var(--border-subtle);
 }
 
 .hotkey-msg-row.assistant .hotkey-msg-bubble {
-  background: var(--bg-surface-elevated, #252528);
-  color: var(--text-primary, #e2e2e5);
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: transparent;
+  color: var(--text-primary);
+  border: 0;
+  padding-left: 2px;
+  padding-right: 2px;
 }
 
 .hotkey-composer-bar {
-  padding: 10px 14px;
-  background: var(--bg-surface-elevated, #252528);
+  padding: 10px 14px 12px;
+  background: var(--bg-main, #181818);
   border-top: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.08));
   display: flex;
   flex-direction: column;
   gap: 8px;
 }
 
+[data-theme="light"] .hotkey-composer-bar {
+  background: var(--bg-main, #ffffff);
+  border-top-color: rgba(26, 28, 31, 0.08);
+}
+
 .hotkey-composer-bar textarea {
   width: 100%;
   box-sizing: border-box;
-  background: var(--bg-input, #1c1c1e);
-  border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.1));
+  background: transparent;
+  border: 0;
   border-radius: 8px;
-  color: var(--text-primary, #e2e2e5);
+  color: var(--text-primary);
   font-size: var(--text-sm);
-  line-height: 1.4;
-  padding: 8px 10px;
+  line-height: 1.45;
+  padding: 6px 8px;
   resize: none;
   font-family: inherit;
   outline: none;
-}
-
-.hotkey-composer-bar textarea:focus {
-  border-color: var(--accent-color, #10a37f);
 }
 
 .hotkey-composer-actions {
@@ -229,14 +285,14 @@
 
 .hotkey-tip {
   font-size: calc(11px * var(--font-ui-scale, 1));
-  color: var(--text-muted, #777780);
+  color: var(--text-tertiary);
 }
 
 .hotkey-send-button {
-  background: var(--accent-color, #10a37f);
-  color: #fff;
+  background: var(--text-primary);
+  color: var(--bg-main);
   border: none;
-  border-radius: 6px;
+  border-radius: 9999px;
   width: 28px;
   height: 28px;
   display: inline-flex;
@@ -247,6 +303,6 @@
 }
 
 .hotkey-send-button:disabled {
-  opacity: 0.4;
+  opacity: 0.38;
   cursor: not-allowed;
 }

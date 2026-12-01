@@ -277,6 +277,7 @@ export interface DiffDrawerProps {
   reviewTarget?: { cwd: string; baseBranch: string | null; mergeBase: string | null } | null;
   onOpenTerminal?: () => void;
   onOpenSideChat?: () => void;
+  onOpenBrowserSettings?: () => void;
   onFocusMainChat?: () => void;
   /** @deprecated Official 26.1120 has no insert-to-main button; kept temporarily optional until App.tsx Phase 2 cleanup. */
   onInsertToMainChat?: (content: string) => void;
@@ -705,6 +706,7 @@ export const DiffDrawer: React.FC<DiffDrawerProps> = ({
   initialSidePrompt,
   onOpenTerminal,
   onOpenSideChat,
+  onOpenBrowserSettings,
   onFocusMainChat,
   sideChatTabs,
   activeSideChatTabId,
@@ -758,11 +760,12 @@ export const DiffDrawer: React.FC<DiffDrawerProps> = ({
   const [selectedTreePath, setSelectedTreePath] = useState<string | null>(null);
   const [openTabs, setOpenTabs] = useState<WorkbenchTabItem[]>(() => {
     const base: WorkbenchTabItem[] = [
-      { id: "newTab", kind: "newTab", title: "新标签页", icon: <GlobeIcon size={13} />, closable: true },
       { id: "changes", kind: "changes", title: "变更", icon: <DiffIcon size={13} />, closable: false },
       { id: "files", kind: "files", title: "文件", icon: <FolderIcon size={13} />, closable: false },
-      { id: "summary", kind: "summary", title: "摘要", icon: <SparklesIcon size={13} />, closable: false },
     ];
+    if (initialTab === "newTab") {
+      base.unshift({ id: "newTab", kind: "newTab", title: "新标签页", icon: <GlobeIcon size={13} />, closable: true });
+    }
     if (initialTab === "subagents") {
       base.push({
         id: "subagents",
@@ -777,7 +780,9 @@ export const DiffDrawer: React.FC<DiffDrawerProps> = ({
   const [activeTabId, setActiveTabId] = useState<string>(() =>
     initialTab === "backgroundAgent" && activeBackgroundAgentId
       ? backgroundAgentTabId(activeBackgroundAgentId)
-      : initialTab
+      : initialTab === "summary"
+        ? "changes"
+        : initialTab
   );
   const isControlledSideChats = sideChatTabs !== undefined;
   const parentScopeKey = threadId || "__default__";
@@ -1040,16 +1045,17 @@ export const DiffDrawer: React.FC<DiffDrawerProps> = ({
         }
         return;
       }
-      setActiveTabId(initialTab);
+      const resolvedInitialTab = initialTab === "summary" ? "changes" : initialTab;
+      setActiveTabId(resolvedInitialTab);
       setOpenTabs((prev) => {
-        if (prev.some((t) => t.id === initialTab)) return prev;
-        if (initialTab === "newTab") {
+        if (prev.some((t) => t.id === resolvedInitialTab)) return prev;
+        if (resolvedInitialTab === "newTab") {
           return [
             { id: "newTab", kind: "newTab", title: "新标签页", icon: <GlobeIcon size={13} />, closable: true },
             ...prev,
           ];
         }
-        if (initialTab === "subagents") {
+        if (resolvedInitialTab === "subagents") {
           return [
             ...prev,
             {
@@ -1068,9 +1074,9 @@ export const DiffDrawer: React.FC<DiffDrawerProps> = ({
 
   const activeTabObj = visibleTabs.find((t) => t.id === activeTabId) || visibleTabs[0];
   const activeKind = activeTabObj?.kind || "changes";
-  const activeTab = activeKind === "files" || activeKind === "summary" ? activeKind : "changes";
+  const activeTab = activeKind === "files" ? "files" : "changes";
   const setActiveTab = (tab: "changes" | "files" | "summary") => {
-    setActiveTabId(tab);
+    setActiveTabId(tab === "summary" ? "changes" : tab);
   };
 
   const handleAddNewTab = () => {
@@ -1684,11 +1690,22 @@ export const DiffDrawer: React.FC<DiffDrawerProps> = ({
   const generationRef = useRef<{ controller: AbortController; mode: GitGenerationMode } | null>(null);
   const generationMountedRef = useRef(true);
   const commitDraftRef = useRef(commitMessage); commitDraftRef.current = commitMessage;
+  const [diffsCollapsed, setDiffsCollapsed] = useState(false);
+  const [sourceMenuPos, setSourceMenuPos] = useState<{ top: number; left: number }>({ top: 0, left: 0 });
+  const [optionsMenuPos, setOptionsMenuPos] = useState<{ top: number; left: number }>({ top: 0, left: 0 });
+  const [gitMenuPos, setGitMenuPos] = useState<{ top: number; left: number }>({ top: 0, left: 0 });
   const [forceWithLease, setForceWithLease] = useState(gitPreferences["git-always-force-push"]);
+  const [showCommitModal, setShowCommitModal] = useState(false);
   const [showPrModal, setShowPrModal] = useState(false);
+  const [showBranchModal, setShowBranchModal] = useState(false);
+  const [newBranchName, setNewBranchName] = useState("");
+  const [creatingBranch, setCreatingBranch] = useState(false);
   const [shortcutGitCwd, setShortcutGitCwd] = useState<string | null>(null);
   const commitInputRef = useRef<HTMLInputElement | null>(null);
   const prTitleInputRef = useRef<HTMLInputElement | null>(null);
+  const branchInputRef = useRef<HTMLInputElement | null>(null);
+  const gitActionsTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const gitModalReturnFocusRef = useRef<HTMLElement | null>(null);
   const handledShortcutRef = useRef<number | null>(null);
   const [shortcutFocus, setShortcutFocus] = useState<{ target: "commit" | "pr"; cwd: string } | null>(null);
   const [prTitle, setPrTitle] = useState("");
@@ -1698,9 +1715,55 @@ export const DiffDrawer: React.FC<DiffDrawerProps> = ({
   useEffect(() => { setForceWithLease(gitPreferences["git-always-force-push"]); }, [gitPreferences["git-always-force-push"]]);
   useEffect(() => { setPrDraft(gitPreferences["git-create-pull-request-as-draft"]); }, [gitPreferences["git-create-pull-request-as-draft"]]);
   const [creatingPr, setCreatingPr] = useState(false);
-  const gitWriteBusy = committing || pushing || indexWriting || creatingPr || generationKind !== null;
+  const gitWriteBusy = committing || pushing || indexWriting || creatingPr || creatingBranch || generationKind !== null;
   const [gitToast, setGitToast] = useState<string | null>(null);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const positionReviewPopover = (
+    event: React.MouseEvent<HTMLButtonElement>,
+    setter: (pos: { top: number; left: number }) => void,
+    menuWidth: number,
+    align: "left" | "right" = "right"
+  ) => {
+    const rect = event.currentTarget.getBoundingClientRect();
+    const vw = typeof window !== "undefined" ? window.innerWidth : 1280;
+    const rawLeft = align === "left" ? rect.left : rect.right - menuWidth;
+    const left = Math.max(8, Math.min(rawLeft, vw - menuWidth - 8));
+    setter({ top: rect.bottom + 4, left });
+  };
+  const restoreGitModalFocus = useCallback(() => {
+    const target = gitModalReturnFocusRef.current;
+    gitModalReturnFocusRef.current = null;
+    if (typeof requestAnimationFrame !== "undefined") {
+      requestAnimationFrame(() => {
+        if (target && target.isConnected) target.focus();
+        else gitActionsTriggerRef.current?.focus();
+      });
+    }
+  }, []);
+  const openGitModal = useCallback((kind: "commit" | "pr" | "branch") => {
+    const activeEl = typeof document !== "undefined" ? (document.activeElement as HTMLElement | null) : null;
+    gitModalReturnFocusRef.current = activeEl && activeEl !== document.body ? activeEl : gitActionsTriggerRef.current;
+    if (kind === "commit") {
+      setShowPrModal(false);
+      setShowBranchModal(false);
+      setShowCommitModal(true);
+    } else if (kind === "pr") {
+      setShowCommitModal(false);
+      setShowBranchModal(false);
+      setShowPrModal(true);
+    } else {
+      setShowCommitModal(false);
+      setShowPrModal(false);
+      setNewBranchName((prev) => prev || gitPreferences["git-branch-prefix"] || "");
+      setShowBranchModal(true);
+    }
+  }, [gitPreferences]);
+  const closeGitModal = useCallback((kind: "commit" | "pr" | "branch") => {
+    if (kind === "commit") setShowCommitModal(false);
+    else if (kind === "pr") setShowPrModal(false);
+    else setShowBranchModal(false);
+    restoreGitModalFocus();
+  }, [restoreGitModalFocus]);
   useEffect(() => {
     return () => {
       if (toastTimerRef.current !== null) {
@@ -1710,22 +1773,34 @@ export const DiffDrawer: React.FC<DiffDrawerProps> = ({
     };
   }, []);
   useEffect(() => {
-    if (!showPrModal || typeof document === "undefined") return;
+    const activeKindModal = showCommitModal ? "commit" : showPrModal ? "pr" : showBranchModal ? "branch" : null;
+    if (!activeKindModal || typeof document === "undefined") return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.isComposing || event.keyCode === 229) return;
       if (event.key === "Escape") {
         event.preventDefault();
-        setShowPrModal(false);
+        event.stopPropagation();
+        closeGitModal(activeKindModal);
       }
     };
-    document.addEventListener("keydown", onKeyDown);
-    return () => document.removeEventListener("keydown", onKeyDown);
+    document.addEventListener("keydown", onKeyDown, true);
+    return () => document.removeEventListener("keydown", onKeyDown, true);
+  }, [showCommitModal, showPrModal, showBranchModal, closeGitModal]);
+  useEffect(() => {
+    if (showCommitModal) commitInputRef.current?.focus();
+  }, [showCommitModal]);
+  useEffect(() => {
+    if (showPrModal) prTitleInputRef.current?.focus();
   }, [showPrModal]);
+  useEffect(() => {
+    if (showBranchModal) branchInputRef.current?.focus();
+  }, [showBranchModal]);
   useEffect(() => {
     generationRef.current?.controller.abort(); generationRef.current = null; setGenerationKind(null);
   }, [cwd, connectionIdentity, open]);
   useEffect(() => { generationMountedRef.current = true; return () => { generationMountedRef.current = false; generationRef.current?.controller.abort(); }; }, []);
   useEffect(() => { if (!showPrModal && generationRef.current?.mode === "pull_request") generationRef.current.controller.abort(); }, [showPrModal]);
+  useEffect(() => { if (!showCommitModal && generationRef.current?.mode === "commit") generationRef.current.controller.abort(); }, [showCommitModal]);
 
   // Files & Editor state
   const [currentDir, setCurrentDir] = useState<string>(cwd);
@@ -1948,7 +2023,10 @@ export const DiffDrawer: React.FC<DiffDrawerProps> = ({
       prDraftRef.current = { title: "", body: "" };
       setPrTitle("");
       setPrBody("");
+      setShowCommitModal(false);
       setShowPrModal(false);
+      setShowBranchModal(false);
+      setNewBranchName("");
       setSelectedTreePath(null);
       if (!isDirtyRef.current && filePreviewRef.current) {
         ++previewRequestRef.current;
@@ -2309,15 +2387,6 @@ export const DiffDrawer: React.FC<DiffDrawerProps> = ({
     showToast(ok ? "✓ 已复制 git apply 补丁命令" : "复制失败");
   }, [diffContent, showToast]);
 
-  const handleCopyRawPatch = useCallback(async () => {
-    if (!diffContent.trim()) {
-      showToast("当前暂无改动差异可复制");
-      return;
-    }
-    const ok = await copyTextToClipboard(diffContent);
-    showToast(ok ? "✓ 已复制 Diff 补丁内容" : "复制失败");
-  }, [diffContent, showToast]);
-
   const cancelGeneration = () => { generationRef.current?.controller.abort(); };
   const requestGeneration = async (mode: GitGenerationMode, draftMessage = "") => {
     if (!cwd || !open || !gitPreferencesReady) throw Error("Git 设置或工作区尚未就绪，请重新读取。");
@@ -2378,6 +2447,7 @@ export const DiffDrawer: React.FC<DiffDrawerProps> = ({
       await invoke("git_commit_changes", { cwd, message: messageToUse });
       if (context !== gitContextRef.current) return;
       setCommitMessage((current) => current === draftMessage ? "" : current);
+      if (typeof setShowCommitModal === "function") setShowCommitModal(false);
       onRefreshGit();
       showToast("✓ 已成功创建 Git 提交");
     } catch (e) {
@@ -2409,6 +2479,7 @@ export const DiffDrawer: React.FC<DiffDrawerProps> = ({
       await invoke("git_commit_changes", { cwd, message: messageToUse });
       if (context !== gitContextRef.current) return;
       setCommitMessage((current) => current === draftMessage ? "" : current);
+      if (typeof setShowCommitModal === "function") setShowCommitModal(false);
       onRefreshGit();
       showToast("✓ 提交成功，正在推送到远程...");
       await invoke("git_push_changes", { cwd, forceWithLease: gitPreferences["git-always-force-push"] || forceWithLease });
@@ -2460,6 +2531,27 @@ export const DiffDrawer: React.FC<DiffDrawerProps> = ({
       showToast(`✓ PR 已创建: ${url}`);
     } catch (error) { if (context === gitContextRef.current) showToast(`创建 PR 失败: ${String(error)}`); }
     finally { gitWritePendingRef.current = false; if (generationMountedRef.current) setCreatingPr(false); }
+  };
+
+  const handleCreateBranch = async () => {
+    const trimmed = newBranchName.trim();
+    if (!trimmed || gitWritePendingRef.current || generationRef.current) return;
+    const context = gitContextRef.current;
+    gitWritePendingRef.current = true;
+    setCreatingBranch(true);
+    try {
+      await invoke("git_branch_create", { cwd: context.cwd, branch: trimmed, checkout: true });
+      if (context !== gitContextRef.current) return;
+      setNewBranchName("");
+      closeGitModal("branch");
+      onRefreshGit();
+      showToast(`✓ 已创建并切换到分支 ${trimmed}`);
+    } catch (error) {
+      if (context === gitContextRef.current) showToast(`创建分支失败: ${String(error)}`);
+    } finally {
+      gitWritePendingRef.current = false;
+      if (generationMountedRef.current) setCreatingBranch(false);
+    }
   };
 
   /**
@@ -2690,7 +2782,10 @@ export const DiffDrawer: React.FC<DiffDrawerProps> = ({
           setActiveTab("changes");
           setDiffMode("working");
           setShortcutGitCwd(cwd);
-          if (id === "git-commit") setShortcutFocus({ target: "commit", cwd });
+          if (id === "git-commit") {
+            if (typeof setShowCommitModal === "function") setShowCommitModal(true);
+            setShortcutFocus({ target: "commit", cwd });
+          }
           else {
             setPrDraft(id === "git-create-draft-pull-request" || gitPreferences["git-create-pull-request-as-draft"]);
             setShowPrModal(true);
@@ -2974,67 +3069,22 @@ export const DiffDrawer: React.FC<DiffDrawerProps> = ({
     else { setActiveReviewFinding(comment); setActiveTab("files"); void openFilePreview(comment.absolutePath); }
   };
 
-  // Compute Summary & Artifacts from active thread turns
-  const threadSummaryData = useMemo(() => {
-    const modifiedFiles = new Map<string, { kind: string; count: number }>();
-    const artifacts: Array<{ title: string; language: string; code: string }> = [];
-    const commands: Array<{ cmd: string; status: string; exitCode?: number | null }> = [];
-
-    for (const turn of turns) {
-      for (const item of turn.items || []) {
-        if (item.type === "fileChange" && Array.isArray(item.changes)) {
-          for (const ch of item.changes) {
-            if (!ch) continue;
-            const p = ch.path || "unknown";
-            const prev = modifiedFiles.get(p);
-            const kind =
-              typeof ch.kind === "string"
-                ? ch.kind
-                : ch.kind && typeof ch.kind === "object" && "type" in ch.kind
-                  ? String((ch.kind as any).type)
-                  : "update";
-            modifiedFiles.set(p, {
-              kind,
-              count: (prev?.count || 0) + 1,
-            });
-          }
-        }
-        if (item.type === "commandExecution") {
-          const cmdStr = Array.isArray(item.command)
-            ? item.command.join(" ")
-            : String(item.command || "");
-          if (cmdStr) {
-            commands.push({
-              cmd: cmdStr,
-              status: item.status || "completed",
-              exitCode: item.exitCode,
-            });
-          }
-        }
-        if (item.type === "agentMessage" && typeof item.text === "string") {
-          const regex = /```([a-zA-Z0-9_-]*)\n([\s\S]*?)```/g;
-          let m: RegExpExecArray | null;
-          while ((m = regex.exec(item.text)) !== null) {
-            const lang = m[1] || "text";
-            const code = m[2].trim();
-            if (code.length >= 40) {
-              artifacts.push({
-                title: `${lang.toUpperCase()} 代码片段 (${code.split("\n").length} 行)`,
-                language: lang,
-                code,
-              });
-            }
-          }
-        }
+  const collapsedDiffFiles = useMemo(() => {
+    const groups: Array<{ file: string; additions: number; deletions: number }> = [];
+    const byFile = new Map<string, { file: string; additions: number; deletions: number }>();
+    for (const line of parsedLines) {
+      const key = line.file || selectedFile || "当前变更";
+      let entry = byFile.get(key);
+      if (!entry) {
+        entry = { file: key, additions: 0, deletions: 0 };
+        byFile.set(key, entry);
+        groups.push(entry);
       }
+      if (line.type === "add") entry.additions += 1;
+      else if (line.type === "del") entry.deletions += 1;
     }
-
-    return {
-      modifiedFiles: Array.from(modifiedFiles.entries()),
-      artifacts,
-      commands,
-    };
-  }, [turns]);
+    return groups;
+  }, [parsedLines, selectedFile]);
 
   const renderFileTreeEntry: WorkspaceEntryRenderer = (item, depth, expanded, toggle, groupId) => {
     const isRenaming =
@@ -3206,8 +3256,8 @@ export const DiffDrawer: React.FC<DiffDrawerProps> = ({
         </div>
 
         <div className="diff-drawer-actions">
-          {(activeKind === "files" || activeKind === "changes") && <button type="button" className="icon-btn"
-            title="切换文件树" aria-label="切换文件树" aria-pressed={fileTreeWidth > 0}
+          {activeKind === "files" && <button type="button" className="icon-btn"
+            title={fileTreeWidth > 0 ? "隐藏文件" : "显示文件"} aria-label={fileTreeWidth > 0 ? "隐藏文件" : "显示文件"} aria-pressed={fileTreeWidth > 0}
             onClick={() => setFileTreeWidth(value => value > 0 ? 0 : 250)}>
             <FolderIcon size={14} />
           </button>}
@@ -3244,6 +3294,7 @@ export const DiffDrawer: React.FC<DiffDrawerProps> = ({
           onNavigateUrl={handleNavigateUrl}
           onClose={() => handleCloseTab(activeTabId)}
           onNotify={showToast}
+          onOpenBrowserSettings={onOpenBrowserSettings}
           recentTabs={recentBrowserTabs}
           onSelectRecent={setActiveTabId}
         />
@@ -3463,6 +3514,7 @@ export const DiffDrawer: React.FC<DiffDrawerProps> = ({
             onNavigate={handleNavigateUrl}
             onClose={() => handleCloseTab(activeTabId)}
             onNotify={showToast}
+            onOpenBrowserSettings={onOpenBrowserSettings}
             onPopoverOpenChange={syncBrowserPopoverOcclusion}
           />
           {nativeBrowserSupported ? (
@@ -3502,146 +3554,390 @@ export const DiffDrawer: React.FC<DiffDrawerProps> = ({
       {/* TAB 1: CHANGES & CODE REVIEW */}
       {activeKind === "changes" ? (
         <div className="diff-drawer-body">
-          {/* Top Review Mode & Layout Toolbar */}
-          <div className="diff-mode-bar">
-            <button
-              type="button"
-              className={`seg-btn ${diffMode === "lastTurn" ? "active" : ""}`}
-              onClick={() => setDiffMode("lastTurn")}
-              title="查看最近一轮对话产生的文件改动 (Last turn)"
-            >
-              本轮改动
-            </button>
-            {!lastTurnOnly && <>
-            <button
-              type="button"
-              className={`seg-btn ${diffMode === "working" ? "active" : ""}`}
-              onClick={() => setDiffMode("working")}
-            >
-              未提交
-            </button>
-            <button
-              type="button"
-              className={`seg-btn ${diffMode === "unstaged" ? "active" : ""}`}
-              onClick={() => setDiffMode("unstaged")}
-            >
-              未暂存
-            </button>
-            <button
-              type="button"
-              className={`seg-btn ${diffMode === "staged" ? "active" : ""}`}
-              onClick={() => setDiffMode("staged")}
-            >
-              已暂存
-            </button>
-            <button
-              type="button"
-              className={`seg-btn ${diffMode === "branch" ? "active" : ""}`}
-              onClick={() => setDiffMode("branch")}
-            >
-              分支对比
-            </button>
-            <button
-              type="button"
-              className={`seg-btn ${diffMode === "commits" ? "active" : ""}`}
-              onClick={() => setDiffMode("commits")}
-            >
-              提交历史
-            </button>
-
-            </>}
-
-            <div className="diff-layout-switch">
-              <button
-                type="button"
-                className={`seg-btn ${diffLayout === "unified" ? "active" : ""}`}
-                onClick={() => setDiffLayout("unified")}
-                title="统一 Diff 视图"
-              >
-                统一
-              </button>
-              <button
-                type="button"
-                className={`seg-btn ${diffLayout === "split" ? "active" : ""}`}
-                onClick={() => setDiffLayout("split")}
-                title="左右并排对比视图"
-              >
-                并排
-              </button>
-              <button
-                type="button"
-                className={`seg-btn ${wordWrap ? "active" : ""}`}
-                onClick={() => setWordWrap((v) => !v)}
-                title="切换代码自动换行 (Toggle word wrap)"
-              >
-                换行
-              </button>
-              <button
-                type="button"
-                className="seg-btn"
-                onClick={handleCopyGitApply}
-                disabled={whitespaceFiltered}
-                title={whitespaceFiltered ? "显示空白字符后可复制完整 git apply 命令" : "复制 git apply 命令到剪贴板"}
-              >
-                git apply
-              </button>
-              <button
-                type="button"
-                className="seg-btn"
-                onClick={handleCopyRawPatch}
-                title="复制原始 Patch 补丁文本"
-              >
-                复制 Patch
-              </button>
-              {diffMode !== "lastTurn" && <>
+          {/* Official 26.1120 Single-Row Changes Header Toolbar (397775 / 809359 / 397404) */}
+          {(() => {
+            const sourceLabels: Record<typeof diffMode, string> = {
+              lastTurn: "最近一轮",
+              branch: "分支",
+              working: "未提交",
+              unstaged: "未暂存",
+              staged: "已暂存",
+              commits: "提交",
+            };
+            const selectedCommitObj = diffMode === "commits" && selectedCommitHash
+              ? history?.commits.find((c) => c.hash === selectedCommitHash)
+              : null;
+            const currentSourceLabel = selectedCommitObj
+              ? `提交 · ${selectedCommitObj.shortHash}`
+              : sourceLabels[diffMode];
+            const isGitRepo = Boolean(gitStatus?.isGitRepo);
+            const hasRepoChanges = (gitStatus?.entries?.length || 0) > 0 || displayedEntries.length > 0;
+            const noRepoReason = "当前目录不是 Git 仓库";
+            const busyReason = "Git 操作进行中";
+            const commitDisabledReason = !cwd || !isGitRepo
+              ? noRepoReason
+              : gitWriteBusy
+                ? busyReason
+                : !hasRepoChanges
+                  ? "当前没有可提交的更改"
+                  : "";
+            const pushDisabledReason = !cwd || !isGitRepo
+              ? noRepoReason
+              : gitWriteBusy
+                ? busyReason
+                : !gitStatus?.branch
+                  ? "当前处于分离 HEAD，请先创建分支"
+                  : "";
+            const branchDisabledReason = !cwd || !isGitRepo
+              ? noRepoReason
+              : gitWriteBusy
+                ? busyReason
+                : "";
+            const prDisabledReason = !cwd || !isGitRepo
+              ? noRepoReason
+              : gitWriteBusy
+                ? busyReason
+                : !gitStatus?.branch
+                  ? "当前处于分离 HEAD，请先创建分支"
+                  : !gitStatus?.upstreamRef
+                    ? "请先推送当前分支到远端并登录 GitHub CLI 后创建 PR"
+                    : "";
+            return (
+              <div className="diff-mode-bar" data-testid="changes-header-toolbar">
                 <button
                   type="button"
-                  className={`seg-btn ${hideWhitespace ? "active" : ""}`}
-                  aria-label="“变更”选项"
+                  className="diff-source-trigger"
+                  aria-label="查阅来源"
                   aria-haspopup="menu"
-                  title="“变更”选项"
-                  popoverTarget="diff-display-options"
+                  title="查阅来源"
+                  popoverTarget="diff-source-menu"
+                  onClick={(event) => positionReviewPopover(event, setSourceMenuPos, 188, "left")}
                 >
-                  <EllipsisIcon size={14} />
+                  <span className="diff-source-trigger-label">{currentSourceLabel}</span>
+                  <ChevronDownIcon size={12} />
                 </button>
-                <div id="diff-display-options" className="diff-display-options" popover="auto" role="menu" aria-label="“变更”选项"
-                  onToggle={event => {
-                    if (event.currentTarget.matches(":popover-open")) event.currentTarget.querySelector("button")?.focus();
-                  }}>
+                <div
+                  id="diff-source-menu"
+                  className="diff-popover-menu diff-source-menu"
+                  popover="auto"
+                  role="menu"
+                  aria-label="查阅来源"
+                  style={sourceMenuPos}
+                  onToggle={(event) => {
+                    if (event.currentTarget.matches(":popover-open")) {
+                      event.currentTarget.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus();
+                    }
+                  }}
+                >
                   <button
                     type="button"
-                    role="menuitemcheckbox"
-                    aria-checked={hideWhitespace}
-                    popoverTarget="diff-display-options"
+                    role="menuitemradio"
+                    aria-checked={diffMode === "lastTurn"}
+                    popoverTarget="diff-source-menu"
                     popoverTargetAction="hide"
-                    onClick={() => {
-                      setHideWhitespace(current => !current);
-                      setDiffContent("");
-                      setLoadingDiff(true);
-                      setCommentLineIdx(null);
-                      setCommentText("");
+                    onClick={() => setDiffMode("lastTurn")}
+                  >
+                    <span>最近一轮</span>
+                    {diffMode === "lastTurn" && <CheckIcon size={13} />}
+                  </button>
+                  {!lastTurnOnly && <>
+                    <div className="diff-popover-sep" role="separator" />
+                    <button
+                      type="button"
+                      role="menuitemradio"
+                      aria-checked={diffMode === "branch"}
+                      popoverTarget="diff-source-menu"
+                      popoverTargetAction="hide"
+                      onClick={() => setDiffMode("branch")}
+                    >
+                      <span>分支</span>
+                      {diffMode === "branch" && <CheckIcon size={13} />}
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitemradio"
+                      aria-checked={diffMode === "working"}
+                      popoverTarget="diff-source-menu"
+                      popoverTargetAction="hide"
+                      onClick={() => setDiffMode("working")}
+                    >
+                      <span>未提交</span>
+                      {diffMode === "working" && <CheckIcon size={13} />}
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitemradio"
+                      aria-checked={diffMode === "unstaged"}
+                      popoverTarget="diff-source-menu"
+                      popoverTargetAction="hide"
+                      onClick={() => setDiffMode("unstaged")}
+                    >
+                      <span>未暂存</span>
+                      {diffMode === "unstaged" && <CheckIcon size={13} />}
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitemradio"
+                      aria-checked={diffMode === "staged"}
+                      popoverTarget="diff-source-menu"
+                      popoverTargetAction="hide"
+                      onClick={() => setDiffMode("staged")}
+                    >
+                      <span>已暂存</span>
+                      {diffMode === "staged" && <CheckIcon size={13} />}
+                    </button>
+                    <div className="diff-popover-sep" role="separator" />
+                    <button
+                      type="button"
+                      role="menuitemradio"
+                      aria-checked={diffMode === "commits"}
+                      popoverTarget="diff-source-menu"
+                      popoverTargetAction="hide"
+                      onClick={() => setDiffMode("commits")}
+                    >
+                      <span>提交</span>
+                      {diffMode === "commits" && <CheckIcon size={13} />}
+                    </button>
+                  </>}
+                </div>
+
+                <div className="diff-layout-switch">
+                  {!lastTurnOnly && (
+                    <button
+                      type="button"
+                      className="diff-toolbar-icon-btn"
+                      onClick={() => {
+                        onRefreshGit();
+                        showToast("已刷新 Git 状态");
+                      }}
+                      disabled={!cwd}
+                      aria-label="刷新"
+                      title="刷新"
+                    >
+                      <RefreshIcon size={13} />
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    className={`diff-toolbar-icon-btn ${hideWhitespace || wordWrap || diffsCollapsed ? "active" : ""}`}
+                    aria-label="“变更”选项"
+                    aria-haspopup="menu"
+                    title="“变更”选项"
+                    popoverTarget="diff-display-options"
+                    onClick={(event) => positionReviewPopover(event, setOptionsMenuPos, 224, "right")}
+                  >
+                    <EllipsisIcon size={14} />
+                  </button>
+                  <div
+                    id="diff-display-options"
+                    className="diff-popover-menu diff-display-options"
+                    popover="auto"
+                    role="menu"
+                    aria-label="“变更”选项"
+                    style={optionsMenuPos}
+                    onToggle={(event) => {
+                      if (event.currentTarget.matches(":popover-open")) {
+                        event.currentTarget.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus();
+                      }
                     }}
                   >
-                    <span>隐藏空白字符</span>
-                    {hideWhitespace && <CheckIcon size={13} />}
+                    {diffMode !== "lastTurn" && (
+                      <button
+                        type="button"
+                        role="menuitemcheckbox"
+                        aria-checked={hideWhitespace}
+                        popoverTarget="diff-display-options"
+                        popoverTargetAction="hide"
+                        onClick={() => {
+                          setHideWhitespace(current => !current);
+                          setDiffContent("");
+                          setLoadingDiff(true);
+                          setCommentLineIdx(null);
+                          setCommentText("");
+                        }}
+                      >
+                        <span>隐藏空白字符</span>
+                        {hideWhitespace && <CheckIcon size={13} />}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      role="menuitem"
+                      aria-pressed={wordWrap}
+                      popoverTarget="diff-display-options"
+                      popoverTargetAction="hide"
+                      onClick={() => setWordWrap((v) => !v)}
+                    >
+                      <span>自动换行</span>
+                      {wordWrap && <CheckIcon size={13} />}
+                    </button>
+                    <div className="diff-popover-sep" role="separator" />
+                    <button
+                      type="button"
+                      role="menuitemradio"
+                      aria-checked={diffLayout === "unified"}
+                      popoverTarget="diff-display-options"
+                      popoverTargetAction="hide"
+                      onClick={() => setDiffLayout("unified")}
+                    >
+                      <span>统一</span>
+                      {diffLayout === "unified" && <CheckIcon size={13} />}
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitemradio"
+                      aria-checked={diffLayout === "split"}
+                      popoverTarget="diff-display-options"
+                      popoverTargetAction="hide"
+                      onClick={() => setDiffLayout("split")}
+                    >
+                      <span>并排</span>
+                      {diffLayout === "split" && <CheckIcon size={13} />}
+                    </button>
+                    <div className="diff-popover-sep" role="separator" />
+                    <button
+                      type="button"
+                      role="menuitem"
+                      popoverTarget="diff-display-options"
+                      popoverTargetAction="hide"
+                      onClick={() => setDiffsCollapsed((v) => !v)}
+                    >
+                      <span>{diffsCollapsed ? "展开全部差异" : "折叠全部差异"}</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      popoverTarget="diff-display-options"
+                      popoverTargetAction="hide"
+                      disabled={whitespaceFiltered || !diffContent.trim()}
+                      title={whitespaceFiltered ? "显示空白字符后可复制完整 git apply 命令" : !diffContent.trim() ? "当前暂无改动差异可复制" : "复制 git apply 命令到剪贴板"}
+                      onClick={handleCopyGitApply}
+                    >
+                      <span>复制 git apply 命令</span>
+                    </button>
+                    <div className="diff-popover-sep" role="separator" />
+                    <button
+                      type="button"
+                      role="menuitem"
+                      disabled
+                      aria-disabled="true"
+                      title="差异视图暂不支持加载完整文件上下文"
+                    >
+                      <span>加载完整文件</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      disabled
+                      aria-disabled="true"
+                      title="差异视图暂不支持词级差异高亮"
+                    >
+                      <span>词级差异</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      disabled
+                      aria-disabled="true"
+                      title="差异视图暂不支持隐藏导入内容"
+                    >
+                      <span>隐藏导入内容</span>
+                    </button>
+                  </div>
+
+                  <button
+                    ref={gitActionsTriggerRef}
+                    type="button"
+                    className="diff-git-actions-trigger"
+                    aria-label="Git 操作"
+                    aria-haspopup="menu"
+                    title="Git 操作"
+                    popoverTarget="diff-git-actions-menu"
+                    onClick={(event) => positionReviewPopover(event, setGitMenuPos, 200, "right")}
+                  >
+                    <GitBranchIcon size={13} />
+                    <span>Git 操作</span>
+                    <ChevronDownIcon size={11} />
+                  </button>
+                  <div
+                    id="diff-git-actions-menu"
+                    className="diff-popover-menu diff-git-actions-menu"
+                    popover="auto"
+                    role="menu"
+                    aria-label="Git 操作"
+                    style={gitMenuPos}
+                    onToggle={(event) => {
+                      if (event.currentTarget.matches(":popover-open")) {
+                        event.currentTarget.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus();
+                      }
+                    }}
+                  >
+                    <button
+                      type="button"
+                      role="menuitem"
+                      popoverTarget="diff-git-actions-menu"
+                      popoverTargetAction="hide"
+                      disabled={Boolean(commitDisabledReason)}
+                      aria-disabled={Boolean(commitDisabledReason) || undefined}
+                      title={commitDisabledReason || "提交当前仓库更改"}
+                      onClick={() => openGitModal("commit")}
+                    >
+                      <span>提交…</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      popoverTarget="diff-git-actions-menu"
+                      popoverTargetAction="hide"
+                      disabled={Boolean(pushDisabledReason)}
+                      aria-disabled={Boolean(pushDisabledReason) || undefined}
+                      title={pushDisabledReason || "推送当前分支到远程仓库"}
+                      onClick={() => void handlePush()}
+                    >
+                      <span>{pushing ? "推送中…" : "推送"}</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      popoverTarget="diff-git-actions-menu"
+                      popoverTargetAction="hide"
+                      disabled={Boolean(branchDisabledReason)}
+                      aria-disabled={Boolean(branchDisabledReason) || undefined}
+                      title={branchDisabledReason || "基于当前提交创建新分支"}
+                      onClick={() => openGitModal("branch")}
+                    >
+                      <span>创建分支…</span>
+                    </button>
+                    <div className="diff-popover-sep" role="separator" />
+                    <button
+                      type="button"
+                      role="menuitem"
+                      popoverTarget="diff-git-actions-menu"
+                      popoverTargetAction="hide"
+                      disabled={Boolean(prDisabledReason)}
+                      aria-disabled={Boolean(prDisabledReason) || undefined}
+                      title={prDisabledReason || "使用 GitHub CLI 创建 Pull Request"}
+                      onClick={() => openGitModal("pr")}
+                    >
+                      <span>创建 PR…</span>
+                    </button>
+                  </div>
+
+                  <button
+                    type="button"
+                    className={`diff-toolbar-icon-btn ${fileTreeWidth > 0 ? "active" : ""}`}
+                    onClick={() => setFileTreeWidth((value) => (value > 0 ? 0 : 250))}
+                    aria-label={fileTreeWidth > 0 ? "隐藏文件" : "显示文件"}
+                    aria-pressed={fileTreeWidth > 0}
+                    title={fileTreeWidth > 0 ? "隐藏文件" : "显示文件"}
+                  >
+                    <FolderIcon size={14} />
                   </button>
                 </div>
-              </>}
-              {!lastTurnOnly && (
-              <button
-                type="button"
-                className="seg-btn"
-                onClick={() => {
-                  onRefreshGit();
-                  showToast("已刷新 Git 状态");
-                }}
-                title="刷新 Git 变更状态"
-              >
-                <RefreshIcon size={11} />
-              </button>
-              )}
-            </div>
-          </div>
+              </div>
+            );
+          })()}
 
           {needsBaseBranch && (
             <div className="diff-branch-filter-row">
@@ -3693,28 +3989,36 @@ export const DiffDrawer: React.FC<DiffDrawerProps> = ({
                 {comparisonPending ? "正在读取差异…" : `无法读取差异：${comparison?.error}`}
               </div>
             ) : displayedEntries.length === 0 && modelReviewComments.length === 0 ? (
-              /* Official Codex App 1:1 Empty State Card */
+              /* Official Codex App 26.1120 Empty State Card */
               <div className="diff-empty-state-card">
                 <div className="diff-empty-icon-circle">
-                  <CheckIcon size={24} />
+                  {gitStatus?.isGitRepo === false ? <GitBranchIcon size={22} /> : <CheckIcon size={24} />}
                 </div>
                 <div className="diff-empty-title">
-                  {whitespaceFiltered ? "隐藏空白字符后没有文件差异" : diffMode === "staged"
-                    ? "没有已暂存的更改"
-                    : diffMode === "unstaged"
-                    ? "无未暂存更改"
-                    : diffMode === "working"
-                    ? "工作树干净，没有未提交更改"
-                    : "当前无文件差异"}
+                  {gitStatus?.isGitRepo === false
+                    ? "创建 Git 代码仓库"
+                    : whitespaceFiltered
+                      ? "隐藏空白字符后没有文件差异"
+                      : diffMode === "staged"
+                        ? "无暂存更改"
+                        : diffMode === "unstaged"
+                          ? "无未暂存更改"
+                          : "尚无文件更改"}
                 </div>
                 <div className="diff-empty-desc">
-                  {whitespaceFiltered ? "可在“变更”选项中显示空白字符" : diffMode === "staged"
-                    ? "在更改列表中点击暂存按钮，将修改纳入提交范围"
-                    : diffMode === "unstaged"
-                    ? "代码更改将在此处显示"
-                    : diffMode === "working"
-                    ? "项目工作区当前没有变动，修改文件后将自动显示在这里"
-                    : diffMode === "commits" ? "该提交与父提交没有文件差异" : "此分支与基准分支内容一致"}
+                  {gitStatus?.isGitRepo === false
+                    ? "追踪、审阅和撤销此项目的更改。"
+                    : whitespaceFiltered
+                      ? "可在“变更”选项中显示空白字符"
+                      : diffMode === "staged"
+                        ? "接受编辑内容并暂存"
+                        : diffMode === "unstaged"
+                          ? "代码更改将在此处显示"
+                          : diffMode === "commits"
+                            ? "该提交与父提交没有文件差异"
+                            : diffMode === "branch"
+                              ? "此分支与基准分支内容一致"
+                              : "此项目中的更改将显示在此处。"}
                 </div>
               </div>
             ) : (
@@ -3859,6 +4163,28 @@ export const DiffDrawer: React.FC<DiffDrawerProps> = ({
                     <div className="empty-hint-small">正在加载 Diff...</div>
                   ) : !diffContent.trim() ? (
                     <div className="empty-hint-small">选择文件以查看详细差异</div>
+                  ) : diffsCollapsed ? (
+                    <div className="diff-collapsed-list" data-testid="diff-collapsed-list">
+                      {collapsedDiffFiles.map((item) => (
+                        <div key={item.file} className="diff-collapsed-file-row">
+                          <span className="diff-file-path" title={item.file}>{item.file}</span>
+                          <span className="diff-stat-inline">
+                            <span className="diff-add">+{item.additions}</span>{" "}
+                            <span className="diff-del">-{item.deletions}</span>
+                          </span>
+                          <button
+                            type="button"
+                            className="mini-link-btn"
+                            onClick={() => {
+                              setSelectedFile(item.file === "当前变更" ? null : item.file);
+                              setDiffsCollapsed(false);
+                            }}
+                          >
+                            展开
+                          </button>
+                        </div>
+                      ))}
+                    </div>
                   ) : diffLayout === "split" ? (
                     <div className={`diff-split-grid ${wordWrap ? "diff-word-wrap" : ""}`}>
                       {["旧版本 (Original)", "新版本 (Modified)"].map((title, side) => (
@@ -3978,149 +4304,6 @@ export const DiffDrawer: React.FC<DiffDrawerProps> = ({
             )}
           </div>
 
-          {/* Docked Commit & Push Section at the Bottom */}
-          {((!lastTurnOnly && diffMode !== "commits") || shortcutGitCwd === cwd) && (
-            <div className="diff-commit-dock">
-              {showPrModal && (
-                <div
-                  className="diff-pr-panel"
-                  onKeyDown={(e) => {
-                    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
-                    if (e.key === "Escape") {
-                      e.preventDefault();
-                      e.stopPropagation();
-                      setShowPrModal(false);
-                    }
-                  }}
-                >
-                  <div className="diff-pr-panel-header">
-                    <strong>创建 GitHub Pull Request</strong>
-                    <button
-                      type="button"
-                      className="icon-btn"
-                      onClick={() => setShowPrModal(false)}
-                    >
-                      <XIcon size={12} />
-                    </button>
-                  </div>
-                  <input
-                    className="commit-input"
-                    ref={prTitleInputRef}
-                    placeholder="PR 标题..."
-                    value={prTitle}
-                    onChange={(e) => { prDraftRef.current.title = e.target.value; setPrTitle(e.target.value); }}
-                  />
-                  <textarea
-                    className="commit-input"
-                    rows={3}
-                    placeholder="PR 描述与变更摘要..."
-                    value={prBody}
-                    onChange={(e) => { prDraftRef.current.body = e.target.value; setPrBody(e.target.value); }}
-                    style={{ height: "auto" }}
-                  />
-                  <div className="diff-pr-panel-footer">
-                    <label className="checkbox-inline">
-                      <input
-                        type="checkbox"
-                        checked={prDraft}
-                        onChange={(e) => setPrDraft(e.target.checked)}
-                      />
-                      <span>草稿 (Draft PR)</span>
-                    </label>
-                    <button type="button" className="secondary-btn compact" disabled={gitWriteBusy || (!!prTitle.trim() && !!prBody.trim())} onClick={handleGeneratePrMessage}>生成标题与描述</button>
-                    {generationKind === "pull_request" && <button type="button" className="secondary-btn compact" onClick={cancelGeneration}>取消生成</button>}
-                    <button
-                      type="button"
-                      className="primary-btn compact"
-                      disabled={gitWriteBusy}
-                      onClick={handleCreatePr}
-                    >
-                      {creatingPr ? "创建中..." : "创建 PR"}
-                    </button>
-                  </div>
-                </div>
-              )}
-
-              <div className="diff-commit-box">
-                <input
-                  className="commit-input"
-                  ref={commitInputRef}
-                  placeholder="输入 Git 提交说明 (留空自动生成)..."
-                  value={commitMessage}
-                  onChange={(e) => { commitDraftRef.current = e.target.value; setCommitMessage(e.target.value); }}
-                  onKeyDown={(e) => {
-                    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
-                    if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
-                      e.preventDefault();
-                      handleCommit();
-                    }
-                  }}
-                />
-                <button
-                  type="button"
-                  className="secondary-btn compact"
-                  onClick={handleGenerateCommitMessage}
-                  disabled={gitWriteBusy}
-                  title="根据真实 Git 改动和提交指令生成提交说明"
-                >
-                  <SparklesIcon size={12} />
-                  <span>{generationKind === "commit" ? "生成中…" : "生成"}</span>
-                </button>
-                {generationKind === "commit" && <button type="button" className="secondary-btn compact" onClick={cancelGeneration}>取消生成</button>}
-                <button
-                  type="button"
-                  className="primary-btn compact"
-                  disabled={gitWriteBusy || (!commitMessage.trim() && displayedEntries.length === 0)}
-                  onClick={handleCommit}
-                  title="git commit 提交更改"
-                >
-                  <CheckIcon size={13} />
-                  <span>{committing ? "提交中" : "提交"}</span>
-                </button>
-                <button
-                  type="button"
-                  className="secondary-btn compact"
-                  disabled={gitWriteBusy || (!commitMessage.trim() && displayedEntries.length === 0)}
-                  onClick={handleCommitAndPush}
-                  title="提交并推送到远程分支 (Commit and push)"
-                >
-                  <span>提交并推送 ↑</span>
-                </button>
-                <button
-                  type="button"
-                  className="secondary-btn compact"
-                  disabled={gitWriteBusy}
-                  onClick={handlePush}
-                  title="git push 推送到远端分支"
-                >
-                  <span>{pushing ? "推送中..." : "推送"}</span>
-                </button>
-                <button
-                  type="button"
-                  className="secondary-btn compact"
-                  onClick={() => setShowPrModal((v) => !v)}
-                  title="使用 GitHub CLI 创建 Pull Request"
-                >
-                  <span>PR</span>
-                </button>
-              </div>
-
-              <div className="diff-git-subbar">
-                <label className="checkbox-inline">
-                  <input
-                    type="checkbox"
-                    checked={gitPreferences["git-always-force-push"] || forceWithLease}
-                    disabled={gitPreferences["git-always-force-push"]}
-                    onChange={(e) => setForceWithLease(e.target.checked)}
-                  />
-                  <span>--force-with-lease</span>
-                </label>
-                {diffLayout === "unified" && <span className="muted-text" style={{ marginLeft: "auto", fontSize: "calc(11px * var(--font-ui-scale, 1))" }}>
-                  点击任意 Diff 行可向 Codex 发送行级评审
-                </span>}
-              </div>
-            </div>
-          )}
         </div>
       ) : null}
 
@@ -4523,87 +4706,256 @@ export const DiffDrawer: React.FC<DiffDrawerProps> = ({
         </div>
       ) : null}
 
-      {/* TAB 3: SUMMARY & ARTIFACTS */}
-      {activeKind === "summary" ? (
-        <div className="diff-drawer-body workbench-summary-body">
-          <div className="workbench-section-card">
-            <div className="workbench-section-title">
-              会话变更文件摘要 ({threadSummaryData.modifiedFiles.length})
+      {/* Modal Dialog: Git Commit (Official 397404) */}
+      {showCommitModal && (
+        <div
+          className="diff-git-modal-backdrop"
+          onClick={(event) => {
+            if (event.target === event.currentTarget) closeGitModal("commit");
+          }}
+        >
+          <div
+            className="diff-git-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="diff-commit-modal-title"
+            data-testid="diff-commit-modal"
+          >
+            <div className="diff-git-modal-header">
+              <h2 id="diff-commit-modal-title">提交更改</h2>
+              <button
+                type="button"
+                className="icon-btn"
+                aria-label="关闭"
+                onClick={() => closeGitModal("commit")}
+              >
+                <XIcon size={14} />
+              </button>
             </div>
-            {threadSummaryData.modifiedFiles.length === 0 ? (
-              <div className="empty-hint-small">当前对话尚未产生文件修改记录</div>
-            ) : (
-              <div className="workbench-summary-list">
-                {threadSummaryData.modifiedFiles.map(([path, info]) => (
-                  <div
-                    key={path}
-                    className="diff-file-row"
-                    onClick={() => {
-                      setSelectedFile(path);
-                      setActiveTab("changes");
-                    }}
+            <div className="diff-git-modal-body">
+              <input
+                className="commit-input"
+                ref={commitInputRef}
+                placeholder="输入 Git 提交说明 (留空自动生成)..."
+                value={commitMessage}
+                onChange={(e) => { commitDraftRef.current = e.target.value; setCommitMessage(e.target.value); }}
+                onKeyDown={(e) => {
+                  if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                  if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+                    e.preventDefault();
+                    void handleCommit();
+                  }
+                }}
+              />
+              <div className="diff-git-modal-row">
+                <label className="checkbox-inline">
+                  <input
+                    type="checkbox"
+                    checked={gitPreferences["git-always-force-push"] || forceWithLease}
+                    disabled={gitPreferences["git-always-force-push"]}
+                    onChange={(e) => setForceWithLease(e.target.checked)}
+                  />
+                  <span>--force-with-lease</span>
+                </label>
+                <div className="diff-git-modal-inline-actions">
+                  <button
+                    type="button"
+                    className="secondary-btn compact"
+                    onClick={handleGenerateCommitMessage}
+                    disabled={gitWriteBusy}
+                    title="根据当前 Git 改动生成提交说明"
                   >
-                    <span className="git-status-tag status-m">{info.kind}</span>
-                    <span className="diff-file-path">{path}</span>
-                    <span className="badge-pill">{info.count} 次变更</span>
-                  </div>
-                ))}
+                    <SparklesIcon size={12} />
+                    <span>{generationKind === "commit" ? "生成中…" : "生成"}</span>
+                  </button>
+                  {generationKind === "commit" && (
+                    <button type="button" className="secondary-btn compact" onClick={cancelGeneration}>
+                      取消生成
+                    </button>
+                  )}
+                </div>
               </div>
-            )}
-          </div>
-
-          <div className="workbench-section-card">
-            <div className="workbench-section-title">
-              提取的代码与文档工件 ({threadSummaryData.artifacts.length})
             </div>
-            {threadSummaryData.artifacts.length === 0 ? (
-              <div className="empty-hint-small">对话回复中的代码块将自动整理在此处</div>
-            ) : (
-              <div className="workbench-artifacts-list">
-                {threadSummaryData.artifacts.map((art, idx) => (
-                  <details key={idx} className="workbench-artifact-item">
-                    <summary>{art.title}</summary>
-                    <pre className="workbench-artifact-pre">{art.code}</pre>
-                  </details>
-                ))}
-              </div>
-            )}
-          </div>
-
-          <div className="workbench-section-card">
-            <div className="workbench-section-title">
-              已执行的命令与后台任务 ({threadSummaryData.commands.length})
+            <div className="diff-git-modal-footer">
+              <button
+                type="button"
+                className="secondary-btn compact"
+                onClick={() => closeGitModal("commit")}
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                className="secondary-btn compact"
+                disabled={gitWriteBusy || (!commitMessage.trim() && (gitStatus?.entries?.length || 0) === 0 && displayedEntries.length === 0)}
+                onClick={handleCommitAndPush}
+              >
+                提交并推送
+              </button>
+              <button
+                type="button"
+                className="primary-btn compact"
+                disabled={gitWriteBusy || (!commitMessage.trim() && (gitStatus?.entries?.length || 0) === 0 && displayedEntries.length === 0)}
+                onClick={handleCommit}
+              >
+                {committing ? "提交中…" : "提交"}
+              </button>
             </div>
-            {threadSummaryData.commands.length === 0 ? (
-              <div className="empty-hint-small">暂无命令执行记录</div>
-            ) : (
-              <div className="workbench-summary-list">
-                {threadSummaryData.commands.map((cmd, idx) => {
-                  const isErr =
-                    cmd.status === "failed" ||
-                    cmd.status === "declined" ||
-                    (typeof cmd.exitCode === "number" && cmd.exitCode !== 0);
-                  const isOk =
-                    !isErr &&
-                    (cmd.exitCode === 0 || cmd.status === "completed");
-                  const statusClass = isErr ? "status-d" : isOk ? "status-s" : "status-m";
-                  const statusLabel = isErr ? "ERR" : isOk ? "OK" : "RUN";
-                  return (
-                    <div key={idx} className="diff-file-row">
-                      <span className={`git-status-tag ${statusClass}`}>
-                        {statusLabel}
-                      </span>
-                      <span className="diff-file-path" title={cmd.cmd}>
-                        {cmd.cmd}
-                      </span>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
           </div>
         </div>
-      ) : null}
+      )}
+
+      {/* Modal Dialog: Create Branch (Official 397404) */}
+      {showBranchModal && (
+        <div
+          className="diff-git-modal-backdrop"
+          onClick={(event) => {
+            if (event.target === event.currentTarget) closeGitModal("branch");
+          }}
+        >
+          <div
+            className="diff-git-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="diff-branch-modal-title"
+            data-testid="diff-branch-modal"
+          >
+            <div className="diff-git-modal-header">
+              <h2 id="diff-branch-modal-title">创建分支</h2>
+              <button
+                type="button"
+                className="icon-btn"
+                aria-label="关闭"
+                onClick={() => closeGitModal("branch")}
+              >
+                <XIcon size={14} />
+              </button>
+            </div>
+            <form
+              onSubmit={(event) => {
+                event.preventDefault();
+                void handleCreateBranch();
+              }}
+            >
+              <div className="diff-git-modal-body">
+                <input
+                  ref={branchInputRef}
+                  className="commit-input"
+                  placeholder="输入新分支名称..."
+                  aria-label="分支名称"
+                  value={newBranchName}
+                  onChange={(e) => setNewBranchName(e.target.value)}
+                />
+              </div>
+              <div className="diff-git-modal-footer">
+                <button
+                  type="button"
+                  className="secondary-btn compact"
+                  onClick={() => closeGitModal("branch")}
+                >
+                  取消
+                </button>
+                <button
+                  type="submit"
+                  className="primary-btn compact"
+                  disabled={gitWriteBusy || !newBranchName.trim()}
+                >
+                  {creatingBranch ? "创建中…" : "创建分支"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Dialog: Create Pull Request (Official 397404) */}
+      {showPrModal && (
+        <div
+          className="diff-git-modal-backdrop"
+          onClick={(event) => {
+            if (event.target === event.currentTarget) closeGitModal("pr");
+          }}
+        >
+          <div
+            className="diff-git-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="diff-pr-modal-title"
+            data-testid="diff-pr-modal"
+          >
+            <div className="diff-git-modal-header">
+              <h2 id="diff-pr-modal-title">创建 Pull Request</h2>
+              <button
+                type="button"
+                className="icon-btn"
+                aria-label="关闭"
+                onClick={() => closeGitModal("pr")}
+              >
+                <XIcon size={14} />
+              </button>
+            </div>
+            <div className="diff-git-modal-body">
+              <input
+                className="commit-input"
+                ref={prTitleInputRef}
+                placeholder="PR 标题..."
+                value={prTitle}
+                onChange={(e) => { prDraftRef.current.title = e.target.value; setPrTitle(e.target.value); }}
+              />
+              <textarea
+                className="commit-input"
+                rows={4}
+                placeholder="PR 描述与变更摘要..."
+                value={prBody}
+                onChange={(e) => { prDraftRef.current.body = e.target.value; setPrBody(e.target.value); }}
+                style={{ height: "auto" }}
+              />
+              <div className="diff-git-modal-row">
+                <label className="checkbox-inline">
+                  <input
+                    type="checkbox"
+                    checked={prDraft}
+                    onChange={(e) => setPrDraft(e.target.checked)}
+                  />
+                  <span>草稿 (Draft PR)</span>
+                </label>
+                <div className="diff-git-modal-inline-actions">
+                  <button
+                    type="button"
+                    className="secondary-btn compact"
+                    disabled={gitWriteBusy || (!!prTitle.trim() && !!prBody.trim())}
+                    onClick={handleGeneratePrMessage}
+                  >
+                    生成标题与描述
+                  </button>
+                  {generationKind === "pull_request" && (
+                    <button type="button" className="secondary-btn compact" onClick={cancelGeneration}>
+                      取消生成
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+            <div className="diff-git-modal-footer">
+              <button
+                type="button"
+                className="secondary-btn compact"
+                onClick={() => closeGitModal("pr")}
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                className="primary-btn compact"
+                disabled={gitWriteBusy}
+                onClick={handleCreatePr}
+              >
+                {creatingPr ? "创建中…" : "创建 PR"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
       {discardConfirmation && <FileDiscardDialog onDecision={discard => {
         const resolve = discardResolverRef.current;
         discardResolverRef.current = null;

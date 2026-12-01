@@ -13,12 +13,17 @@ const exports = {};
 vm.runInNewContext(ts.transpileModule(fs.readFileSync("src/components/CloudPreferencesSettings.tsx", "utf8"), {
   compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.React, esModuleInterop: true },
 }).outputText, { exports, require: name => {
+  if (name.endsWith(".css")) return {};
   assert.equal(name, "react");
   return { createElement: (type, props, ...children) => ({ type, props: props || {}, children: children.flat(Infinity) }) };
 } });
 const nodes = node => node && typeof node === "object" ? [node, ...node.children.flatMap(nodes)] : [];
 const tree = exports.CloudPreferencesSettings();
+assert.match(JSON.stringify(tree), /差异视图/);
+assert.match(JSON.stringify(tree), /分支格式/);
 assert.match(JSON.stringify(tree), /尚未连接云端偏好服务/);
 assert.ok(nodes(tree).some(node => node.props.role === "status"));
-assert.ok(!nodes(tree).some(node => ["input", "select", "button"].includes(node.type)));
-console.log("PASS CP01-CP03: actual capability JSX, no fake local cloud writes, templates or save controls; authenticated cloud operations not tested");
+const interactiveControls = nodes(tree).filter(node => ["input", "select", "button"].includes(node.type));
+assert.ok(interactiveControls.length >= 4, "renders official 666047 diff-view + branch-format controls");
+assert.ok(interactiveControls.every(node => node.props.disabled === true), "all offline cloud controls are honestly disabled");
+console.log("PASS CP01-CP03: official 666047 CloudPreferencesSettings JSX, all controls honestly disabled offline without fake local writes");

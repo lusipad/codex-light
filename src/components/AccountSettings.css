@@ -4,14 +4,6 @@
   min-width: 0;
 }
 
-.account-settings-overview {
-  margin: -29px 0 -7px;
-  color: var(--settings-subtitle-color, var(--text-secondary));
-  font-size: calc(14px * var(--font-ui-scale, 1));
-  font-weight: 430;
-  line-height: 24px;
-}
-
 .account-settings-banner {
   margin: 0;
 }
@@ -180,8 +172,8 @@
   padding: 0 14px;
   border: 0;
   border-radius: var(--settings-control-radius, 10px);
-  background: var(--settings-switch-checked, var(--accent-blue, #0285ff));
-  color: #ffffff;
+  background: var(--settings-primary-btn-bg, #ffffff);
+  color: var(--settings-primary-btn-fg, #0d0d0d);
   font: inherit;
   font-size: calc(13px * var(--font-ui-scale, 1));
   font-weight: 500;
@@ -190,8 +182,14 @@
 }
 
 .account-settings .primary-btn:not(:disabled):hover {
-  filter: brightness(0.95);
+  background: var(--settings-primary-btn-hover-bg, rgba(255, 255, 255, 0.88));
+  filter: none;
   transform: none;
+}
+
+.account-settings .account-delete-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
 }
 
 .account-settings .account-logout-btn {

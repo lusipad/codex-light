@@ -2014,6 +2014,7 @@ await test("P12-2S4-04 extractLastCodeBlockFromTurns & QuickSearchModal 复制�
   );
 
   // Verify QuickSearchModal surfaces & executes 复制最后一个代码块
+  // (CW-08 collapses empty root/all to Official 2 items: 新聊天 / 打开文件夹; querying surfaces 复制最后一个代码块)
   const qsHost = compileInteractive("src/components/QuickSearchModal.tsx", {
     "@tauri-apps/api/path": { homeDir: async () => "C:/Users/test", normalize: async (p) => p },
     "../bridge": { callAppServer: async () => ({}), isTauriRuntime: () => false, tauriInvoke: async () => null },
@@ -2027,7 +2028,7 @@ await test("P12-2S4-04 extractLastCodeBlockFromTurns & QuickSearchModal 复制�
   const qsTree = qsHost.render(qsHost.exports.QuickSearchModal, {
     open: true,
     mode: "root",
-    initialQuery: { value: "" },
+    initialQuery: { value: "复制" },
     threads: [],
     chatHistoryReady: true,
     pinnedThreadIds: [],

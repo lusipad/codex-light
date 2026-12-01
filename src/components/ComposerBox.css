@@ -41,13 +41,13 @@
   box-sizing: border-box;
   border: 0;
   border-radius: 16px 16px 0 0;
-  background: #f3f3f3;
+  background: #f5f5f5;
   color: rgba(26, 28, 31, 0.5);
   user-select: none;
 }
 
 [data-theme="dark"] .codex-two-tier-composer.home .composer-context-topbar.composer-utility-bar-slot {
-  background: #232323;
+  background: #282828;
   color: rgba(255, 255, 255, 0.5);
 }
 

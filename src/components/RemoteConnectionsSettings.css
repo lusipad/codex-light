@@ -4,9 +4,9 @@
   --rc-text-primary: var(--settings-text-primary, var(--text-primary, #ffffff));
   --rc-text-secondary: var(--settings-subtitle-color, rgba(255, 255, 255, 0.65));
   --rc-text-muted: var(--settings-muted-text, rgba(255, 255, 255, 0.52));
-  --rc-divider: var(--settings-divider, rgba(255, 255, 255, 0.1));
-  --rc-surface-bg: var(--settings-canvas-bg, var(--bg-primary, #212121));
-  --rc-elevated-bg: #262626;
+  --rc-divider: var(--settings-divider, rgba(255, 255, 255, 0.08));
+  --rc-surface-bg: var(--settings-canvas-bg, #181818);
+  --rc-elevated-bg: #202020;
   --rc-control-bg: var(--settings-control-bg, rgba(255, 255, 255, 0.06));
   --rc-control-hover: var(--settings-control-hover-bg, rgba(255, 255, 255, 0.12));
   --rc-control-border: var(--settings-control-border, rgba(255, 255, 255, 0.14));
@@ -36,7 +36,7 @@
   --rc-text-primary: rgb(26, 28, 31);
   --rc-text-secondary: rgba(26, 28, 31, 0.68);
   --rc-text-muted: rgba(26, 28, 31, 0.54);
-  --rc-divider: rgba(26, 28, 31, 0.09);
+  --rc-divider: var(--settings-divider, rgba(26, 28, 31, 0.08));
   --rc-surface-bg: #ffffff;
   --rc-elevated-bg: #ffffff;
   --rc-control-bg: rgba(255, 255, 255, 0.98);

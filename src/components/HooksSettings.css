@@ -20,10 +20,9 @@
 
 .hooks-settings-header {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   gap: 16px;
-  margin-top: -29px;
 }
 
 .hooks-settings-subtitle {
@@ -52,7 +51,6 @@
   justify-content: center;
   width: 28px;
   height: 28px;
-  margin-top: -20px;
   padding: 0;
   border: 1px solid transparent;
   border-radius: 8px;
@@ -335,10 +333,10 @@
   max-width: calc(100vw - 32px);
   max-height: min(680px, calc(100dvh / var(--codex-window-zoom, 1) - 4rem));
   padding: 0;
-  border: 1px solid var(--border-default);
+  border: 1px solid var(--settings-control-border, var(--border-default));
   border-radius: 24px;
-  color: var(--text-primary);
-  background: var(--bg-primary);
+  color: var(--settings-text-primary, var(--text-primary));
+  background: var(--settings-canvas-bg, #181818);
   box-shadow: var(--shadow-lg);
 }
 
@@ -540,14 +538,14 @@
 
 /* Official 26.1120 136096 modal card retains 16px rounded border outside [data-settings-panel] main surface */
 .hooks-source-drawer .hooks-event-groups {
-  border: 1px solid var(--border-default);
+  border: 1px solid var(--settings-divider, rgba(255, 255, 255, 0.08));
   border-radius: 16px;
   overflow: hidden;
-  background: var(--bg-primary);
+  background: var(--settings-canvas-bg, #181818);
 }
 
 .hooks-event-group + .hooks-event-group {
-  border-top: 1px solid var(--border-subtle);
+  border-top: 1px solid var(--settings-divider, rgba(255, 255, 255, 0.08));
 }
 
 .hooks-event-header {

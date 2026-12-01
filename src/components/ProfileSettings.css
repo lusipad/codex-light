@@ -1,6 +1,6 @@
 /* Official 26.1120.6357.0 Profile Page & Edit Pane Design System (Light + Dark) */
 .public-profile-settings {
-  --profile-canvas-bg: var(--settings-canvas-bg, var(--bg-primary, #212121));
+  --profile-canvas-bg: var(--settings-canvas-bg, #181818);
   --profile-surface-bg: var(--bg-secondary, #171717);
   --profile-surface-elevated: var(--bg-card, #282828);
   --profile-border: var(--settings-divider, rgba(255, 255, 255, 0.1));
@@ -298,8 +298,8 @@
   padding: 0 14px;
   border: 0;
   border-radius: var(--settings-control-radius, 10px);
-  background: var(--profile-accent);
-  color: #ffffff;
+  background: var(--settings-primary-btn-bg, #ffffff);
+  color: var(--settings-primary-btn-fg, #0d0d0d);
   font: inherit;
   font-size: calc(13px * var(--font-ui-scale, 1));
   font-weight: 500;
@@ -308,7 +308,8 @@
 }
 
 .public-profile-settings .primary-btn:not(:disabled):hover {
-  filter: brightness(0.95);
+  background: var(--settings-primary-btn-hover-bg, rgba(255, 255, 255, 0.88));
+  filter: none;
 }
 
 /* Blocked Username Recovery Banner */

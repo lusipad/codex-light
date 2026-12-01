@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import { Search } from "lucide-react";
 import type { CodeReviewPreferencesState } from "../reviewPreferences";
 import { GeneralPreferenceSelect } from "./GeneralPreferenceSelect";
 import { ReviewProviderSettings } from "./ReviewProviderSettings";
@@ -134,8 +135,7 @@ export function CodeReviewSettings({ state, providerScope = "local" }: { state: 
   const target = state.preferences.githubLinkTarget;
   const unsupportedTarget = target !== "code-review-tab" && target !== "github";
   return <div className="settings-scroll-container code-review-settings">
-    <div className="code-review-top">
-      <p className="code-review-overview">选择 Codex 如何审查你的代码仓库中的变更</p>
+    {(state.error || state.syncError) && <div className="code-review-top">
       {state.error && <div role="alert" className="error-banner code-review-error-banner">
         <span>{state.error}</span>
         {!state.ready && <button type="button" className="secondary-btn-sm" disabled={state.busy}
@@ -145,7 +145,7 @@ export function CodeReviewSettings({ state, providerScope = "local" }: { state: 
         <span>{state.syncError}</span>
         <button type="button" className="secondary-btn-sm" onClick={state.retrySync}>重试同步</button>
       </div>}
-    </div>
+    </div>}
     <section className="settings-general-group" aria-labelledby="code-review-app-preferences-heading">
       <h3 id="code-review-app-preferences-heading">应用偏好设置</h3>
       <div className="settings-general-card code-review-card">
@@ -167,6 +167,25 @@ export function CodeReviewSettings({ state, providerScope = "local" }: { state: 
                 { value: "github", label: "遵循浏览器设置" },
               ]}
               onChange={value => void state.save({ githubLinkTarget: value })}
+            />
+          </div>
+        </div>
+        <div className="settings-general-row" title="当前桌面客户端暂不支持自定义审查链接复制格式">
+          <div className="settings-general-copy">
+            <label htmlFor="code-review-copy-link-target">将审查链接复制为</label>
+          </div>
+          <div className="settings-general-control">
+            <GeneralPreferenceSelect
+              id="code-review-copy-link-target"
+              label="将审查链接复制为"
+              value="provider"
+              disabled
+              className="code-review-select"
+              options={[
+                { value: "chatgpt", label: "ChatGPT 链接" },
+                { value: "provider", label: "托管平台链接" },
+              ]}
+              onChange={() => {}}
             />
           </div>
         </div>
@@ -216,6 +235,68 @@ export function CodeReviewSettings({ state, providerScope = "local" }: { state: 
         }}
       />
       {status === "error" && <p role="alert" className="code-review-instructions-error">未能保存说明，草稿已保留，请重试。</p>}
+    </section>
+    <section className="settings-general-group" aria-labelledby="code-navigation-heading">
+      <h3 id="code-navigation-heading">代码导航</h3>
+      <div className="settings-general-card code-review-card">
+        <div className="settings-general-row" title="当前桌面客户端未内置语言服务器宿主">
+          <div className="settings-general-copy">
+            <label htmlFor="code-navigation-enable">启用代码导航</label>
+            <p id="code-navigation-enable-desc">使用语言服务器查找项目中的定义和引用</p>
+          </div>
+          <div className="settings-general-control">
+            <label className="switch-control" title="当前桌面客户端未内置语言服务器宿主">
+              <input
+                id="code-navigation-enable"
+                type="checkbox"
+                role="switch"
+                checked={false}
+                disabled
+                aria-label="启用代码导航"
+                aria-describedby="code-navigation-enable-desc"
+                onChange={() => {}}
+              />
+              <span className="switch-slider" aria-hidden="true" />
+            </label>
+          </div>
+        </div>
+      </div>
+    </section>
+    <section className="settings-general-group code-review-repos-section" aria-labelledby="code-review-repos-heading">
+      <div className="code-review-repos-header">
+        <h3 id="code-review-repos-heading">代码仓库</h3>
+        <div title="请关联 GitHub 账户以配置代码仓库审查">
+          <GeneralPreferenceSelect
+            id="code-review-repos-provider"
+            label="Git 服务提供商"
+            value="github"
+            disabled
+            className="code-review-select"
+            options={[
+              { value: "github", label: "GitHub" },
+              { value: "gitlab", label: "GitLab" },
+            ]}
+            onChange={() => {}}
+          />
+        </div>
+      </div>
+      <p className="code-review-repos-desc">选择一个代码仓库，为其配置自动审查</p>
+      <label className="code-review-repos-search-wrap" title="关联 GitHub 账户后可搜索代码仓库">
+        <Search size={14} aria-hidden="true" />
+        <input
+          id="code-review-repository-search"
+          type="search"
+          className="code-review-repos-search"
+          aria-label="搜索代码仓库"
+          placeholder="搜索代码仓库"
+          value=""
+          disabled
+          onChange={() => {}}
+        />
+      </label>
+      <div className="code-review-repos-empty" role="status">
+        关联 GitHub 账户以配置代码仓库审查
+      </div>
     </section>
   </div>;
 }

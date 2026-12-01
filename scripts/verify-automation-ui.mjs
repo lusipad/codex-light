@@ -97,7 +97,7 @@ for (const owner of ["current-thread", "other-thread"]) {
   const drawer = surface({ threadTask: { id: "paused-task", threadId: "current-thread", onClose: () => { ++closed; } } });
   drawer.control.list = tasks.map(task => ({ ...task, targetThreadId: owner }));
   drawer.render(); drawer.effects(); await drawer.settle();
-  assert.equal(drawer.button("添加"), undefined);
+  assert.equal(drawer.button("新建任务"), undefined);
   assert.equal(drawer.button("Active fixture"), undefined);
   if (owner === "current-thread") {
     assert.match(drawer.text(), /Paused fixture/);
@@ -189,26 +189,29 @@ console.log("PASS 10L detail receipts: exact displayed run, editing, stale respo
 
 const h = surface(); h.render(); h.effects(); await h.settle();
 assert.ok(h.nodes().some(node => /^h[1-3]$/.test(node.type) && node.children.join("") === "定时任务"), "official local configuration region uses its documented title");
-assert.ok(h.button("添加"));
+assert.ok(h.button("新建任务"));
 assert.doesNotMatch(h.text(), /~\/\.codex|automation\.toml|当前时间|已配置.*个任务|推荐预设模板|每日代码质量|每周一依赖|长期目标 \/goal/u);
 assert.ok(h.button("Active fixture")); assert.equal(h.button("Paused fixture"), undefined, "default active filter excludes paused local tasks");
 assert.equal(h.button("立即运行"), undefined, "row actions belong in selected details rather than every row");
 assert.equal(h.menu(), undefined);
 for (const label of ["任务", "下次运行", "已安排"]) assert.match(h.text(), new RegExp(label));
-const search = h.nodes().find(node => node.type === "input" && node.props.placeholder === "搜索任务");
+const search = h.nodes().find(node => node.type === "input" && node.props.placeholder === "搜索定时任务");
 assert.ok(search); assert.equal(search.props.maxLength, 256);
 h.button("筛选和排序任务").props.onClick(); h.render();
 h.button("已暂停").props.onClick(); h.render();
 assert.ok(h.button("Paused fixture")); assert.equal(h.button("Active fixture"), undefined);
 h.button("筛选和排序任务").props.onClick(); h.render(); h.button("全部").props.onClick(); h.render();
 assert.ok(h.button("Active fixture")); assert.ok(h.button("Paused fixture"));
-h.nodes().find(node => node.type === "input" && node.props.placeholder === "搜索任务").props.onChange({ target: { value: "Paused fixture" } }); h.render();
+h.nodes().find(node => node.type === "input" && node.props.placeholder === "搜索定时任务").props.onChange({ target: { value: "Paused fixture" } }); h.render();
 assert.equal(h.button("Active fixture"), undefined); assert.ok(h.button("Paused fixture"));
-h.nodes().find(node => node.type === "input" && node.props.placeholder === "搜索任务").props.onChange({ target: { value: "" } }); h.render();
+h.nodes().find(node => node.type === "input" && node.props.placeholder === "搜索定时任务").props.onChange({ target: { value: "no-such-task-xyz" } }); h.render();
+assert.match(h.text(), /没有匹配的任务/);
+h.nodes().find(node => node.type === "input" && node.props.placeholder === "搜索定时任务").props.onChange({ target: { value: "" } }); h.render();
 h.button("Active fixture").props.onClick(); h.render();
 assert.equal(h.nodes().some(node => node.props["aria-modal"] === true), false, "documented local detail outlet is not forced into a modal");
 assert.ok(h.button("编辑任务"));
-assert.deepEqual(Array.from(h.menu().props.items, item => item.label), ["立即运行", "暂停", "删除"]);
+assert.deepEqual(Array.from(h.menu().props.items, item => item.label), ["立即运行", "暂停", "分享", "删除"]);
+assert.equal(h.menu().props.items.find(item => item.id === "share")?.disabled, true, "unsupported cloud share stays honestly disabled in official slot");
 assert.equal(h.menu().props.items.at(-1).danger, true);
 assert.equal(h.button("删除"), undefined, "danger action stays within the menu");
 const before = h.calls.length;
@@ -228,10 +231,10 @@ status.button("筛选和排序任务").props.onClick(); status.render(); status.
 assert.equal(status.button("Completed local fixture"), undefined, "finished is not inferred from local status or a completed single run");
 status.unmount();
 const create = surface(); create.render(); create.effects(); await create.settle();
-create.button("添加").props.onClick(); create.render();
+create.button("新建任务").props.onClick(); create.render();
 assert.ok(create.nodes().some(node => node.type === "textarea"), "add opens real configuration fields");
 assert.equal(create.nodes().some(node => node.props["aria-modal"] === true), false);
-const nameField = () => create.nodes().find(node => node.type === "input" && node.props.placeholder !== "搜索任务" && node.props.value === "");
+const nameField = () => create.nodes().find(node => node.type === "input" && node.props.placeholder !== "搜索定时任务" && node.props.value === "");
 assert.ok(nameField()); nameField().props.onChange({ target: { value: "New fixture" } });
 create.nodes().find(node => node.type === "textarea").props.onChange({ target: { value: "Inspect only fixture" } }); create.render();
 const saveButton = () => create.button("创建") || create.button("保存修改");
@@ -243,7 +246,7 @@ assert.match(create.text(), /save fixture denied/);
 create.control.save = async item => [...tasks, { ...item, id: "created-fixture" }];
 await saveButton().props.onClick(); await create.settle();
 assert.ok(create.button("New fixture")); assert.equal(create.nodes().some(node => node.type === "textarea"), false);
-create.button("添加").props.onClick(); create.render(); const writes = create.calls.filter(call => call.method === "automation_save").length;
+create.button("新建任务").props.onClick(); create.render(); const writes = create.calls.filter(call => call.method === "automation_save").length;
 create.button("取消").props.onClick(); create.render();
 assert.equal(create.calls.filter(call => call.method === "automation_save").length, writes);
 assert.equal(create.nodes().some(node => node.type === "textarea"), false); create.unmount();
@@ -311,11 +314,11 @@ edits.unmount();
 const failed = surface(); let resolveList;
 failed.control.list = () => new Promise(resolve => { resolveList = resolve; });
 failed.render(); failed.effects(); await failed.settle();
-assert.match(failed.text(), /正在加载任务/); assert.doesNotMatch(failed.text(), /没有符合筛选条件的任务/);
-resolveList([]); await failed.settle(); assert.match(failed.text(), /没有符合筛选条件的任务/); failed.unmount();
+assert.match(failed.text(), /正在加载任务/); assert.doesNotMatch(failed.text(), /暂无任何定时任务|没有匹配的任务/);
+resolveList([]); await failed.settle(); assert.match(failed.text(), /暂无任何定时任务/); failed.unmount();
 const retry = surface(); retry.control.list = async () => { throw Error("list fixture denied"); };
 retry.render(); retry.effects(); await retry.settle();
-assert.match(retry.text(), /list fixture denied/); assert.doesNotMatch(retry.text(), /没有符合筛选条件的任务/);
+assert.match(retry.text(), /list fixture denied/); assert.doesNotMatch(retry.text(), /暂无任何定时任务|没有匹配的任务/);
 retry.control.list = tasks; await retry.button("重试").props.onClick(); await retry.settle();
 assert.ok(retry.button("Active fixture")); retry.unmount();
 
@@ -337,13 +340,13 @@ for (const [field, value] of [["schedule", "FREQ=HOURLY;INTERVAL=1"], ["environm
   for (const exit of ["close", "add", "row", "cancel"]) {
     const draft = surface();
     try {
-      draft.render(); draft.effects(); await draft.settle(); draft.button("添加").props.onClick(); draft.render();
+      draft.render(); draft.effects(); await draft.settle(); draft.button("新建任务").props.onClick(); draft.render();
       const selects = draft.nodes().filter(node => node.type === "select");
       if (field === "schedule") draft.nodes().find(node => node.type === "input" && String(node.props.value).startsWith("FREQ=")).props.onChange({ target: { value } });
       if (field === "environment") selects.find(node => node.children.some(child => child?.props?.value === "worktree")).props.onChange({ target: { value } });
       if (field === "model") selects.find(node => node.children.some(child => child?.props?.value === "")).props.onChange({ target: { value } });
       draft.render(); draft.control.confirm = false;
-      const exitButton = exit === "close" ? "关闭任务详情" : exit === "add" ? "添加" : exit === "row" ? "Active fixture" : "取消";
+      const exitButton = exit === "close" ? "关闭任务详情" : exit === "add" ? "新建任务" : exit === "row" ? "Active fixture" : "取消";
       draft.button(exitButton).props.onClick(); draft.render();
       assert.equal(draft.control.confirmations.length, 1, `${field}-only draft asks before ${exit}`);
       assert.ok(draft.nodes().some(node => node.type === "textarea"), `declined ${exit} keeps configuration`);
@@ -401,7 +404,7 @@ assert.ok(summaries.nodes().some(node => node.type === "dd" && node.children.joi
 summaries.button("编辑任务").props.onClick(); summaries.render();
 assert.ok(summaries.nodes().some(node => node.type === "input" && node.props.value === scheduleCases[3][1]), "edit preserves the original RRULE");
 summaries.button("取消").props.onClick(); summaries.render();
-summaries.nodes().find(node => node.props.placeholder === "搜索任务").props.onChange({ target: { value: "工作日" } }); summaries.render();
+summaries.nodes().find(node => node.props.placeholder === "搜索定时任务").props.onChange({ target: { value: "工作日" } }); summaries.render();
 assert.deepEqual(rowLabels(), [scheduleCases[1][2]], "search matches the summary visible in the table");
 assert.ok(summaries.calls.every(call => call.method === "automations_list"), "reading and searching summaries never writes");
 summaries.unmount();
@@ -427,7 +430,7 @@ assert.ok(once.nodes().some(node => node.type === "dd" && node.children.join("")
 once.button("编辑任务").props.onClick(); once.render();
 assert.ok(once.nodes().some(node => node.type === "textarea" && node.props.value === onceRule));
 once.button("取消").props.onClick(); once.render();
-once.nodes().find(node => node.props.placeholder === "搜索任务").props.onChange({ target: { value: dateTimeLabel(anchor) } }); once.render();
+once.nodes().find(node => node.props.placeholder === "搜索定时任务").props.onChange({ target: { value: dateTimeLabel(anchor) } }); once.render();
 assert.deepEqual(onceLabels(), [dateTimeLabel(anchor)]);
 assert.ok(once.calls.every(call => call.method === "automations_list"));
 once.button("Consumed once").props.onClick(); once.render();

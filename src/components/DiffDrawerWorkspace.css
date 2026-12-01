@@ -38,6 +38,7 @@
 }
 .workspace-review-body > .diff-code-container,
 .workspace-review-body > .diff-code-content,
+.workspace-review-body > .diff-empty-state-card,
 .workspace-file-empty {
   flex: 1;
   min-width: 0;

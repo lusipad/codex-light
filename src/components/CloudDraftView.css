@@ -1,9 +1,66 @@
+/* 26.1120 Cloud Draft & New Chat styles (Dark #181818 canvas / #212121 dialogs; Light #ffffff) */
+.cloud-draft-view,
+.cloud-environment-reply,
+.cloud-draft-domain-dialog {
+  --cdv-canvas-bg: var(--bg-main, #181818);
+  --cdv-dialog-bg: #212121;
+  --cdv-reply-bg: #242424;
+  --cdv-input-bg: rgba(255, 255, 255, 0.045);
+  --cdv-tag-bg: rgba(255, 255, 255, 0.06);
+  --cdv-hover-bg: rgba(255, 255, 255, 0.08);
+  --cdv-pill-bg: rgba(255, 255, 255, 0.08);
+  --cdv-pill-hover-bg: rgba(255, 255, 255, 0.14);
+  --cdv-primary-bg: #ffffff;
+  --cdv-primary-fg: #0d0d0d;
+  --cdv-text: var(--text-primary, #ffffff);
+  --cdv-muted: var(--text-secondary, #b4b4b4);
+  --cdv-divider: var(--border-subtle, rgba(255, 255, 255, 0.08));
+  --cdv-border: var(--border-default, rgba(255, 255, 255, 0.12));
+  --cdv-focus-border: rgba(255, 255, 255, 0.28);
+  --cdv-focus-ring: var(--border-focus, rgba(255, 255, 255, 0.28));
+  --cdv-switch-track: rgba(255, 255, 255, 0.22);
+  --cdv-switch-track-checked: var(--accent-blue, #0285ff);
+  --cdv-switch-thumb: #ffffff;
+  --cdv-backdrop: rgba(0, 0, 0, 0.55);
+  --cdv-shadow: var(--shadow-lg, 0 8px 28px -4px rgba(0, 0, 0, 0.45));
+  --cdv-danger: var(--accent-red, #ef4444);
+}
+
+[data-theme="light"] .cloud-draft-view,
+[data-theme="light"] .cloud-environment-reply,
+[data-theme="light"] .cloud-draft-domain-dialog {
+  --cdv-canvas-bg: #ffffff;
+  --cdv-dialog-bg: #ffffff;
+  --cdv-reply-bg: #ffffff;
+  --cdv-input-bg: #ffffff;
+  --cdv-tag-bg: rgba(26, 28, 31, 0.045);
+  --cdv-hover-bg: rgba(26, 28, 31, 0.055);
+  --cdv-pill-bg: rgba(26, 28, 31, 0.055);
+  --cdv-pill-hover-bg: rgba(26, 28, 31, 0.1);
+  --cdv-primary-bg: #0d0d0d;
+  --cdv-primary-fg: #ffffff;
+  --cdv-text: #1a1c1f;
+  --cdv-muted: rgba(26, 28, 31, 0.52);
+  --cdv-divider: rgba(26, 28, 31, 0.08);
+  --cdv-border: rgba(26, 28, 31, 0.12);
+  --cdv-focus-border: rgba(26, 28, 31, 0.28);
+  --cdv-focus-ring: rgba(26, 28, 31, 0.24);
+  --cdv-switch-track: rgba(26, 28, 31, 0.16);
+  --cdv-switch-track-checked: #0285ff;
+  --cdv-switch-thumb: #ffffff;
+  --cdv-backdrop: rgba(0, 0, 0, 0.32);
+  --cdv-shadow: var(--shadow-lg, 0 8px 28px -4px rgba(0, 0, 0, 0.12));
+  --cdv-danger: #dc2626;
+}
+
 .cloud-draft-view {
   display: flex;
   flex: 1;
   min-width: 0;
   min-height: 0;
   overflow: hidden;
+  background: var(--cdv-canvas-bg);
+  color: var(--cdv-text);
 }
 
 .cloud-draft-chat,
@@ -12,22 +69,25 @@
   flex-direction: column;
   min-width: 0;
   min-height: 0;
+  background: var(--cdv-canvas-bg);
 }
 
-.cloud-draft-chat { flex: 1; }
+.cloud-draft-chat {
+  flex: 1;
+}
 
 .cloud-draft-environment {
   flex: 0 0 min(420px, 48%);
-  border-inline-start: 1px solid var(--border-subtle);
+  border-inline-start: 1px solid var(--cdv-divider);
 }
 
 .cloud-draft-heading {
   display: flex;
   align-items: center;
   gap: 12px;
-  min-height: 44px;
+  min-height: 46px;
   padding: 0 16px;
-  border-bottom: 1px solid var(--border-subtle);
+  border-bottom: 1px solid var(--cdv-divider);
 }
 
 .cloud-draft-heading h1,
@@ -38,93 +98,534 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: var(--text-sm);
+  color: var(--cdv-text);
+  font-size: var(--text-sm, 13px);
   font-weight: 600;
 }
 
-.cloud-draft-heading button { flex-shrink: 0; }
-.cloud-draft-environment .cloud-draft-heading h2 { flex: none; }
-.cloud-draft-environment .cloud-draft-heading button { margin-inline-start: auto; }
-.cloud-draft-timeline { padding-bottom: 24px; }
-.cloud-environment-reply { margin: 0 auto 16px; width: min(720px, calc(100% - 32px)); flex-shrink: 0; }
-.cloud-environment-reply > :is([role="status"], [role="alert"]) { margin-block-end: 6px; }
-.cloud-environment-reply-box { display: flex; align-items: flex-end; border: 1px solid var(--border-subtle); border-radius: 16px; background: var(--bg-surface-2); }
-.cloud-environment-reply-box:focus-within { border-color: var(--text-tertiary); }
-.cloud-environment-reply-box .composer-textarea { flex: 1; min-width: 0; min-height: 52px; box-sizing: border-box; }
-.cloud-environment-reply-box button { flex-shrink: 0; margin: 8px; }
-.cloud-draft-fields { overflow: auto; padding: 16px; overflow-wrap: anywhere; }
-.cloud-draft-turn { display: flex; flex-direction: column; gap: 12px; }
-.cloud-draft-script-form { margin-top: 24px; gap: 12px; }
-.cloud-draft-script-form label { display: grid; gap: 6px; }
+.cloud-draft-heading button {
+  flex-shrink: 0;
+}
+
+.cloud-draft-environment .cloud-draft-heading h2 {
+  flex: none;
+}
+
+.cloud-draft-environment .cloud-draft-heading button {
+  margin-inline-start: auto;
+}
+
+.cloud-draft-timeline {
+  padding-bottom: 24px;
+}
+
+.cloud-environment-reply {
+  margin: 0 auto 16px;
+  width: min(720px, calc(100% - 32px));
+  flex-shrink: 0;
+  color: var(--cdv-text);
+}
+
+.cloud-environment-reply > :is([role="status"], [role="alert"]) {
+  margin-block-end: 8px;
+  font-size: calc(13px * var(--font-ui-scale, 1));
+  color: var(--cdv-muted);
+}
+
+.cloud-environment-reply > [role="alert"] {
+  color: var(--cdv-danger);
+}
+
+.cloud-environment-reply-box {
+  display: flex;
+  align-items: flex-end;
+  border: 1px solid var(--cdv-border);
+  border-radius: 16px;
+  background: var(--cdv-reply-bg);
+  transition: border-color 120ms ease;
+}
+
+.cloud-environment-reply-box:focus-within {
+  border-color: var(--cdv-focus-border);
+}
+
+.cloud-environment-reply-box .composer-textarea {
+  flex: 1;
+  min-width: 0;
+  min-height: 52px;
+  box-sizing: border-box;
+  border: 0;
+  outline: none;
+  box-shadow: none;
+  background: transparent;
+  color: var(--cdv-text);
+}
+
+.cloud-environment-reply-box .composer-textarea:focus,
+.cloud-environment-reply-box .composer-textarea:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+
+.cloud-environment-reply-box button {
+  flex-shrink: 0;
+  margin: 8px;
+}
+
+.cloud-environment-reply-box .cloud-reply-send-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 9999px;
+  background: var(--cdv-primary-bg);
+  color: var(--cdv-primary-fg);
+  cursor: pointer;
+  transition: opacity 120ms ease;
+}
+
+.cloud-environment-reply-box .cloud-reply-send-btn:hover:not(:disabled) {
+  background: var(--cdv-primary-bg);
+  color: var(--cdv-primary-fg);
+  opacity: 0.9;
+}
+
+.cloud-environment-reply-box .cloud-reply-send-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.cloud-new-chat-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 10px 0 8px;
+  color: var(--cdv-muted);
+  font-size: calc(13px * var(--font-ui-scale, 1));
+  line-height: 18px;
+}
+
+.cloud-new-chat-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.cloud-draft-fields {
+  overflow: auto;
+  padding: 16px;
+  overflow-wrap: anywhere;
+  color: var(--cdv-text);
+}
+
+.cloud-draft-fields [role="alert"] {
+  color: var(--cdv-danger);
+}
+
+.cloud-draft-fields [role="status"] {
+  color: var(--cdv-muted);
+}
+
+.cloud-draft-turn {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.cloud-draft-script-form {
+  margin-top: 24px;
+  gap: 12px;
+}
+
+.cloud-draft-script-form label {
+  display: grid;
+  gap: 6px;
+  color: var(--cdv-text);
+  font-size: calc(13px * var(--font-ui-scale, 1));
+}
+
 .cloud-draft-script-form :is(input, textarea, select) {
   box-sizing: border-box;
   width: 100%;
-  padding: 8px;
-  border: 1px solid var(--border-subtle);
+  padding: 8px 10px;
+  border: 1px solid var(--cdv-border);
   border-radius: 8px;
-  background: var(--bg-surface-2);
-  color: var(--text-primary);
+  background: var(--cdv-input-bg);
+  color: var(--cdv-text);
   font: inherit;
+  transition: border-color 120ms ease;
 }
-.cloud-draft-script-form textarea { resize: vertical; font-family: monospace; }
-.cloud-draft-script-form .cloud-draft-description { font-family: inherit; }
-.cloud-draft-name { display: flex; align-items: center; gap: 6px; }
-.cloud-draft-name h3 { flex: 1; margin: 0; }
-.cloud-draft-name input { flex: 1; min-width: 0; }
-.cloud-draft-name button { flex: none; }
-.cloud-draft-environment-name { margin: 0 0 12px; }
-.cloud-draft-network { display: grid; gap: 8px; }
-.cloud-draft-network label { display: flex; flex-direction: row-reverse; justify-content: space-between; align-items: center; }
-.cloud-draft-network input[role="switch"] { appearance: none; position: relative; width: 28px; height: 16px; padding: 0; flex: 0 0 28px; border: 0; border-radius: 999px; background: var(--text-tertiary); cursor: pointer; }
-.cloud-draft-network input[role="switch"]::after { content: ""; position: absolute; width: 12px; height: 12px; inset: 2px auto auto 2px; border-radius: 50%; background: var(--bg-primary); }
-.cloud-draft-network input[role="switch"]:checked { background: var(--text-primary); }
-.cloud-draft-network input[role="switch"]:checked::after { left: 14px; }
-.cloud-draft-network input[role="switch"]:disabled { opacity: .5; cursor: default; }
-.cloud-draft-domain-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 8px; align-items: center; }
-.cloud-draft-domain-row span:nth-child(2) { color: var(--text-secondary); text-overflow: ellipsis; overflow: hidden; white-space: nowrap; }
+
+.cloud-draft-script-form :is(input, textarea, select):focus {
+  outline: none;
+  border-color: var(--cdv-focus-border);
+}
+
+.cloud-draft-script-form textarea {
+  resize: vertical;
+  font-family: var(--font-mono, monospace);
+}
+
+.cloud-draft-script-form .cloud-draft-description {
+  font-family: inherit;
+}
+
+.cloud-draft-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.cloud-draft-name h3 {
+  flex: 1;
+  margin: 0;
+  color: var(--cdv-text);
+}
+
+.cloud-draft-name input {
+  flex: 1;
+  min-width: 0;
+}
+
+.cloud-draft-name button {
+  flex: none;
+}
+
+.cloud-draft-environment-name {
+  margin: 0 0 12px;
+  color: var(--cdv-text);
+}
+
+.cloud-draft-network {
+  display: grid;
+  gap: 10px;
+}
+
+.cloud-draft-network label {
+  display: flex;
+  flex-direction: row-reverse;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  color: var(--cdv-text);
+}
+
+.cloud-draft-network input[role="switch"] {
+  appearance: none;
+  position: relative;
+  width: 32px;
+  height: 20px;
+  padding: 0;
+  flex: 0 0 32px;
+  border: 0;
+  border-radius: 9999px;
+  background: var(--cdv-switch-track);
+  cursor: pointer;
+  transition: background-color 150ms ease-out;
+}
+
+.cloud-draft-network input[role="switch"]::after {
+  content: "";
+  position: absolute;
+  width: 16px;
+  height: 16px;
+  top: 2px;
+  left: 2px;
+  border-radius: 50%;
+  background: var(--cdv-switch-thumb);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.22);
+  transition: transform 150ms ease-out;
+}
+
+.cloud-draft-network input[role="switch"]:checked {
+  background: var(--cdv-switch-track-checked);
+}
+
+.cloud-draft-network input[role="switch"]:checked::after {
+  transform: translateX(12px);
+}
+
+.cloud-draft-network input[role="switch"]:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.cloud-draft-network input[role="switch"]:focus {
+  outline: none;
+}
+
+.cloud-draft-network input[role="switch"]:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--cdv-focus-ring);
+}
+
+.cloud-draft-domain-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+}
+
+.cloud-draft-domain-row span:nth-child(2) {
+  color: var(--cdv-muted);
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
 .cloud-draft-domain-dialog {
   box-sizing: border-box;
   width: min(640px, calc(100vw - 32px));
   max-height: calc(100vh - 48px);
   margin: auto;
   padding: 0;
-  border: 1px solid var(--border-subtle);
-  border-radius: 12px;
-  background: var(--bg-main);
-  color: var(--text-primary);
+  border: 1px solid var(--cdv-border);
+  border-radius: 16px;
+  background: var(--cdv-dialog-bg);
+  color: var(--cdv-text);
+  box-shadow: var(--cdv-shadow);
 }
-.cloud-draft-domain-dialog::backdrop { background: #0008; }
-.cloud-draft-domain-dialog > div { padding: 24px; }
-.cloud-draft-domain-tags { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
-.cloud-draft-domain-tags > span { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; padding-inline: 6px; border: 1px solid var(--border-subtle); border-radius: 6px; overflow-wrap: anywhere; }
-.cloud-draft-repository-heading { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
-.cloud-draft-repository-dialog { width: min(480px, calc(100vw - 32px)); }
-.cloud-draft-repository-dialog > div { display: grid; gap: 12px; }
-.cloud-draft-repository-dialog .cloud-draft-repository-option { display: flex; align-items: center; gap: 8px; padding-block: 4px; overflow-wrap: anywhere; }
-.cloud-draft-repository-option input[type="checkbox"] { width: auto; flex-shrink: 0; }
-.cloud-draft-repository-dialog .cloud-envs-footer { bottom: -24px; margin-top: 0; }
-.cloud-create-repository-dialog { width: min(480px, 92vw); max-height: min(92dvh, calc(100dvh - 2rem)); border-radius: 16px; }
-.cloud-create-repository-dialog .cloud-create-repository-count { margin-inline-end: auto; color: var(--text-secondary); }
+
+.cloud-draft-domain-dialog:focus,
+.cloud-draft-domain-dialog:focus-visible {
+  outline: none;
+}
+
+.cloud-draft-domain-dialog::backdrop {
+  background: var(--cdv-backdrop);
+}
+
+.cloud-draft-domain-dialog > div {
+  padding: 24px;
+}
+
+.cloud-draft-domain-dialog h3 {
+  margin: 0;
+  color: var(--cdv-text);
+  font-size: calc(16px * var(--font-ui-scale, 1));
+  font-weight: 600;
+  line-height: 22px;
+}
+
+.cloud-draft-domain-dialog p {
+  margin: 6px 0 0;
+  color: var(--cdv-muted);
+  font-size: calc(13px * var(--font-ui-scale, 1));
+  line-height: 19px;
+}
+
+.cloud-draft-domain-dialog p[role="alert"],
+.cloud-draft-domain-dialog div[role="alert"] {
+  color: var(--cdv-danger);
+}
+
+.cloud-draft-domain-dialog input:not([type="checkbox"]) {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--cdv-border);
+  border-radius: 8px;
+  background: var(--cdv-input-bg);
+  color: var(--cdv-text);
+  font: inherit;
+  transition: border-color 120ms ease;
+}
+
+.cloud-draft-domain-dialog input:not([type="checkbox"]):focus {
+  outline: none;
+  border-color: var(--cdv-focus-border);
+}
+
+.cloud-draft-domain-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 12px 0 10px;
+}
+
+.cloud-draft-domain-tags > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding: 2px 8px;
+  border: 1px solid var(--cdv-divider);
+  border-radius: 8px;
+  background: var(--cdv-tag-bg);
+  color: var(--cdv-text);
+  font-size: calc(12.5px * var(--font-ui-scale, 1));
+  overflow-wrap: anywhere;
+}
+
+.cloud-draft-repository-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.cloud-draft-repository-dialog {
+  width: min(480px, calc(100vw - 32px));
+}
+
+.cloud-draft-repository-dialog > div {
+  display: grid;
+  gap: 12px;
+}
+
+.cloud-draft-repository-dialog .cloud-draft-repository-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 4px;
+  border-radius: 6px;
+  color: var(--cdv-text);
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.cloud-draft-repository-dialog .cloud-draft-repository-option:hover {
+  background: var(--cdv-hover-bg);
+}
+
+.cloud-draft-repository-option input[type="checkbox"] {
+  width: auto;
+  flex-shrink: 0;
+}
+
+.cloud-draft-view .cloud-envs-footer,
+.cloud-draft-domain-dialog .cloud-envs-footer {
+  position: sticky;
+  bottom: -24px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 16px;
+  padding: 12px 0;
+  border-top: 1px solid var(--cdv-divider);
+  background: var(--cdv-canvas-bg);
+}
+
+.cloud-draft-domain-dialog .cloud-envs-footer {
+  background: var(--cdv-dialog-bg);
+}
+
+.cloud-draft-repository-dialog .cloud-envs-footer {
+  bottom: -24px;
+  margin-top: 0;
+}
+
+.cloud-draft-view .cloud-envs-footer button,
+.cloud-draft-domain-dialog .cloud-envs-footer button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 32px;
+  padding: 0 14px;
+  margin: 0;
+  border: 1px solid var(--cdv-border);
+  border-radius: 9999px;
+  background: var(--cdv-pill-bg);
+  color: var(--cdv-text);
+  font: inherit;
+  font-size: calc(13px * var(--font-ui-scale, 1));
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 120ms ease, opacity 120ms ease;
+}
+
+.cloud-draft-view .cloud-envs-footer button:hover:not(:disabled),
+.cloud-draft-domain-dialog .cloud-envs-footer button:hover:not(:disabled) {
+  background: var(--cdv-pill-hover-bg);
+}
+
+.cloud-draft-view .cloud-envs-footer button:last-child,
+.cloud-draft-domain-dialog .cloud-envs-footer button:last-child {
+  border-color: transparent;
+  background: var(--cdv-primary-bg);
+  color: var(--cdv-primary-fg);
+}
+
+.cloud-draft-view .cloud-envs-footer button:last-child:hover:not(:disabled),
+.cloud-draft-domain-dialog .cloud-envs-footer button:last-child:hover:not(:disabled) {
+  background: var(--cdv-primary-bg);
+  opacity: 0.9;
+}
+
+.cloud-draft-view .cloud-envs-footer button:disabled,
+.cloud-draft-domain-dialog .cloud-envs-footer button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.cloud-create-repository-dialog {
+  width: min(480px, 92vw);
+  max-height: min(92dvh, calc(100dvh - 2rem));
+  border-radius: 16px;
+}
+
+.cloud-create-repository-dialog .cloud-create-repository-count {
+  margin-inline-end: auto;
+  color: var(--cdv-muted);
+  font-size: calc(12.5px * var(--font-ui-scale, 1));
+}
+
 .cloud-create-repository-dialog :is(select, input[type="search"]) {
   box-sizing: border-box;
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--cdv-border);
   border-radius: 8px;
-  background: var(--bg-surface-2);
-  color: var(--text-primary);
+  background: var(--cdv-input-bg);
+  color: var(--cdv-text);
   font: inherit;
-  padding: 6px 8px;
+  padding: 6px 10px;
+  transition: border-color 120ms ease;
 }
-.cloud-create-repository-dialog select { margin-inline-start: 8px; }
-.cloud-create-repository-dialog input[type="search"] { width: 100%; }
+
+.cloud-create-repository-dialog :is(select, input[type="search"]):focus {
+  outline: none;
+  border-color: var(--cdv-focus-border);
+}
+
+.cloud-create-repository-dialog select {
+  margin-inline-start: 8px;
+}
+
+.cloud-create-repository-dialog input[type="search"] {
+  width: 100%;
+  border-radius: 9999px;
+  padding: 6px 12px;
+}
+
+.cloud-draft-view button:focus,
+.cloud-environment-reply button:focus,
+.cloud-draft-domain-dialog button:focus {
+  outline: none;
+}
+
+.cloud-draft-view button:focus-visible,
+.cloud-environment-reply button:focus-visible,
+.cloud-draft-domain-dialog button:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--cdv-focus-ring);
+}
 
 @media (max-width: 720px) {
-  .cloud-draft-view { position: relative; }
-  .cloud-draft-view:has(.cloud-draft-environment) .cloud-draft-chat { visibility: hidden; }
+  .cloud-draft-view {
+    position: relative;
+  }
+  .cloud-draft-view:has(.cloud-draft-environment) .cloud-draft-chat {
+    visibility: hidden;
+  }
   .cloud-draft-environment {
     position: absolute;
     inset: 0 0 0 auto;
     width: 100%;
     z-index: 2;
-    background: var(--bg-main, #19191c);
+    background: var(--cdv-canvas-bg);
   }
 }

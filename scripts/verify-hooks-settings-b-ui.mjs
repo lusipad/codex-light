@@ -475,7 +475,7 @@ export async function verifyHooksUI() {
 
   // CSS hygiene: strip unused custom wheel selectors while keeping Official 136096 styles.
   assert.doesNotMatch(css, /\.hooks-create-dialog|\.hooks-diagnostic-banner|\.hooks-empty-actions|\.hooks-settings-header-actions|\.hooks-btn-primary/);
-  assert.match(css, /\.hooks-reload-icon-btn\s*\{[^}]*margin-top:\s*-20px;/s);
+  assert.doesNotMatch(css, /margin-top:\s*-29px/, "no stale negative-margin subtitle hack");
   console.log("PASS HB-UI09: strict Official 136096 1:1 DOM (zero non-official buttons/modals/banners, remote openConfigFile gating and clean CSS)");
 
   // HB-UI10: ImportSettings HOOKS banner + PluginDirectoryIncluded pluginId deep-link.

@@ -241,7 +241,6 @@ export function PersonalizationSettings({ active, accountIdentity, connectionIde
     {visible && saved && <div className="success-banner personalization-banner" role="status">说明更新成功</div>}
     {visible && linkError && <div role="alert" className="error-banner personalization-banner">{linkError}</div>}
     {!visible || !editing ? <>
-      <p className="personalization-overview">选择助手要记住的内容及其回复方式</p>
       {visible && <MemorySettings active={active} accountIdentity={accountIdentity} connectionIdentity={connectionIdentity}
         onNavigationGuardChange={registerMemoryNavigationGuard} />}
       <section className="personalization-instructions-section" aria-labelledby="personalization-instructions-heading">

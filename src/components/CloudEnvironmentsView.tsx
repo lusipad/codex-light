@@ -721,7 +721,7 @@ export const CloudEnvironmentsView: React.FC<{
         </>}
       </> : <>
         <header className="cloud-envs-page-header">
-          <h2>Codex 云端</h2>
+          {embedded ? <h1>Codex 云端</h1> : <h2>Codex 云端</h2>}
           <p>{activeTab === "personal-vault"
             ? "保存你自己的环境变量和网络密钥，以便在云端任务中使用"
             : "设置云端环境，为 Codex 在你的项目中开展工作提供所需的代码仓库、工具和设置"}</p>
@@ -746,6 +746,7 @@ export const CloudEnvironmentsView: React.FC<{
               aria-selected={activeTab === "personal-vault"}
               tabIndex={activeTab === "personal-vault" ? 0 : -1}
               disabled={!access?.available}
+              title={!access?.available ? "需要登录并启用云端环境" : undefined}
               onKeyDown={handleTabKeyDown}
               onClick={() => setActiveTab("personal-vault")}
             >
@@ -754,10 +755,22 @@ export const CloudEnvironmentsView: React.FC<{
           </div>
           {activeTab === "environments" && (
             <div className="cloud-envs-toolbar">
-              <label className="cloud-envs-search"><Search size={16} aria-hidden="true" /><input aria-label="搜索环境" maxLength={128} placeholder="搜索" value={query} onChange={event => setQuery(event.target.value.slice(0, 128))} /></label>
+              <label className="cloud-envs-search" data-disabled={!access?.available ? "true" : undefined}>
+                <Search size={16} aria-hidden="true" />
+                <input
+                  aria-label="搜索环境"
+                  maxLength={128}
+                  placeholder="搜索"
+                  disabled={!access?.available}
+                  title={!access?.available ? "需要登录并启用云端环境" : undefined}
+                  value={query}
+                  onChange={event => setQuery(event.target.value.slice(0, 128))}
+                />
+              </label>
               <button type="button" className="cloud-envs-create"
                 ref={createTrigger} aria-haspopup={!setupPending && access?.directCreate !== true ? "dialog" : undefined}
                 disabled={!access?.available || !onOpenDraft || !!creatingId}
+                title={!access?.available ? "需要登录并启用云端环境" : undefined}
                 onClick={() => void openSetup()}>
                 <Plus size={16} aria-hidden="true" />{setupPending ? "继续创建环境" : "创建环境"}
               </button>

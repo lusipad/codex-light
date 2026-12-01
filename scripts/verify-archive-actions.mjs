@@ -6,10 +6,10 @@ import ts from "typescript";
 const source = fs.readFileSync("src/components/ArchiveView.tsx", "utf8");
 const ast = ts.createSourceFile("ArchiveView.tsx", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
 const callbacks = {};
-let visible;
+let projectionMemo;
 function walk(node) {
   if (ts.isVariableDeclaration(node) && ["load", "mutate", "handleDelete", "handleDeleteDecision", "handleUnarchive"].includes(node.name.getText(ast))) callbacks[node.name.getText(ast)] = node.initializer.getText(ast);
-  if (ts.isVariableDeclaration(node) && node.name.getText(ast) === "visible") visible = node.initializer.getText(ast);
+  if (ts.isVariableDeclaration(node) && node.name.getText(ast).includes("displayedGroups")) projectionMemo = node.initializer.getText(ast);
   ts.forEachChild(node, walk);
 }
 walk(ast);
@@ -57,8 +57,28 @@ for (const late of ["error", "success"]) {
   assert.equal(v.calls.length, 2, "AA01: stale response cannot continue pagination");
 }
 {
-  const context = { threads: [{ id: "a", name: "Alpha" }, { id: "b", name: "Last page needle" }], query: "needle", useMemo: f => f() };
-  const result = vm.runInNewContext(compile(`(${visible})`), context);
+  const context = {
+    cloudSourcesEnabled: false,
+    threads: [{ id: "a", name: "Alpha" }, { id: "b", name: "Last page needle" }],
+    projects: [],
+    projectMembership: { threadProjectAssignments: {}, projectlessThreadIds: [], workspaceProjectAssignments: {} },
+    workspaceHints: {},
+    activeProjectFilter: "all",
+    kindFilter: "all",
+    sortKey: "updated",
+    query: "needle",
+    cloudArchive: undefined,
+    conversationArchive: undefined,
+    durableArchive: undefined,
+    archiveTitle: thread => thread.name?.trim() || thread.preview?.trim() || "无标题聊天",
+    archiveRepo: () => "",
+    archiveTime: (v, f) => Number.isFinite(v) ? v : Number.isFinite(f) ? f : 0,
+    archiveProjectPath: v => v || "",
+    useMemo: f => f(),
+    Map,
+  };
+  const { groups } = vm.runInNewContext(compile(`(${projectionMemo})`), context);
+  const result = groups.flatMap(g => g.threads);
   assert.equal(result.length, 1);
   assert.equal(result[0].id, "b", "AA02: local search filters complete loaded data");
 }

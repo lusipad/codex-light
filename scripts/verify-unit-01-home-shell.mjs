@@ -9,8 +9,8 @@ console.log("=== Unit 01 Home Shell + Composer Parity Verification ===");
 // 1. H01: Surface Color & Title Typography
 const stylesCss = fs.readFileSync("src/styles.css", "utf8");
 assert.ok(stylesCss.includes("--bg-main: #181818;"), "H01: --bg-main must be #181818 aligned with official app-shared CSS");
-assert.ok(/font-size:\s*var\(--text-xl\);\s*font-weight:\s*400;\s*line-height:\s*1\.2;\s*letter-spacing:\s*normal;/.test(stylesCss),
-  "H01: current Electron heading-xl uses 28px/1.2 with normal letter spacing");
+assert.ok(/font-size:\s*var\(--text-xl\);\s*font-weight:\s*500;\s*line-height:\s*1\.2;\s*letter-spacing:\s*normal;/.test(stylesCss),
+  "H01: official 26.1120 heading-xl uses 28px/500/1.2 with normal letter spacing");
 console.log("PASS H01: configured dark fallback and current Electron greeting typography; paired pixels remain unverified");
 
 // 2. H02 & H03 & H04 & H05: ModelSelector Keyboard & Focus Management
@@ -62,8 +62,8 @@ assert.ok(titleBarCss.includes("-webkit-app-region: drag;"),
   "H09: AppTitleBar must have -webkit-app-region: drag");
 assert.ok(titleBarCss.includes("-webkit-app-region: no-drag;"),
   "H09: Buttons in title bar must have -webkit-app-region: no-drag");
-assert.ok(/--app-titlebar-height:\s*36px;/.test(stylesCss),
-  "H09: current Windows application menu bar uses height-toolbar-sm=36px");
+assert.ok(/--app-titlebar-height:\s*46px;/.test(stylesCss),
+  "H09: official 26.1120 Windows main toolbar uses 46px");
 assert.ok(/--thread-titlebar-height:\s*46px;/.test(stylesCss),
   "H09: current Electron main toolbar uses the 46px global token; 52px is browser-only");
 console.log("PASS H09: Titlebar height and drag/no-drag regions");

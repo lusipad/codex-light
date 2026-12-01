@@ -72,7 +72,7 @@ export function PluginDirectoryIncluded({ presentation = "directory", detail, in
     {!localApps && detail.apps.length > 0 && <section aria-label={presentation === "settings" ? "使用的应用" : "应用"}>
       {sectionHeading(presentation === "settings" ? "使用的应用" : "应用", detail.apps.length)}
       <div className="pm-detail-included-list">{detail.apps.map(app => presentation === "settings" && onOpenApp ? <button type="button"
-        className="pm-detail-included-row pm-detail-included-preview" key={app.id} disabled={blocked} onClick={() => onOpenApp(app.id)}>
+        className="pm-detail-included-row pm-detail-included-preview" key={app.id} disabled={blocked} title={blocked ? blockedReason : undefined} onClick={() => onOpenApp(app.id)}>
         <span className="pm-detail-included-icon"><Boxes size={24} aria-hidden="true" /></span>
         <span className="pm-detail-included-copy"><span>{app.name}</span>{app.description && <span className="pm-detail-included-description">{app.description}</span>}</span><ChevronRight size={16} aria-hidden="true" />
       </button> : <div className="pm-detail-included-row" key={app.id}>
@@ -103,7 +103,7 @@ export function PluginDirectoryIncluded({ presentation = "directory", detail, in
           </button>
           {!blocked && actual && actual.scope !== "admin" && onToggleSkill && <button type="button" role="switch" aria-checked={actual.enabled}
             className={`pm-skill-toggle ${actual.enabled ? "on" : ""}`} aria-label={`${actual.enabled ? "禁用" : "启用"} ${skillTitle(actual)}`}
-            disabled={skillBusy} onClick={() => onToggleSkill(actual)} />}
+            disabled={skillBusy} title={skillBusy ? "正在更新技能状态，请稍候" : undefined} onClick={() => onToggleSkill(actual)} />}
         </div>;
       })}</div>
     </section>}

@@ -17,6 +17,8 @@ import {
   CloseIcon,
   EllipsisIcon,
   CheckIcon,
+  PencilIcon,
+  TrashIcon,
 } from "./Icons";
 import {
   MainViewRoute,
@@ -1674,7 +1676,7 @@ export const CodexSidebar: React.FC<CodexSidebarProps> = ({
         {expanded && (
           <div className="sidebar-project-children">
             {projectThreads.length === 0 ? (
-              <div className="sidebar-project-empty">暂无聊天</div>
+              <div className="sidebar-project-empty">无聊天</div>
             ) : (
               visibleThreads.map((t) => renderThreadRow(t, true, orderContext))
             )}
@@ -1752,7 +1754,7 @@ export const CodexSidebar: React.FC<CodexSidebarProps> = ({
               >
                 <div className="sidebar-mode-switcher-item-body">
                   <span className="sidebar-mode-switcher-item-title">ChatGPT</span>
-                  <span className="sidebar-mode-switcher-item-desc">创作、学习与探索</span>
+                  <span className="sidebar-mode-switcher-item-desc">创建、学习和探索</span>
                 </div>
                 {productMode === "chatgpt" && <CheckIcon size={14} />}
               </button>
@@ -1768,7 +1770,7 @@ export const CodexSidebar: React.FC<CodexSidebarProps> = ({
               >
                 <div className="sidebar-mode-switcher-item-body">
                   <span className="sidebar-mode-switcher-item-title">Codex</span>
-                  <span className="sidebar-mode-switcher-item-desc">构建、调试与交付</span>
+                  <span className="sidebar-mode-switcher-item-desc">构建、调试和发布</span>
                 </div>
                 {productMode === "codex" && <CheckIcon size={14} />}
               </button>
@@ -2038,7 +2040,7 @@ export const CodexSidebar: React.FC<CodexSidebarProps> = ({
                           title="重命名分区"
                           onClick={(e) => startRenameSection(section, e)}
                         >
-                          ✏️
+                          <PencilIcon size={13} />
                         </button>
                         <button
                           type="button"
@@ -2048,7 +2050,7 @@ export const CodexSidebar: React.FC<CodexSidebarProps> = ({
                           disabled={sectionBusy}
                           onClick={() => void handleDeleteSection(section)}
                         >
-                          🗑️
+                          <TrashIcon size={13} />
                         </button>
                       </div>
                     </div>
@@ -2056,7 +2058,7 @@ export const CodexSidebar: React.FC<CodexSidebarProps> = ({
                     {!isCollapsed && (
                       <div className="sidebar-project-children">
                         {count === 0 ? (
-                          <div className="sidebar-project-empty">暂无聊天</div>
+                          <div className="sidebar-project-empty">无聊天</div>
                         ) : (
                           sectionThreads.map((t) => renderThreadRow(t, true))
                         )}
@@ -2092,8 +2094,8 @@ export const CodexSidebar: React.FC<CodexSidebarProps> = ({
               type="button"
               className="sidebar-mini-tool-btn"
               onClick={onPickNewFolder}
-              aria-label="添加本地项目文件夹"
-              title="添加本地项目文件夹"
+              aria-label="添加新项目"
+              title="添加新项目"
             >
               <PlusIcon size={13} />
             </button>
@@ -2103,7 +2105,11 @@ export const CodexSidebar: React.FC<CodexSidebarProps> = ({
         {/* Section B: 项目 (Projects) —— 组织模式为 project 时展示 */}
         {organizeMode === "project" && (
           <div className="sidebar-projects-tree">
-            {sidebarProjects.ordinary.map(project => renderProjectGroup(project))}
+            {sidebarProjects.ordinary.length === 0 ? (
+              <div className="sidebar-project-empty" style={{ paddingLeft: 12 }}>没有项目</div>
+            ) : (
+              sidebarProjects.ordinary.map(project => renderProjectGroup(project))
+            )}
           </div>
         )}
         </>}
@@ -2182,6 +2188,15 @@ export const CodexSidebar: React.FC<CodexSidebarProps> = ({
                 }
               }}
             />
+            <button
+              type="button"
+              className="sidebar-mini-tool-btn"
+              onClick={() => onStartNewChat()}
+              aria-label="新聊天"
+              title="新聊天 (Ctrl+N)"
+            >
+              <NewChatComposeIcon size={13} />
+            </button>
           </div>}
         </div>
 
@@ -2193,7 +2208,7 @@ export const CodexSidebar: React.FC<CodexSidebarProps> = ({
             <div className="sidebar-project-empty" style={{ paddingLeft: 12 }}>
               {activityOnly
                 ? "暂无需要关注的聊天"
-                : "暂无聊天"}
+                : "无聊天"}
             </div>
           ) : (
             <>

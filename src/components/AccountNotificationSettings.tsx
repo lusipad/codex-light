@@ -145,6 +145,8 @@ export function AccountNotificationSettings({ scope, connected, onManageTasks }:
   const visible = viewScope === scope ? snapshot : null;
   const retryDisabled = loading || (subscribed.current && connectionLost.current);
   const readErrorTitle = accountUnavailable ? "无法加载你的账户信息。" : "无法加载 ChatGPT 通知设置。";
+  // Official 26.1120 (259101#ep): hide ChatGPT notifications silently when offline/disconnected.
+  if (!visible && !connected) return null;
   if (!visible) return <section className="account-notification-settings" aria-labelledby="account-notification-heading">
     <h3 id="account-notification-heading">ChatGPT 通知</h3>
     <div className="account-notification-card">

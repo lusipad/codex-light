@@ -3,6 +3,7 @@ import {
   ArrowLeftIcon,
   ArrowRightIcon,
   CloseIcon,
+  RightPanelIcon,
   SidebarLeftIcon,
 } from "./Icons";
 import "./AppTitleBar.css";
@@ -14,6 +15,8 @@ export interface AppTitleBarProps {
   onBack: () => void;
   onForward: () => void;
   onToggleSidebar?: () => void;
+  onToggleTabs?: () => void;
+  tabsVisible?: boolean;
   onCommand: (command: string) => void;
 }
 
@@ -28,7 +31,6 @@ const MENU_SECTIONS: Array<{ id: string; label: string; entries: MenuEntry[] }> 
     entries: [
       { type: "item", id: "new-chat", label: "新聊天", shortcut: "Ctrl+N" },
       { type: "item", id: "new-standalone-chat", label: "新建无项目聊天", shortcut: "Ctrl+Alt+O" },
-      { type: "item", id: "open-hotkey-window", label: "快捷聊天窗口（开发入口）" },
       { type: "item", id: "open-workspace", label: "打开文件夹…", shortcut: "Ctrl+O" },
       { type: "separator" },
       { type: "item", id: "settings", label: "设置…", shortcut: "Ctrl+," },
@@ -75,7 +77,7 @@ const MENU_SECTIONS: Array<{ id: string; label: string; entries: MenuEntry[] }> 
     entries: [
       { type: "item", id: "documentation", label: "文档" },
       { type: "item", id: "open-config-toml", label: "打开 config.toml" },
-      { type: "item", id: "about", label: "关于 Codex Light" },
+      { type: "item", id: "about", label: "关于 Codex" },
     ],
   },
 ];
@@ -107,6 +109,8 @@ export const AppTitleBar: React.FC<AppTitleBarProps> = ({
   onBack,
   onForward,
   onToggleSidebar,
+  onToggleTabs,
+  tabsVisible,
   onCommand,
 }) => {
   const instanceId = useId().replace(/:/g, "");
@@ -319,127 +323,164 @@ export const AppTitleBar: React.FC<AppTitleBarProps> = ({
         void runWindowCommand("maximize");
       }}
     >
-      <div className="app-titlebar-nav">
-        <button type="button" className="app-titlebar-icon" onClick={onBack} disabled={!canGoBack} aria-label="返回" title="返回">
-          <ArrowLeftIcon size={16} />
-        </button>
-        <button type="button" className="app-titlebar-icon" onClick={onForward} disabled={!canGoForward} aria-label="前进" title="前进">
-          <ArrowRightIcon size={16} />
-        </button>
-        {onToggleSidebar && <button
-          type="button"
-          className="app-titlebar-icon"
-          onClick={onToggleSidebar}
-          aria-label={sidebarCollapsed ? "展开侧边栏" : "隐藏侧边栏"}
-          title={sidebarCollapsed ? "展开侧边栏 (Ctrl+B)" : "隐藏侧边栏 (Ctrl+B)"}
-        >
-          <SidebarLeftIcon size={16} />
-        </button>}
+      <div className={`app-titlebar-leading${sidebarCollapsed ? " is-collapsed" : ""}`} data-tauri-drag-region>
+        <div className="app-titlebar-rail-slot" data-tauri-drag-region>
+          {onToggleSidebar && (
+            <button
+              type="button"
+              className="app-titlebar-icon app-titlebar-sidebar-toggle"
+              onClick={onToggleSidebar}
+              aria-label={sidebarCollapsed ? "展开侧边栏" : "隐藏侧边栏"}
+              title={sidebarCollapsed ? "展开侧边栏 (Ctrl+B)" : "隐藏侧边栏 (Ctrl+B)"}
+            >
+              <SidebarLeftIcon size={16} />
+            </button>
+          )}
+        </div>
+
+        <nav className="app-titlebar-menus" aria-label="应用程序菜单">
+          {MENU_SECTIONS.map((section, sectionIndex) => {
+            const popoverId = `${instanceId}-${section.id}`;
+            return (
+              <React.Fragment key={section.id}>
+                <button
+                  ref={(node) => { triggerRefs.current[section.id] = node; }}
+                  type="button"
+                  className="app-titlebar-menu-trigger"
+                  aria-label={section.label}
+                  onMouseDown={(event) => {
+                    if (typeof document !== "undefined" && isEditableElement(document.activeElement)) {
+                      lastEditableRef.current = document.activeElement;
+                      event.preventDefault();
+                    }
+                  }}
+                  onMouseEnter={() => {
+                    const currentOpen = openSectionIdRef.current;
+                    if (currentOpen && currentOpen !== section.id) {
+                      openSectionMenu(section.id);
+                    }
+                  }}
+                  onClick={(event) => {
+                    const rect = event.currentTarget.getBoundingClientRect();
+                    const viewportWidth = typeof window !== "undefined" && Number.isFinite(window.innerWidth) ? window.innerWidth : 1280;
+                    setMenuPosition({
+                      top: rect.bottom + 4,
+                      left: Math.max(8, Math.min(rect.left, viewportWidth - 260)),
+                    });
+                  }}
+                  {...({ popovertarget: popoverId } as any)}
+                >
+                  {section.label}
+                </button>
+                <div
+                  id={popoverId}
+                  className="app-titlebar-popover"
+                  role="menu"
+                  aria-label={section.label}
+                  style={{ top: menuPosition.top, left: menuPosition.left }}
+                  onKeyDown={(event) => handleMenuKeys(event, sectionIndex)}
+                  onToggle={(event: any) => {
+                    const popover = event.currentTarget as HTMLElement;
+                    if (event.newState === "open") {
+                      openSectionIdRef.current = section.id;
+                      closedByCommandRef.current = false;
+                      switchingMenuRef.current = false;
+                      requestAnimationFrame(() => {
+                        if (popover.matches?.(":popover-open")) {
+                          popover.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus();
+                        }
+                      });
+                    } else {
+                      if (openSectionIdRef.current === section.id) {
+                        openSectionIdRef.current = null;
+                      }
+                      const skipFocus = closedByCommandRef.current || switchingMenuRef.current;
+                      closedByCommandRef.current = false;
+                      if (!skipFocus) {
+                        const anotherOpen = typeof document !== "undefined" && MENU_SECTIONS.some(
+                          (other) => other.id !== section.id && document.getElementById(`${instanceId}-${other.id}`)?.matches?.(":popover-open")
+                        );
+                        if (!anotherOpen) {
+                          triggerRefs.current[section.id]?.focus({ preventScroll: true });
+                        }
+                      }
+                    }
+                  }}
+                  {...({ popover: "auto" } as any)}
+                >
+                  {section.entries.map((entry, index) => {
+                    if (entry.type === "separator") {
+                      return <div key={`${section.id}-separator-${index}`} className="app-titlebar-menu-separator" role="separator" />;
+                    }
+                    return (
+                      <button
+                        key={entry.id}
+                        type="button"
+                        role="menuitem"
+                        disabled={entry.id === "toggle-sidebar" && !onToggleSidebar}
+                        className={`app-titlebar-menu-item ${entry.danger ? "danger" : ""}`}
+                        onMouseDown={(event) => {
+                          if (entry.id.startsWith("edit-")) {
+                            event.preventDefault();
+                          }
+                        }}
+                        onClick={(event) => {
+                          const popover = event.currentTarget.closest("[popover]") as HTMLElement;
+                          runCommand(entry.id, popover);
+                        }}
+                      >
+                        <span>{entry.label}</span>
+                        {entry.shortcut && <kbd>{entry.shortcut}</kbd>}
+                      </button>
+                    );
+                  })}
+                </div>
+              </React.Fragment>
+            );
+          })}
+        </nav>
+
+        <div className="app-titlebar-nav">
+          <button
+            type="button"
+            className="app-titlebar-icon app-titlebar-history-btn"
+            onClick={onBack}
+            disabled={!canGoBack}
+            aria-label="返回"
+            title="返回"
+          >
+            <ArrowLeftIcon size={15} />
+          </button>
+          <button
+            type="button"
+            className="app-titlebar-icon app-titlebar-history-btn"
+            onClick={onForward}
+            disabled={!canGoForward}
+            aria-label="前进"
+            title="前进"
+          >
+            <ArrowRightIcon size={15} />
+          </button>
+        </div>
       </div>
 
-      <nav className="app-titlebar-menus" aria-label="应用程序菜单">
-        {MENU_SECTIONS.map((section, sectionIndex) => {
-          const popoverId = `${instanceId}-${section.id}`;
-          return (
-            <React.Fragment key={section.id}>
-              <button
-                ref={(node) => { triggerRefs.current[section.id] = node; }}
-                type="button"
-                className="app-titlebar-menu-trigger"
-                aria-label={section.label}
-                onMouseDown={(event) => {
-                  if (typeof document !== "undefined" && isEditableElement(document.activeElement)) {
-                    lastEditableRef.current = document.activeElement;
-                    event.preventDefault();
-                  }
-                }}
-                onMouseEnter={() => {
-                  const currentOpen = openSectionIdRef.current;
-                  if (currentOpen && currentOpen !== section.id) {
-                    openSectionMenu(section.id);
-                  }
-                }}
-                onClick={(event) => {
-                  const rect = event.currentTarget.getBoundingClientRect();
-                  const viewportWidth = typeof window !== "undefined" && Number.isFinite(window.innerWidth) ? window.innerWidth : 1280;
-                  setMenuPosition({
-                    top: rect.bottom + 4,
-                    left: Math.max(8, Math.min(rect.left, viewportWidth - 260)),
-                  });
-                }}
-                {...({ popovertarget: popoverId } as any)}
-              >
-                {section.label}
-              </button>
-              <div
-                id={popoverId}
-                className="app-titlebar-popover"
-                role="menu"
-                aria-label={section.label}
-                style={{ top: menuPosition.top, left: menuPosition.left }}
-                onKeyDown={(event) => handleMenuKeys(event, sectionIndex)}
-                onToggle={(event: any) => {
-                  const popover = event.currentTarget as HTMLElement;
-                  if (event.newState === "open") {
-                    openSectionIdRef.current = section.id;
-                    closedByCommandRef.current = false;
-                    switchingMenuRef.current = false;
-                    requestAnimationFrame(() => {
-                      if (popover.matches?.(":popover-open")) {
-                        popover.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus();
-                      }
-                    });
-                  } else {
-                    if (openSectionIdRef.current === section.id) {
-                      openSectionIdRef.current = null;
-                    }
-                    const skipFocus = closedByCommandRef.current || switchingMenuRef.current;
-                    closedByCommandRef.current = false;
-                    if (!skipFocus) {
-                      const anotherOpen = typeof document !== "undefined" && MENU_SECTIONS.some(
-                        (other) => other.id !== section.id && document.getElementById(`${instanceId}-${other.id}`)?.matches?.(":popover-open")
-                      );
-                      if (!anotherOpen) {
-                        triggerRefs.current[section.id]?.focus({ preventScroll: true });
-                      }
-                    }
-                  }
-                }}
-                {...({ popover: "auto" } as any)}
-              >
-                {section.entries.map((entry, index) => {
-                  if (entry.type === "separator") {
-                    return <div key={`${section.id}-separator-${index}`} className="app-titlebar-menu-separator" role="separator" />;
-                  }
-                  return (
-                    <button
-                      key={entry.id}
-                      type="button"
-                      role="menuitem"
-                      disabled={entry.id === "toggle-sidebar" && !onToggleSidebar}
-                      className={`app-titlebar-menu-item ${entry.danger ? "danger" : ""}`}
-                      onMouseDown={(event) => {
-                        if (entry.id.startsWith("edit-")) {
-                          event.preventDefault();
-                        }
-                      }}
-                      onClick={(event) => {
-                        const popover = event.currentTarget.closest("[popover]") as HTMLElement;
-                        runCommand(entry.id, popover);
-                      }}
-                    >
-                      <span>{entry.label}</span>
-                      {entry.shortcut && <kbd>{entry.shortcut}</kbd>}
-                    </button>
-                  );
-                })}
-              </div>
-            </React.Fragment>
-          );
-        })}
-      </nav>
-
       <div className="app-titlebar-drag-space" data-tauri-drag-region />
+
+      <div className="app-titlebar-trailing">
+        <button
+          type="button"
+          className={`app-titlebar-icon app-titlebar-tabs-toggle${tabsVisible ? " active" : ""}`}
+          onClick={() => {
+            if (onToggleTabs) onToggleTabs();
+            else onCommand("toggle-changes");
+          }}
+          aria-label="显示标签页"
+          aria-pressed={tabsVisible}
+          title="显示标签页 (Ctrl+Alt+B)"
+        >
+          <RightPanelIcon size={16} />
+        </button>
+      </div>
 
       <div className="app-window-controls">
         <button type="button" className="app-window-control" onClick={() => void runWindowCommand("minimize")} aria-label="最小化" title="最小化">

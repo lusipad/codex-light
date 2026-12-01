@@ -45,11 +45,11 @@ export function PinnedReviewChanges({ url, scope }: { url: string; scope: string
   const value = selected?.value;
   return <><section className="card-section" aria-label="Pull Request 固定提交差异">
     <div className="remote-review-comparison-header">
-      <h3>Changes</h3>
+      <h3>文件更改</h3>
       {value && <label className="form-field"><span className="sr-only">比较来源</span>
         <select aria-label="比较来源" disabled={busy} value={selected.commitSha ?? ""}
           onChange={event => void load(false, event.target.value || null)}>
-          <option value="">All PR changes</option>
+          <option value="">全部拉取请求更改</option>
           {value.snapshot.commits?.map(commit => <option key={commit.sha} value={commit.sha} disabled={commit.parentSha === null}>
             {commit.sha.slice(0, 7)} {commit.title}
           </option>)}

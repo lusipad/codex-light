@@ -5,6 +5,7 @@ import type { CloudDraftSession } from "../cloudDraftSession";
 import { cloudReplyMaxLength } from "../cloudEnvironmentReply";
 import { readPublishedCloudStart, startPublishedCloudChat, type PublishedCloudTarget } from "../cloudPublishedChat";
 import type { ComposerEnterBehavior } from "../composerPreferences";
+import "./CloudDraftView.css";
 
 export function CloudNewChatView({ target, enterBehavior, onBack, onOpen }: {
   target: PublishedCloudTarget;
@@ -14,6 +15,7 @@ export function CloudNewChatView({ target, enterBehavior, onBack, onOpen }: {
 }) {
   const lifetime = useRef<AbortController | null>(null);
   const sending = useRef(false);
+  const composing = useRef(false);
   const [text, setText] = useState("");
   const [entry, setEntry] = useState<ReturnType<typeof readPublishedCloudStart>>(null);
   const [error, setError] = useState<string | null>(null);
@@ -53,22 +55,31 @@ export function CloudNewChatView({ target, enterBehavior, onBack, onOpen }: {
           <textarea autoFocus className="composer-textarea" aria-label="云端消息" placeholder="随心输入"
             rows={3} maxLength={cloudReplyMaxLength} readOnly={busy || !!entry} value={entry?.text ?? text}
             onChange={event => setText(event.target.value)}
+            onCompositionStart={() => { composing.current = true; }}
+            onCompositionEnd={() => { composing.current = false; }}
             onKeyDown={event => {
-              if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing || event.keyCode === 229) return;
+              if (composing.current || event.nativeEvent?.isComposing || event.keyCode === 229) {
+                if (event.key === "Escape") event.stopPropagation();
+                return;
+              }
+              if (event.key !== "Enter" || event.shiftKey) return;
               if (event.ctrlKey || event.metaKey || enterBehavior === "enter" || (enterBehavior === "cmdIfMultiline" && !text.includes("\n"))) {
                 event.preventDefault();
                 if (canSend) void send();
               }
             }} />
-          <button type="submit" className="back-to-app-pill" aria-label={entry?.threadId ? "继续打开聊天" : "发送"} disabled={!canSend}>
+          <button type="submit" className="back-to-app-pill cloud-reply-send-btn" aria-label={entry?.threadId ? "继续打开聊天" : "发送"} disabled={!canSend}
+            title={busy ? "正在启动云端聊天…" : entry && !entry.threadId ? "云端聊天创建结果尚未确认，暂不可重复发送" : !text.trim() ? "请输入消息内容" : undefined}>
             <ArrowUp size={16} aria-hidden="true" />
           </button>
         </div>
-        <p><Cloud size={14} aria-hidden="true" /> 云端 · {target.session.binding.name}</p>
+        <p className="cloud-new-chat-meta"><Cloud size={14} aria-hidden="true" /> 云端 · {target.session.binding.name}</p>
         {busy && <p role="status">正在启动云端聊天…</p>}
         {entry && !entry.threadId && <p role="status">云端聊天的创建结果尚未确认。</p>}
         {error && <p role="alert">{error}</p>}
-        <button type="button" className="back-to-app-pill" onClick={onBack}>返回环境</button>
+        <div className="cloud-new-chat-actions">
+          <button type="button" className="back-to-app-pill" onClick={onBack}>返回环境</button>
+        </div>
       </form>
     </div>
   </div>;

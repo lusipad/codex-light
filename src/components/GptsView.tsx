@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { AlertTriangle, Bot, Check, Ellipsis, Link, MessageCircle, Search, Star, X } from "lucide-react";
+import { AlertTriangle, Bot, Check, Ellipsis, Link, MessageCircle, Plus, Search, Star, X } from "lucide-react";
 import { tauriListen } from "../bridge";
 import { copyTextToClipboard } from "../clipboard";
 import { serviceErrorMessage, type GptAssetRef } from "../chatgptService";
@@ -158,7 +158,7 @@ function GptDetail({ state, access, scope, onClose, onResource }: { state: Detai
       <div className="gpt-detail-scroll">
         {!resource ? <div className="gpts-state"><h2 id="gpt-detail-title">{error ? "无法加载此 GPT" : "正在加载 GPT 详情"}</h2><p id="gpt-detail-description">{error || "正在加载有关此 GPT 的信息"}</p>{error && <button onClick={() => setRevision(value => value + 1)}>重试</button>}</div>
           : <><GptAvatar asset={assets.find(item => item.id === resource.id) ?? null} access={access} scope={scope} />
-            <h2 id="gpt-detail-title">{resource.name}</h2>{resource.author && <p className="gpt-detail-author">作者：{resource.author}</p>}
+            <h2 id="gpt-detail-title">{resource.name}</h2>{resource.author && <p className="gpt-detail-author">由 {resource.author} 创建</p>}
             <p id="gpt-detail-description" className="gpt-detail-description">{resource.description}</p>
             {publicLink && copyResult?.link === publicLink &&
               <p className={copyResult.ok ? "gpts-sr-only" : "gpts-inline-error"} role="status">
@@ -177,7 +177,7 @@ function GptDetail({ state, access, scope, onClose, onResource }: { state: Detai
             {restricted && <p className="gpt-restriction" role="status"><AlertTriangle size={16} />{restrictions[restricted]}</p>}
           </>}
       </div>
-      <div className="gpt-detail-footer"><button type="button" disabled>开始聊天</button><p>GPT 对话服务尚未接入。</p></div>
+      <div className="gpt-detail-footer"><button type="button" disabled title="GPT 在线对话服务暂不可用">开始聊天</button></div>
     </div>
   </div>, document.body);
 }
@@ -276,13 +276,23 @@ export const GptsView: React.FC = () => {
   const visibleSections = query.trim() ? search ? [search] : [] : discovery?.sections ?? [];
   const categories = (discovery?.sections ?? []).filter((section, index, sections) => section.displayGroup != null && sections.findIndex(item => item.displayGroup === section.displayGroup) === index);
   const assets = query.trim() ? search?.assets ?? [] : discovery?.assets ?? [];
-  const searchField = searchAvailable ? <div className="gpts-search-wrap"><Search size={18} aria-hidden="true" /><input ref={searchInput} type="search" aria-label="搜索 GPT" placeholder="搜索 GPT" value={query} maxLength={256} onChange={event => updateQuery(event.target.value)} />{query && <button type="button" aria-label="清除搜索" onClick={() => { updateQuery(""); searchInput.current?.focus(); }}><X size={16} /></button>}</div> : null;
+  const searchField = searchAvailable ? <div className="gpts-search-wrap"><Search size={16} aria-hidden="true" /><input ref={searchInput} type="search" aria-label="搜索 GPT" placeholder="搜索 GPT" value={query} maxLength={256} onChange={event => updateQuery(event.target.value)} />{query && <button type="button" aria-label="清除搜索" onClick={() => { updateQuery(""); searchInput.current?.focus(); }}><X size={14} /></button>}</div> : null;
+  const headerActions = <div className="gpts-header-actions">
+    {searchField}
+    <button type="button" className="gpts-secondary-btn" disabled title="云端我的 GPT 列表服务暂不可用">我的 GPT</button>
+    <button type="button" className="gpts-create-btn" disabled title="GPT 在线编辑器暂不可用"><Plus size={15} aria-hidden="true" /><span>创建</span></button>
+  </div>;
   const newLayout = access?.newLayout === true;
   return <div className={`gpts-view-container${newLayout ? " gpts-layout-wide" : ""}`} inert={detail != null}>
     <div className="gpts-scroll" ref={scroll}>
-      {newLayout && <LibraryStickyHeader title="GPT" description={description} newLayout scrollContainerRef={scroll} bodyRef={body} actions={searchField} />}
+      {newLayout && <LibraryStickyHeader title="GPT" description={description} newLayout scrollContainerRef={scroll} bodyRef={body} actions={headerActions} />}
       <div className="gpts-page-content" ref={body}>
-        {!newLayout && <header className="gpts-page-header"><h1>GPT</h1><p>{description}</p>{searchField}</header>}
+        {!newLayout && <header className="gpts-page-header">
+          <div className="gpts-page-header-top">
+            <div className="gpts-page-header-copy"><h1>GPT</h1><p>{description}</p></div>
+            {headerActions}
+          </div>
+        </header>}
         <div className="gpts-catalog">
           {error && <div className="gpts-state"><h2>无法加载 GPT</h2><p role="alert">{error}</p><button onClick={() => setRevision(value => value + 1)}>重试</button></div>}
           {!error && loading && !query.trim() && <p className="gpts-state" role="status">正在加载 GPT…</p>}
@@ -300,7 +310,7 @@ export const GptsView: React.FC = () => {
             {section.description && <p className="gpts-section-description">{section.description}</p>}
             <div className="gpts-grid">{section.items.map((gpt, index) => {
               const restricted = access && gptRestriction(gpt.tags, access);
-              const content = <>{section.displayType !== "featured" && section.id !== "search" && <span className="gpt-rank">{index + 1}</span>}{access && source.current && <GptAvatar asset={assets.find(item => item.id === gpt.id) ?? null} access={access} scope={(section.id === "search" ? searchRequest.current : source.current)?.signal ?? source.current.signal} />}<span className="gpt-card-body"><span className="gpt-card-title"><strong>{gpt.name}</strong>{restricted && <span className="gpt-restriction-badge">受限</span>}</span><span className="gpt-desc">{gpt.description}</span><span className="gpt-card-meta">{gpt.author && <span>作者：{gpt.author}</span>}{gpt.author && gpt.usage && <span aria-hidden="true">·</span>}{gpt.usage && <span className="gpt-usage"><MessageCircle size={12} aria-hidden="true" />{gpt.usage}</span>}</span>{restricted && <span className="gpt-restriction"><AlertTriangle size={14} aria-hidden="true" />{restrictions[restricted]}</span>}</span></>;
+              const content = <>{section.displayType !== "featured" && section.id !== "search" && <span className="gpt-rank">{index + 1}</span>}{access && source.current && <GptAvatar asset={assets.find(item => item.id === gpt.id) ?? null} access={access} scope={(section.id === "search" ? searchRequest.current : source.current)?.signal ?? source.current.signal} />}<span className="gpt-card-body"><span className="gpt-card-title"><strong>{gpt.name}</strong>{restricted && <span className="gpt-restriction-badge">受限</span>}</span><span className="gpt-desc">{gpt.description}</span><span className="gpt-card-meta">{gpt.author && <span>由 {gpt.author} 创建</span>}{gpt.author && gpt.usage && <span aria-hidden="true">·</span>}{gpt.usage && <span className="gpt-usage"><MessageCircle size={12} aria-hidden="true" />{gpt.usage}</span>}</span>{restricted && <span className="gpt-restriction"><AlertTriangle size={14} aria-hidden="true" />{restrictions[restricted]}</span>}</span></>;
               return restricted ? <div className="gpt-card gpt-card-restricted" tabIndex={-1} key={gpt.id}>{content}</div>
                 : <button className="gpt-card" type="button" key={gpt.id} onClick={event => { detailTrigger.current = event.currentTarget; setDetail({ id: gpt.id, resource: gpt, assets }); }}>{content}</button>;
             })}</div>

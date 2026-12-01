@@ -150,7 +150,26 @@ export function ReviewProviderSettings({ scope }: { scope: string }) {
         <button type="button" className="secondary-btn-sm" onClick={() => setRetry(value => value + 1)}>重试同步</button>
       </div>
     </div>}
-    {error && <div role="alert" className="settings-general-row">
+    {error && !access && <div className="settings-general-row" title="需要登录 ChatGPT 账户以选择代码审查服务提供商">
+      <div className="settings-general-copy">
+        <label htmlFor="code-review-provider-disabled">代码审查服务提供商</label>
+        <p role="status" className="code-review-row-note">{error}</p>
+      </div>
+      <div className="settings-general-control code-review-inline-actions">
+        <GeneralPreferenceSelect
+          id="code-review-provider-disabled"
+          label="代码审查服务提供商"
+          value="github"
+          disabled
+          className="code-review-select"
+          options={[{ value: "github", label: "GitHub" }]}
+          onChange={() => {}}
+        />
+        <button type="button" className="secondary-btn-sm" disabled={busy}
+          onClick={() => setRetry(value => value + 1)}>重试</button>
+      </div>
+    </div>}
+    {error && access && <div role="alert" className="settings-general-row">
       <div className="settings-general-copy">
         <span className="code-review-row-error">{error}</span>
       </div>

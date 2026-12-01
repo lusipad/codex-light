@@ -26,6 +26,7 @@ export interface NewTabPageProps {
   onNavigateUrl: (url: string) => void;
   onClose: () => void;
   onNotify: (message: string) => void;
+  onOpenBrowserSettings?: () => void;
   recentTabs?: NewTabRecentItem[];
   onSelectRecent?: (id: string) => void;
 }
@@ -40,6 +41,7 @@ export const NewTabPage: React.FC<NewTabPageProps> = ({
   onNavigateUrl,
   onClose,
   onNotify,
+  onOpenBrowserSettings,
   recentTabs = [],
   onSelectRecent,
 }) => {
@@ -83,16 +85,18 @@ export const NewTabPage: React.FC<NewTabPageProps> = ({
       <BrowserToolbar
         canGoBack={false}
         canGoForward={false}
+        addressPlaceholder="搜索文件或输入 URL"
         onBack={() => {}}
         onForward={() => {}}
         onNavigate={onNavigateUrl}
         onClose={onClose}
         onNotify={onNotify}
+        onOpenBrowserSettings={onOpenBrowserSettings}
       />
 
       <div className="new-tab-body">
         <section className="new-tab-section" aria-labelledby="new-tab-tools-heading">
-          <h2 id="new-tab-tools-heading" className="new-tab-section-heading">工具</h2>
+          <h2 id="new-tab-tools-heading" className="new-tab-section-heading">打开</h2>
           <div className="tools-card-grid">
             {tools.map((tool) => (
               <button
@@ -120,7 +124,7 @@ export const NewTabPage: React.FC<NewTabPageProps> = ({
 
         {recentTabs.length > 0 && (
           <section className="new-tab-section" aria-labelledby="new-tab-recent-heading">
-            <h2 id="new-tab-recent-heading" className="new-tab-section-heading">最近</h2>
+            <h2 id="new-tab-recent-heading" className="new-tab-section-heading">推荐</h2>
             <div className="tools-card-grid">
               {recentTabs.map((tab) => (
                 <button

@@ -98,7 +98,7 @@ export function SkillPreviewDialog({ name, rawName, description, path, enabled, 
     onCompositionStart={() => { composing.current = true; }} onCompositionEnd={() => { composing.current = false; }}
     onKeyDown={event => {
       event.stopPropagation();
-      if (composing.current || event.nativeEvent.isComposing || event.keyCode === 229) {
+      if (composing.current || event.nativeEvent?.isComposing || event.keyCode === 229) {
         if (event.key === "Enter" || event.key === "Escape") event.preventDefault();
         return;
       }
@@ -113,10 +113,11 @@ export function SkillPreviewDialog({ name, rawName, description, path, enabled, 
     }}
     onCancel={event => {
       event.preventDefault();
+      if (composing.current) return;
       if (menuOpen && showMoreActions) { setMenuOpen(false); menuButtonRef.current?.focus(); }
       else onClose();
     }}
-    onClick={event => { if (event.target === event.currentTarget) onClose(); }}>
+    onClick={event => { if (event.target === event.currentTarget && !composing.current) onClose(); }}>
     <div className="pm-skill-preview-inner" onClick={() => { if (menuOpen) setMenuOpen(false); }}>
       <header className="pm-skill-preview-header">
         <span className="pm-skill-preview-icon"><BookOpen size={24} /></span>
@@ -133,7 +134,10 @@ export function SkillPreviewDialog({ name, rawName, description, path, enabled, 
               aria-haspopup="menu" aria-expanded={menuOpen} onClick={event => { event.stopPropagation(); setMenuOpen(!menuOpen); }}><MoreHorizontal size={18} /></button>
             {menuOpen && <div className="pm-skill-preview-menu" role="menu" aria-label="技能操作" onClick={event => event.stopPropagation()}
               onKeyDown={event => {
-                if (event.nativeEvent.isComposing) return;
+                if (composing.current || event.nativeEvent?.isComposing || event.keyCode === 229) {
+                  if (event.key === "Escape" || event.key === "Enter") event.preventDefault();
+                  return;
+                }
                 if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); setMenuOpen(false); menuButtonRef.current?.focus(); }
                 else if (["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) {
                   event.preventDefault();
@@ -142,13 +146,13 @@ export function SkillPreviewDialog({ name, rawName, description, path, enabled, 
                   buttons[event.key === "Home" ? 0 : event.key === "End" ? buttons.length - 1 : (index + (event.key === "ArrowUp" ? -1 : 1) + buttons.length) % buttons.length]?.focus();
                 }
               }}>
-              <button type="button" role="menuitem" disabled={!localHost || !path || !onOpen || hostBusy} onClick={() => acceptHostAction(onOpen)}>打开</button>
-              <button type="button" role="menuitem" disabled={!localHost || !path} onClick={async () => {
+              <button type="button" role="menuitem" disabled={!localHost || !path || !onOpen || hostBusy} title={!localHost || !path ? "当前技能没有本地文件可打开" : undefined} onClick={() => acceptHostAction(onOpen)}>打开</button>
+              <button type="button" role="menuitem" disabled={!localHost || !path} title={!localHost || !path ? "当前技能没有本地文件路径" : undefined} onClick={async () => {
                 setMenuOpen(false);
                 try { await tauriInvoke("reveal_path_in_explorer", { path }); }
                 catch (failure) { if (mounted.current) setFeedback(`无法显示技能文件：${String(failure)}`); }
               }}>在文件资源管理器中显示</button>
-              <button type="button" role="menuitem" disabled={contents === undefined || error !== null} onClick={async () => {
+              <button type="button" role="menuitem" disabled={contents === undefined || error !== null} title={contents === undefined || error !== null ? "技能内容尚未加载完成" : undefined} onClick={async () => {
                 if (contents === undefined) return;
                 setMenuOpen(false);
                 const copied = await copyTextToClipboard(contents);
@@ -168,8 +172,8 @@ export function SkillPreviewDialog({ name, rawName, description, path, enabled, 
       {(feedback || actionFeedback) && <div className="pm-skill-preview-feedback" role={!feedback && actionFeedback?.kind === "error" ? "alert" : "status"}>{feedback || actionFeedback?.text}</div>}
       {footer !== null && <footer className="pm-skill-preview-footer">
         {footer !== undefined ? footer : <>
-          <div>{onUninstall && <button type="button" className="secondary-btn-sm" disabled={busy} onClick={onUninstall}>卸载</button>}</div>
-          <button type="button" className="primary-btn-sm" disabled={enabled !== true || busy || hostBusy || !onTry} onClick={() => acceptHostAction(onTry)}>立即试用</button>
+          <div>{onUninstall && <button type="button" className="secondary-btn-sm" disabled={busy} title={busy ? "正在处理操作，请稍候" : undefined} onClick={onUninstall}>卸载</button>}</div>
+          <button type="button" className="primary-btn-sm" disabled={enabled !== true || busy || hostBusy || !onTry} title={enabled === false ? "请先启用此技能" : !onTry ? "当前入口暂不支持直接试用技能" : undefined} onClick={() => acceptHostAction(onTry)}>立即试用</button>
         </>}
       </footer>}
     </div>

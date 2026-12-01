@@ -102,7 +102,8 @@ console.log("PASS GIB09: superseded same-key failure has no stale error ownershi
 // Official 26.1120.6357.0 parity UI & interaction checks
 const ui = harness(); ui.render(); await ui.tick();
 const bodyText = ui.text(ui.tree);
-assert.match(bodyText, /选择应用与你的 Git 代码仓库的交互方式/);
+assert.match(fs.readFileSync("src/components/SettingsView.tsx", "utf8"), /选择应用与你的 Git 代码仓库的交互方式/);
+assert.doesNotMatch(bodyText, /选择应用与你的 Git 代码仓库的交互方式/, "subtitle moved to shared SettingsView header");
 assert.match(bodyText, /Pull Request 合并方法.*选择 ChatGPT 合并 Pull Request 的方式/);
 assert.match(bodyText, /审查结果呈现方式.*尽可能在当前聊天中启动 \/review，或启动单独的审查聊天/);
 assert.ok(!ui.nodes(ui.tree).some(n => n.type === "button" && ui.text(n) === "重新读取"), "normal state hides reload recovery button");

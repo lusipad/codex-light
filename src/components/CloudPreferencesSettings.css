@@ -1,0 +1,138 @@
+/* Official 26.1120 Cloud Preferences (`666047.aff98a886f.js`) flat 1px hairline surface */
+
+.cloud-preferences-settings {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+  color: var(--settings-text-primary, var(--text-primary, #ffffff));
+}
+
+.cloud-preferences-card.settings-general-card {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.cloud-preferences-card > .settings-general-row {
+  min-height: 69px;
+  padding: var(--settings-row-padding-y, 14px) 0;
+  border-bottom: 1px solid var(--settings-divider, rgba(255, 255, 255, 0.08));
+  box-sizing: border-box;
+}
+
+.cloud-preferences-card .cloud-pref-label {
+  font-size: calc(14px * var(--font-ui-scale, 1));
+  font-weight: 500;
+  line-height: 20px;
+  color: var(--settings-text-primary, var(--text-primary));
+}
+
+.cloud-pref-segmented {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--settings-divider, rgba(255, 255, 255, 0.08));
+  border-radius: 10px;
+  background: var(--settings-control-bg, rgba(255, 255, 255, 0.04));
+}
+
+.cloud-pref-segmented > button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 26px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--settings-muted-text, var(--text-secondary));
+  font: inherit;
+  font-size: calc(13px * var(--font-ui-scale, 1));
+  font-weight: 430;
+  white-space: nowrap;
+}
+
+.cloud-pref-segmented > button[aria-pressed="true"] {
+  background: var(--settings-segmented-active-bg, rgba(255, 255, 255, 0.14));
+  color: var(--settings-text-primary, var(--text-primary));
+  font-weight: 500;
+}
+
+.cloud-pref-segmented > button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.cloud-branch-format-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+}
+
+.cloud-branch-format-input {
+  width: 224px;
+  max-width: 100%;
+  height: 32px;
+  box-sizing: border-box;
+  padding: 0 10px;
+  border: 1px solid var(--settings-search-border, rgba(255, 255, 255, 0.14));
+  border-radius: 10px;
+  background: var(--settings-control-bg, rgba(255, 255, 255, 0.05));
+  color: var(--settings-text-primary, var(--text-primary));
+  font: inherit;
+  font-size: 13px;
+  outline: none;
+}
+
+.cloud-branch-format-input:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.cloud-pref-save-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: var(--settings-control-height, 28px);
+  padding: 0 12px;
+  border: 1px solid var(--settings-control-border, rgba(255, 255, 255, 0.14));
+  border-radius: var(--settings-control-radius, 10px);
+  background: var(--settings-pill-btn-bg, rgba(255, 255, 255, 0.08));
+  color: var(--settings-text-primary, var(--text-primary));
+  font: inherit;
+  font-size: calc(13px * var(--font-ui-scale, 1));
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.cloud-pref-save-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.cloud-pref-status-note {
+  margin: 0;
+  font-size: calc(12.5px * var(--font-ui-scale, 1));
+  line-height: 18px;
+  color: var(--settings-muted-text, var(--text-secondary));
+}
+
+@media (max-width: 560px) {
+  .cloud-branch-format-row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+  }
+
+  .cloud-branch-format-control {
+    width: 100%;
+  }
+
+  .cloud-branch-format-input {
+    flex: 1 1 0;
+    width: 0;
+  }
+}

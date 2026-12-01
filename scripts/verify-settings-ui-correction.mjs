@@ -12,7 +12,7 @@ const nodes = node => node && typeof node === 'object' ? [node, ...(node.childre
 const content = node => typeof node === 'string' ? node : node && typeof node === 'object' ? (node.children ?? []).map(content).join('') : '';
 const slugs = ['general-settings', 'notifications', 'import', 'profile', 'appearance', 'account', 'archived-chats', 'voice', 'storage',
   'agent', 'personalization', 'pets', 'keyboard-shortcuts', 'usage', 'plugins-settings', 'computer-use', 'appshots', 'browser-use',
-  'hooks-settings', 'connections', 'cloud-settings', 'codex-cloud', 'code-review', 'git-settings', 'local-environments', 'worktrees'];
+  'hooks-settings', 'gateways', 'connections', 'cloud-settings', 'codex-cloud', 'code-review', 'git-settings', 'local-environments', 'worktrees'];
 function mount(section) {
   const hooks = [], effects = [], calls = [], children = new Map(); let cursor = 0, tree;
   const react = { Fragment: 'fragment', createElement: (type, props, ...items) => ({ type, props: props ?? {}, children: items.flat(Infinity) }),
@@ -158,7 +158,7 @@ test('Navigation uses current official Chinese and preserves all routes plus ali
   const page = mount('appearance');
   const groupTitles = page.all().filter(n => n.props.className === 'settings-nav-group-title').map(content);
   assert.deepEqual(groupTitles, ['个人资料', '账户', '应用', '数据与隐私', '集成', '编码']);
-  for (const label of ['个人资料', '账户', '使用情况和计费', '常规', '外观', '通知', '语音', '配置', '个性化', '虚拟宠物', '键盘快捷键', '导入', '已归档的聊天', '存储空间', 'Git', '环境', '连接', '云端偏好设置', 'Codex 云端']) {
+  for (const label of ['个人资料', '账户', '使用情况和计费', '常规', '外观', '通知', '语音', '配置', '个性化', '迷你界面和智能伙伴', '键盘快捷键', '导入', '已归档的聊天', '设备存储', '钩子', '模型提供商', 'Git', '环境', '连接', '云端偏好设置', 'Codex 云端']) {
     assert.ok(page.by(n => n.type === 'button' && content(n) === label), label);
   }
   const profileButton = page.by(n => n.props['data-settings-panel-slug'] === 'profile');
@@ -167,7 +167,10 @@ test('Navigation uses current official Chinese and preserves all routes plus ali
   assert.equal(page.all().filter(n => /settings-nav-item/.test(n.props.className ?? '')).length, slugs.length);
   const search = page.by(n => n.type === 'input'); search.props.onChange({ target: { value: 'git' } }); page.render();
   assert.ok(page.all().filter(n => /settings-nav-item/.test(n.props.className ?? '')).length < slugs.length);
-  assert.ok(mount('providers-models').child('AgentSettings')); assert.ok(mount('experimental').child('GeneralOpenPreferences'));
+  assert.ok(mount('providers-models').child('GatewaysSettings'), 'providers-models routes to gateways');
+  assert.ok(mount('experimental').child('AgentSettings'), 'CW-06: experimental routes to agent');
+  const skillsRedirect = mount('skills-settings');
+  assert.equal(skillsRedirect.child('SkillsMcpView').props.initialActiveTab, 'skills', 'skills-settings routes to plugins-settings?tab=skills');
   const cloud = mount('codex-cloud');
   assert.equal(cloud.child('CloudEnvironmentsView').props.embedded, true);
   assert.equal(cloud.all().filter(n => n.props.className === 'panel-page-header').length, 0, 'cloud workface owns its list/detail heading');

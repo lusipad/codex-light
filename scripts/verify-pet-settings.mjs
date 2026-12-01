@@ -110,7 +110,7 @@ avatar().props.onClick(); renderMini();
 input().props.onChange({ target: { value: "draft" } }); renderMini();
 input().props.onKeyDown({ key: "Enter", nativeEvent: { isComposing: true }, preventDefault: () => assert.fail() });
 assert.equal(sendCount, 0);
-const sendButton = () => nodes(miniTree).find(node => node.props.title === "Send message (Enter)");
+const sendButton = () => nodes(miniTree).find(node => node.props.title === "发送消息" || node.props["aria-label"] === "发送消息");
 const request = sendButton().props.onClick(); await sendButton().props.onClick();
 assert.equal(sendCount, 1);
 sendResult(false); await request; renderMini();
@@ -126,7 +126,7 @@ sendResult(true); await final; assert.deepEqual(slots, snapshot);
 miniProps.species = "codex"; miniProps.status = "waiting"; miniProps.pendingApprovalCount = 2; renderMini();
 assert.equal(nodes(miniTree).find(node => node.type === BuiltInPetAvatar).props.species, "codex");
 assert.equal(nodes(miniTree).find(node => node.type === BuiltInPetAvatar).props.state, "waiting");
-assert.match(JSON.stringify(miniTree), /等待审批 \(2\)/);
+assert.match(JSON.stringify(miniTree), /需要输入 \(2\)/);
 // Viewport clamping keeps dragged Mini inside bounds
 assert.deepEqual({ ...mini.clampMiniPetPosition({ left: -200, top: -50 }, 960, 700, 112, 121) }, { left: 12, top: 48 });
 assert.deepEqual({ ...mini.clampMiniPetPosition({ left: 2000, top: 2000 }, 960, 700, 112, 121) }, { left: 836, top: 567 });
@@ -155,7 +155,7 @@ for (const st of ["idle", "running", "waiting", "jumping", "failed", "waving"]) 
 }
 console.log("PASS PT05: BuiltInPetAvatar original codex/rocky SVG 6 states and hover jump transition");
 
-slots = []; let settingsTree, patches = [], loads = 0, toggled = [], desktopCalls = [];
+slots = []; let settingsTree, patches = [], loads = 0, toggled = [];
 const settings = {};
 const GeneralPreferenceSelect = props => ({ type: "GeneralPreferenceSelect", props, children: [] });
 const PetSprite = props => ({ type: "PetSprite", props, children: [] });
@@ -166,13 +166,10 @@ vm.runInNewContext(compile("src/components/PetsSettings.tsx"), { exports: settin
     if (name === "./GeneralPreferenceSelect") return { GeneralPreferenceSelect };
     if (name === "./PetSprite") return { PetSprite };
     if (name === "./BuiltInPetAvatar") return { BuiltInPetAvatar, isBuiltInPetSpecies };
-    if (name === "../types") return { PET_SPECIES_LIST: [{ id: "codex", name: "Codex", emoji: "✨", desc: "本地表情回退" }, { id: "rocky", name: "Rocky", emoji: "🪨", desc: "本地表情回退" }] };
+    if (name === "../types") return { PET_SPECIES_LIST: [{ id: "codex", name: "Codex", emoji: "✨", desc: "轻量级 Codex 小伙伴" }, { id: "rocky", name: "Rocky", emoji: "🪨", desc: "像素岩灵伙伴" }] };
     if (name === "../bridge") return {
       isTauriRuntime: () => false,
-      tauriListen: async () => () => {},
-      tauriInvoke: async (cmd, args) => {
-        if (cmd === "mini_pet_window_show") { desktopCalls.push(["show", args]); return true; }
-        if (cmd === "mini_pet_window_hide") { desktopCalls.push(["hide"]); return false; }
+      tauriInvoke: async () => {
         throw Error("folder failed");
       },
     };
@@ -194,10 +191,33 @@ const renderSettings = () => {
 const buttonText = node => node.children.map(c => typeof c === "string" ? c : c && typeof c === "object" && Array.isArray(c.children) ? buttonText(c) : "").join("");
 renderSettings();
 const serialized = JSON.stringify(settingsTree);
-assert.match(serialized, /选择一个智能伙伴，在应用中陪伴你/);
+// Duplicate overview moved to SettingsView shared header; custom wheels stripped
+assert.doesNotMatch(serialized, /选择一个智能伙伴，在应用中陪伴你/);
+assert.doesNotMatch(serialized, /待机|工作中|待审批|挥手/);
+assert.doesNotMatch(serialized, /内置矢量伙伴|官方云端宠物创建尚未接入|桌面置顶浮窗/);
+assert.equal(nodes(settingsTree).find(node => node.props?.id === "pet-desktop-window-toggle"), undefined);
 assert.match(serialized, /选择智能伙伴/);
+assert.match(serialized, /智能伙伴可让你快速访问 ChatGPT/);
+assert.match(serialized, /选择让 Mini 常驻桌面还是按需显示/);
 assert.match(serialized, /自定义智能伙伴/);
 assert.match(serialized, /外观/);
+
+// Preview stage keeps only live preview + bottom-right 自定义 button opening Customize Pet dialog
+const stage = () => nodes(settingsTree).find(node => node.props?.["data-testid"] === "pets-live-stage");
+assert.equal(stage().props["data-preview-size"], 160);
+const customizeBtn = nodes(settingsTree).find(node => node.type === "button" && buttonText(node) === "自定义");
+assert.ok(customizeBtn, "preview stage renders single bottom-right 自定义 outline button");
+customizeBtn.props.onClick();
+renderSettings();
+const dialogSlider = nodes(settingsTree).find(node => node.props?.id === "pet-size-dialog");
+assert.ok(dialogSlider, "自定义 button opens compact 自定义智能伙伴 dialog with size slider");
+assert.equal(dialogSlider.props.min, 80);
+assert.equal(dialogSlider.props.max, 224);
+await dialogSlider.props.onPointerUp({ currentTarget: { value: "196" } });
+assert.equal(patches.at(-1).petSize, 196);
+nodes(settingsTree).find(node => node.type === "button" && node.props["aria-label"] === "关闭").props.onClick();
+renderSettings();
+assert.equal(nodes(settingsTree).find(node => node.props?.id === "pet-size-dialog"), undefined);
 
 // Visibility select uses GeneralPreferenceSelect with official options
 const visibilitySelect = nodes(settingsTree).find(node => node.props?.id === "pet-visibility");
@@ -206,11 +226,11 @@ assert.deepEqual(Array.from(visibilitySelect.props.options, o => o.value), ["alw
 await visibilitySelect.props.onChange("on-demand");
 assert.equal(patches.at(-1).petVisibility, "on-demand");
 
-// Wake/Tuck Mini toggle & refresh button
-await nodes(settingsTree).find(node => node.type === "button" && buttonText(node) === "唤醒 Mini").props.onClick();
+// Official Show/Hide Mini toggle & refresh button
+await nodes(settingsTree).find(node => node.type === "button" && buttonText(node) === "显示迷你界面").props.onClick();
 assert.deepEqual(toggled, [true]);
 petVisible = true; renderSettings();
-await nodes(settingsTree).find(node => node.type === "button" && buttonText(node) === "收起 Mini").props.onClick();
+await nodes(settingsTree).find(node => node.type === "button" && buttonText(node) === "隐藏 Mini").props.onClick();
 assert.deepEqual(toggled, [true, false]);
 await nodes(settingsTree).find(node => node.type === "button" && node.props["aria-label"] === "刷新").props.onClick();
 assert.equal(loads, 1);
@@ -224,7 +244,7 @@ await selectButtons[0].props.onClick();
 assert.equal(patches.at(-1).selectedAvatarId, "custom:one");
 
 // Slider range, keyboard/pointer commit, reset (including unsaved draft when stored === 112), and folder error
-const range = nodes(settingsTree).find(node => node.type === "input");
+const range = nodes(settingsTree).find(node => node.props?.id === "pet-size");
 assert.equal(range.props.min, 80); assert.equal(range.props.max, 224);
 await range.props.onKeyUp({ currentTarget: { value: "180" } });
 assert.equal(patches.at(-1).petSize, 180);
@@ -232,36 +252,15 @@ await range.props.onPointerUp({ currentTarget: { value: "200" } });
 assert.equal(patches.at(-1).petSize, 200);
 settingsState.preferences = { ...stored, petSize: 112 };
 renderSettings();
-nodes(settingsTree).find(node => node.type === "input").props.onChange({ target: { value: "201" } });
+nodes(settingsTree).find(node => node.props?.id === "pet-size").props.onChange({ target: { value: "201" } });
 renderSettings();
-assert.equal(nodes(settingsTree).find(node => node.type === "input").props.value, 201);
+assert.equal(nodes(settingsTree).find(node => node.props?.id === "pet-size").props.value, 201);
 await nodes(settingsTree).find(node => node.type === "button" && buttonText(node) === "重置").props.onClick();
 assert.equal(patches.at(-1).petSize, 112);
 renderSettings();
-assert.equal(nodes(settingsTree).find(node => node.type === "input").props.value, 112, "reset also clears unsaved draft when persisted size already equals default");
+assert.equal(nodes(settingsTree).find(node => node.props?.id === "pet-size").props.value, 112, "reset also clears unsaved draft when persisted size already equals default");
 await nodes(settingsTree).find(node => node.type === "button" && buttonText(node) === "打开文件夹").props.onClick();
 renderSettings(); assert.match(JSON.stringify(settingsTree), /folder failed/);
-
-// Live preview stage tracks sizeDraft & state dock, and desktop floating window switch enforces mutual exclusion
-const stage = () => nodes(settingsTree).find(node => node.props?.["data-testid"] === "pets-live-stage");
-assert.equal(stage().props["data-preview-size"], 112);
-assert.equal(stage().props["data-preview-state"], "idle");
-nodes(settingsTree).find(node => node.type === "button" && buttonText(node) === "工作中").props.onClick();
-renderSettings();
-assert.equal(stage().props["data-preview-state"], "running");
-
-petVisible = true; renderSettings();
-const desktopSwitch = () => nodes(settingsTree).find(node => node.props?.id === "pet-desktop-window-toggle");
-assert.equal(desktopSwitch().props.checked, false);
-await desktopSwitch().props.onChange({ target: { checked: true } });
-renderSettings();
-assert.equal(desktopSwitch().props.checked, true);
-assert.equal(desktopCalls[0][0], "show");
-assert.equal(toggled.at(-1), false, "enabling desktop floating window hides in-app Mini to prevent duplicate");
-await desktopSwitch().props.onChange({ target: { checked: false } });
-renderSettings();
-assert.equal(desktopSwitch().props.checked, false);
-assert.equal(desktopCalls[1][0], "hide");
 
 // Error state keeps Retry button enabled even when ready=false
 settingsState.ready = false;
@@ -277,4 +276,4 @@ assert.match(view, /<PetsSettings\s+state=\{petPreferencesState\}/);
 assert.ok(!view.includes("setPetScale") && !view.includes("setPetVisibility"));
 assert.ok(app.includes('utility") === "mini-pet"'), "App.tsx exposes lightweight ?utility=mini-pet standalone shell");
 assert.ok(app.includes('petVisibility === "always-visible"'), "App.tsx initializes Mini visibility from always-visible preference");
-console.log("PASS PT03/PT06 actual settings 26.1120 layout, live stage, desktop window mutual exclusion, selection, visibility, slider keyboard/pointer/reset writes, folder failure, error recovery and shared state wiring");
+console.log("PASS PT03/PT06 actual settings 26.1120 layout, single 自定义 dialog, stripped custom wheels, selection, visibility, slider keyboard/pointer/reset writes, folder failure, error recovery and shared state wiring");

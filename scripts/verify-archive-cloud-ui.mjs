@@ -93,7 +93,7 @@ for (const row of cloudRows) {
   const restore = nodes(row, n => n.type === "button")[0]; assert.equal(restore.props.disabled, true, "AC: missing trusted lifecycle capability keeps legacy fixture read-only"); restore.props.onClick();
   const deletion = nodes(row, n => n.type === "button")[1]; assert.equal(deletion.props.disabled, true); deletion.props.onClick();
 }
-assert.ok(text(tree).includes("ChatGPT 会话归档尚未接入"));
+assert.ok(!text(tree).includes("ChatGPT 会话归档尚未接入"), "AC: custom source explanation banners are removed");
 project(tree).props.onChange("project:local::one"); tree = render();
 assert.ok(text(tree).includes("Linux Build"), "AC03: single-group cloud description uses environment label");
 const dateState = props.cloudArchive;
@@ -130,7 +130,7 @@ await nodes(localSameIdRow, n => n.type === "button" && text(n) === "取消归�
 for(let i=0;i<12;i++) await Promise.resolve(); tree = render();
 assert.ok(keys(tree).includes("cloud-task:a") && !keys(tree).includes("local:a"), "AC08: local restore readback cannot remove the cloud task with the same ID");
 assert.deepEqual(writes, [["restore", "a"]]);
-props.surface = "global"; tree = render(); assert.equal(nodes(tree, cls("archive-cloud-row")).length, 0); assert.equal(filter(tree), undefined);
+props.surface = "global"; tree = render(); assert.equal(nodes(tree, cls("archive-cloud-row")).length, 0); assert.equal(filter(tree)?.props?.cloudDisabled, true);
 console.log("PASS AC01–AC08: production mixed-source projection, composite IDs, task assignment, source state, paging actions and read-only mutation boundary");
 
 assert.deepEqual(cloudWrites, [], "Untrusted reader direct handlers never call cloud writes");

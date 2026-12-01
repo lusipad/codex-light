@@ -80,8 +80,12 @@ const menu = view => view.all().find(node => node.props.role === "menu");
 let retries = 0;
 const unavailable = fixture({ available: false, unavailableMessage: "请先登录 ChatGPT 账号。", onRetry: () => retries++ });
 assert.match(text(unavailable.tree), /应用快照.*选择何时允许应用截取当前活动窗口.*请先登录 ChatGPT 账号/);
-assert.ok(unavailable.all().some(node => node.props["data-testid"] === "appshots-offline-manual-note"));
-assert.equal(unavailable.all().some(node => ["appshots-hotkey", "appshots-destination", "appshots-sound"].includes(node.props.id)), false);
+assert.equal(unavailable.all().some(node => node.props["data-testid"] === "appshots-offline-manual-note"), false, "strips non-official offline manual note prose");
+for (const controlId of ["appshots-hotkey", "appshots-destination", "appshots-sound"]) {
+  const control = unavailable.all().find(node => node.props.id === controlId);
+  assert.ok(control, `unavailable state keeps official control ${controlId}`);
+  assert.equal(control.props.disabled, true, `unavailable control ${controlId} is honestly disabled`);
+}
 unavailable.all().find(node => node.type === "button" && text(node) === "重试").props.onClick();
 assert.equal(retries, 1);
 const normal = fixture();

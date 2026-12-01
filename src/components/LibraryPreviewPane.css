@@ -1,4 +1,20 @@
-.library-preview-pane { position: relative; flex: none; min-width: 0; min-height: 0; max-width: 100%; display: flex; flex-direction: column; border-left: 1px solid var(--border-subtle); color: var(--text-main); background: var(--bg-main); }
+.library-preview-pane {
+  --text-main: var(--text-primary, #ffffff);
+  --text-muted: var(--text-secondary, rgba(255, 255, 255, 0.56));
+  --bg-surface-2: rgba(255, 255, 255, 0.07);
+  --border-accent: rgba(255, 255, 255, 0.24);
+  --library-control-bg: rgba(255, 255, 255, 0.05);
+  --library-scrollbar: rgba(255, 255, 255, 0.16);
+  position: relative; flex: none; min-width: 0; min-height: 0; max-width: 100%; display: flex; flex-direction: column; border-left: 1px solid var(--border-subtle); color: var(--text-main); background: var(--bg-main);
+}
+[data-theme="light"] .library-preview-pane {
+  --text-main: #1a1c1f;
+  --text-muted: rgba(26, 28, 31, 0.494);
+  --bg-surface-2: rgba(26, 28, 31, 0.055);
+  --border-accent: rgba(26, 28, 31, 0.22);
+  --library-control-bg: rgba(255, 255, 255, 0.96);
+  --library-scrollbar: rgba(26, 28, 31, 0.14);
+}
 .library-preview-pane.full { border-left: 0; }
 .library-workspace:has(> .library-preview-pane.full) > .library-view-container { display: none; }
 .library-preview-header { display: flex; align-items: center; flex: none; gap: 8px; min-height: 46px; padding: 8px 14px 8px max(16px, var(--app-shell-titlebar-left-inset, 0px)); border-bottom: 1px solid var(--border-subtle); box-sizing: border-box; }

@@ -143,17 +143,6 @@ interface ArchiveProjectDeleteTarget {
 
 const localArchiveIds = (threads: ArchivedThread[]) => [...new Set(threads.filter(thread => !thread.archiveSource).map(thread => thread.id))];
 
-function formatRelative(seconds?: number): string {
-  if (!seconds) return "—";
-  const ms = seconds > 1e12 ? seconds : seconds * 1000;
-  const diff = Date.now() - ms;
-  if (diff < 60_000) return "刚刚";
-  if (diff < 3_600_000) return `${Math.floor(diff / 60_000)} 分钟前`;
-  if (diff < 86_400_000) return `${Math.floor(diff / 3_600_000)} 小时前`;
-  if (diff < 30 * 86_400_000) return `${Math.floor(diff / 86_400_000)} 天前`;
-  return new Date(ms).toLocaleDateString();
-}
-
 type ArchiveSortKey = "updated" | "created" | "alphabetical";
 type ArchiveKindFilter = "all" | "local" | "cloud";
 const EMPTY_MEMBERSHIP: SidebarProjectMembership = { threadProjectAssignments: {}, projectlessThreadIds: [], workspaceProjectAssignments: {} };
@@ -210,9 +199,20 @@ interface CloudRecovery {
 const sameArchiveIdentity = (a?: ServiceIdentity | null, b?: ServiceIdentity | null) => Boolean(a && b
   && a.accountId === b.accountId && a.userId === b.userId && a.generation === b.generation);
 
-function ArchiveFilterMenu({ kindFilter, sortKey, onKindFilterChange, onSortKeyChange }: {
-  kindFilter: ArchiveKindFilter; sortKey: ArchiveSortKey;
-  onKindFilterChange: (value: ArchiveKindFilter) => void; onSortKeyChange: (value: ArchiveSortKey) => void;
+function ArchiveFilterMenu({
+  kindFilter,
+  sortKey,
+  cloudDisabled = false,
+  cloudDisabledTitle = "未登录 ChatGPT 云端归档服务",
+  onKindFilterChange,
+  onSortKeyChange,
+}: {
+  kindFilter: ArchiveKindFilter;
+  sortKey: ArchiveSortKey;
+  cloudDisabled?: boolean;
+  cloudDisabledTitle?: string;
+  onKindFilterChange: (value: ArchiveKindFilter) => void;
+  onSortKeyChange: (value: ArchiveSortKey) => void;
 }) {
   const [open, setOpen] = useState(false);
   const [position, setPosition] = useState({ left: 0, top: 0, maxHeight: 320 });
@@ -236,13 +236,19 @@ function ArchiveFilterMenu({ kindFilter, sortKey, onKindFilterChange, onSortKeyC
       if (!triggerRef.current?.contains(event.target as Node) && !menuRef.current?.contains(event.target as Node)) setOpen(false);
     };
     update();
-    menuRef.current?.querySelectorAll<HTMLButtonElement>("[role=menuitemradio]")[initialFocus.current]?.focus();
+    const enabledItems = Array.from(menuRef.current?.querySelectorAll<HTMLButtonElement>("[role=menuitemradio]:not(:disabled)") || []);
+    const focusTarget = enabledItems[Math.min(initialFocus.current, Math.max(0, enabledItems.length - 1))];
+    focusTarget?.focus();
     document.addEventListener("pointerdown", outside);
     window.addEventListener("resize", update);
     window.addEventListener("scroll", update, true);
     return () => { document.removeEventListener("pointerdown", outside); window.removeEventListener("resize", update); window.removeEventListener("scroll", update, true); };
   }, [open]);
-  const kinds: { value: ArchiveKindFilter; label: string }[] = [{ value: "all", label: "全部聊天" }, { value: "local", label: "本地" }, { value: "cloud", label: "云端" }];
+  const kinds: { value: ArchiveKindFilter; label: string; disabled?: boolean; title?: string }[] = [
+    { value: "all", label: "全部聊天" },
+    { value: "local", label: "本地" },
+    { value: "cloud", label: "云端", disabled: cloudDisabled, title: cloudDisabled ? cloudDisabledTitle : undefined },
+  ];
   const sorts: { value: ArchiveSortKey; label: string }[] = [{ value: "updated", label: "更新时间" }, { value: "created", label: "创建时间" }, { value: "alphabetical", label: "字母顺序" }];
   const blur = (event: React.FocusEvent<HTMLElement>) => {
     if (!triggerRef.current?.contains(event.relatedTarget) && !menuRef.current?.contains(event.relatedTarget)) setOpen(false);
@@ -250,7 +256,7 @@ function ArchiveFilterMenu({ kindFilter, sortKey, onKindFilterChange, onSortKeyC
   return <div className="general-preference-select archive-kind-filter" onBlur={blur}>
     <button type="button" ref={triggerRef} className="general-preference-trigger" aria-label="筛选已归档聊天"
       aria-haspopup="menu" aria-expanded={open} aria-controls={open ? "archive-kind-menu" : undefined}
-      onClick={() => { if (open) close(); else { initialFocus.current = kinds.findIndex(item => item.value === kindFilter); setOpen(true); } }}
+      onClick={() => { if (open) close(); else { initialFocus.current = Math.max(0, kinds.filter(item => !item.disabled).findIndex(item => item.value === kindFilter)); setOpen(true); } }}
       onKeyDown={event => {
         if (event.nativeEvent.isComposing || event.keyCode === 229) return;
         if (event.key === "ArrowDown" || event.key === "ArrowUp") { event.preventDefault(); initialFocus.current = event.key === "ArrowUp" ? 5 : 0; setOpen(true); }
@@ -263,13 +269,17 @@ function ArchiveFilterMenu({ kindFilter, sortKey, onKindFilterChange, onSortKeyC
         if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); close(); return; }
         if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
         event.preventDefault();
-        const items = Array.from(menuRef.current?.querySelectorAll<HTMLButtonElement>("[role=menuitemradio]") || []);
+        const items = Array.from(menuRef.current?.querySelectorAll<HTMLButtonElement>("[role=menuitemradio]:not(:disabled)") || []);
         const index = items.indexOf(event.target as HTMLButtonElement);
         items[event.key === "Home" ? 0 : event.key === "End" ? items.length - 1 : (index + (event.key === "ArrowDown" ? 1 : -1) + items.length) % items.length]?.focus();
       }}>
       <div role="group" aria-label="类型"><div className="archive-menu-label">类型</div>
-        {kinds.map(item => <button key={item.value} type="button" role="menuitemradio" tabIndex={-1} aria-checked={kindFilter === item.value}
-          onClick={() => { close(); onKindFilterChange(item.value); }}><span>{item.label}</span>{kindFilter === item.value && <ArchiveCheckSvg />}</button>)}
+        {kinds.map(item => <button key={item.value} type="button" role="menuitemradio" tabIndex={-1}
+          disabled={item.disabled} aria-disabled={item.disabled || undefined} title={item.title}
+          aria-checked={kindFilter === item.value}
+          onClick={() => { if (item.disabled) return; close(); onKindFilterChange(item.value); }}>
+          <span>{item.label}</span>{kindFilter === item.value && <ArchiveCheckSvg />}
+        </button>)}
       </div><div role="separator" className="archive-menu-separator" />
       <div role="group" aria-label="排序方式"><div className="archive-menu-label">排序方式</div>
         {sorts.map(item => <button key={item.value} type="button" role="menuitemradio" tabIndex={-1} aria-checked={sortKey === item.value}
@@ -436,8 +446,7 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
   const [restoredThread, setRestoredThread] = useState<ArchivedThread | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<ArchivedThread | ArchiveProjectDeleteTarget | "all" | null>(null);
   const viewRef = useRef<HTMLDivElement>(null);
-  const settingsSearchRef = useRef<HTMLInputElement>(null);
-  const globalSearchRef = useRef<HTMLInputElement>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
   const requestSeqRef = useRef(0);
   const mountedRef = useRef(true);
   const mutationPendingRef = useRef(false);
@@ -734,32 +743,35 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
   );
 
   const settings = surface === "settings";
-  const searchQuery = search.trim().toLocaleLowerCase();
-  const currentQuery = settings ? searchQuery.normalize("NFC") : searchQuery;
+  const cloudSourcesEnabled = settings;
+  const currentQuery = search.trim().toLocaleLowerCase().normalize("NFC");
   const query = useDeferredValue(currentQuery);
-  const visible = useMemo(() => threads.filter((thread) =>
-    !query || (thread.name || thread.preview || thread.id).toLocaleLowerCase().includes(query)
-  ), [threads, query]);
 
-  const projects = useMemo(() => settings ? buildSidebarProjectGroups(workspaces, projectMembership) : [], [settings, workspaces, projectMembership]);
+  const projects = useMemo(
+    () => (typeof buildSidebarProjectGroups === "function" ? buildSidebarProjectGroups(workspaces, projectMembership) : []),
+    [workspaces, projectMembership]
+  );
   const projectOptions = useMemo(() => [
     { value: "all", label: "所有项目" },
-    ...projects.map(project => ({ value: `project:local::${project.id}`, label: project.label,
-      title: projects.filter(item => item.label === project.label).length > 1 ? project.rootPaths.join("\n") : undefined })),
-    { value: "special:none", label: "聊天" }, { value: "special:automations", label: "定时任务" },
+    ...projects.map(project => ({
+      value: `project:local::${project.id}`,
+      label: project.label,
+      title: projects.filter(item => item.label === project.label).length > 1 ? project.rootPaths.join("\n") : undefined,
+    })),
+    { value: "special:none", label: "聊天" },
+    { value: "special:automations", label: "定时任务", title: "云端定时任务归档暂不可用" },
   ], [projects]);
   const activeProjectFilter = projectOptions.some(option => option.value === projectFilter) ? projectFilter : "all";
-  const { groups: settingsGroups, hasEntries } = useMemo(() => {
-    if (!settings) return { groups: [], hasEntries: false };
-    const cloudItems: ArchivedThread[] = cloudArchive?.identity
+  const { groups: displayedGroups, hasEntries } = useMemo(() => {
+    const cloudItems: ArchivedThread[] = cloudSourcesEnabled && cloudArchive?.identity
       && ["ready", "loading", "error"].includes(cloudArchive.status)
       ? cloudArchive.items.map(task => ({ id: task.id, name: task.title, createdAt: task.createdAt ?? undefined,
         updatedAt: task.updatedAt ?? undefined, archiveSource: "cloud-task", environmentLabel: task.environmentLabel, displayTime: task.displayTime })) : [];
-    const conversations: ArchivedThread[] = conversationArchive?.identity
+    const conversations: ArchivedThread[] = cloudSourcesEnabled && conversationArchive?.identity
       && ["ready", "loading", "error"].includes(conversationArchive.status)
       ? conversationArchive.items.map(item => ({ id: item.id, name: item.title, createdAt: item.createdAt ?? undefined,
         updatedAt: item.updatedAt ?? undefined, archiveSource: "chatgpt-conversation", gizmoId: item.gizmoId, displayTime: item.displayTime })) : [];
-    const durable: ArchivedThread[] = durableArchive?.identity
+    const durable: ArchivedThread[] = cloudSourcesEnabled && durableArchive?.identity
       ? durableArchive.items.map(chat => ({ id: chat.id, name: chat.title, createdAt: chat.createdAt, updatedAt: chat.updatedAt,
         displayTime: chat.updatedAt ?? chat.createdAt ?? null, archiveSource: "durable", durableChat: chat, environmentLabel: chat.session.binding.name })) : [];
     const allEntries = [...threads, ...cloudItems, ...conversations, ...durable];
@@ -799,8 +811,7 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
     result.sort((a, b) => (sortKey === "alphabetical" ? 0 : Math.max(0, ...b.threads.map(time)) - Math.max(0, ...a.threads.map(time)))
       || a.label.localeCompare(b.label) || a.id.localeCompare(b.id));
     return { groups: result, hasEntries };
-  }, [settings, threads, projects, projectMembership, workspaceHints, activeProjectFilter, kindFilter, sortKey, query, cloudArchive, conversationArchive, durableArchive]);
-  const displayedGroups = settings ? settingsGroups : [{ id: "global", label: "", threads: visible }];
+  }, [cloudSourcesEnabled, threads, projects, projectMembership, workspaceHints, activeProjectFilter, kindFilter, sortKey, query, cloudArchive, conversationArchive, durableArchive]);
   const canDeleteAll = !loading && !error && threads.length > 0 &&
     (!settings || (kindFilter === "local" && activeProjectFilter === "all" && !search.trim() && !query));
   const projectDeleteTarget = deleteTarget && deleteTarget !== "all" && "threadIds" in deleteTarget ? deleteTarget : undefined;
@@ -808,8 +819,8 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
     setDeleteTarget(null);
     if (!confirmed || !deleteTarget || mutationPendingRef.current || loading) return;
     if (projectDeleteTarget) {
-      if (!settings || !onDeleteProject || error || activeProjectFilter !== "all" || query !== currentQuery) return;
-      const group = settingsGroups.find(item => item.id === projectDeleteTarget.projectId);
+      if (!onDeleteProject || error || activeProjectFilter !== "all" || query !== currentQuery) return;
+      const group = displayedGroups.find(item => item.id === projectDeleteTarget.projectId);
       const currentIds = localArchiveIds(group?.threads ?? []);
       if (group?.label !== projectDeleteTarget.label || currentIds.length !== projectDeleteTarget.threadIds.length ||
         !currentIds.every(id => projectDeleteTarget.threadIds.includes(id))) return;
@@ -821,17 +832,17 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
     }
   };
   const displayedCount = displayedGroups.reduce((count, group) => count + group.threads.length, 0);
-  const cloudVisible = settings && kindFilter !== "local";
-  const hasCloudSource = Boolean(cloudArchive || conversationArchive || durableArchive);
+  const hasCloudSource = cloudSourcesEnabled && Boolean(cloudArchive || conversationArchive || durableArchive);
+  const cloudVisible = cloudSourcesEnabled && kindFilter !== "local";
   const cloudReady = hasCloudSource && (!cloudArchive || cloudArchive.status === "ready")
     && (!conversationArchive || conversationArchive.status === "ready") && (!durableArchive || durableArchive.status === "ready");
-  const unavailableSource = settings && (activeProjectFilter === "special:automations" || (kindFilter === "cloud" && !cloudReady));
-  const localSourceVisible = !settings || kindFilter !== "cloud";
+  const unavailableSource = activeProjectFilter === "special:automations" || (kindFilter === "cloud" && !cloudReady);
+  const localSourceVisible = kindFilter !== "cloud";
   const localReady = !localSourceVisible || (!error && !loading);
   const cloudWaiting = cloudVisible && [cloudArchive, conversationArchive, durableArchive].some(reader => reader?.status === "loading" || reader?.status === "error");
-  const settingsNoMatches = settings && hasEntries && kindFilter === "all" && threads.length > 0 && !cloudWaiting;
+  const settingsNoMatches = hasEntries && kindFilter === "all" && threads.length > 0 && !cloudWaiting;
   const emptyReady = localReady && !unavailableSource && (!cloudVisible || !hasCloudSource || cloudReady || settingsNoMatches);
-  const noMatches = settings ? hasEntries : Boolean(query);
+  const noMatches = hasEntries;
   const emptyLabel = cloudVisible && hasCloudSource
     ? noMatches ? "当前已读取的聊天中未找到匹配项" : "当前已读取的来源中没有归档聊天"
     : noMatches ? "未找到匹配的归档聊天" : "暂无已归档的聊天";
@@ -840,13 +851,11 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
   return (
     <div className={`archive-view${settings ? " archive-settings" : ""}`} ref={viewRef} tabIndex={-1}>
       <header className="archive-header">
-        {settings ? (
-          <p className="archive-settings-overview">查找已归档的聊天，并恢复你想继续使用的聊天</p>
-        ) : (
-          <div>
-            <h2 className="archive-title">归档</h2>
+        {!settings && (
+          <div className="archive-heading-copy">
+            <h1 className="archive-title">已归档的聊天</h1>
             <p className="archive-subtitle">
-              归档的会话不会出现在侧边栏；可随时恢复或在需要时彻底删除。
+              查找已归档的聊天，并恢复你想继续使用的聊天
             </p>
           </div>
         )}
@@ -854,43 +863,9 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
           {canDeleteAll && (
             <button type="button" className="archive-action danger" disabled={busyId !== null} aria-label="删除所有本地已归档聊天"
               onClick={() => { if (!mutationPendingRef.current) setDeleteTarget("all"); }}>
-              {settings ? <ArchiveTrashSvg /> : null}全部删除
+              <ArchiveTrashSvg />全部删除
             </button>
           )}
-          {!settings && <div className="archive-search-box" style={{ flex: "0 1 240px", paddingRight: 8 }}>
-            <ArchiveSearchSvg className="archive-search-icon" />
-            <input
-              ref={globalSearchRef}
-              className="archive-search"
-              style={{ flex: 1, minWidth: 0, height: "100%", padding: 0, border: 0, borderRadius: 0, background: "transparent" }}
-              type="text"
-              aria-label="搜索已归档的聊天"
-              placeholder="搜索已归档的聊天"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              onKeyDown={(event) => {
-                if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-                if (event.key === "Escape" && search) {
-                  event.preventDefault();
-                  event.stopPropagation();
-                  setSearch("");
-                }
-              }}
-            />
-            {search.length > 0 && (
-              <button
-                type="button"
-                className="archive-search-clear"
-                aria-label="清除搜索"
-                onClick={() => {
-                  setSearch("");
-                  globalSearchRef.current?.focus();
-                }}
-              >
-                <ArchiveClearSvg />
-              </button>
-            )}
-          </div>}
           <button
             type="button"
             className="archive-refresh"
@@ -902,96 +877,96 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
         </div>
       </header>
 
-      {settings && <>
-        {hasEntries && <div className="archive-settings-toolbar">
-          <div className="archive-search-box">
-            <ArchiveSearchSvg className="archive-search-icon" />
-            <input
-              ref={settingsSearchRef}
-              id="archived-tasks-search"
-              className="archive-search"
-              type="search"
-              aria-label="搜索已归档的聊天"
-              placeholder="搜索已归档的聊天"
-              value={search}
-              onChange={event => setSearch(event.target.value)}
-              onKeyDown={event => {
-                if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-                if (event.key === "Escape" && search) {
-                  event.preventDefault();
-                  event.stopPropagation();
-                  setSearch("");
-                }
-              }}
-            />
-            {search.length > 0 && (
-              <button
-                type="button"
-                className="archive-search-clear"
-                aria-label="清除搜索"
-                onClick={() => {
-                  setSearch("");
-                  settingsSearchRef.current?.focus();
-                }}
-              >
-                <ArchiveClearSvg />
-              </button>
-            )}
-          </div>
-          <div className="archive-settings-filters">
-            <ArchiveFilterMenu kindFilter={kindFilter} sortKey={sortKey} onKindFilterChange={setKindFilter} onSortKeyChange={setSortKey} />
-            <GeneralPreferenceSelect id="archive-project-filter" label="按项目筛选已归档的聊天" value={activeProjectFilter} options={projectOptions} onChange={setProjectFilter} />
-          </div>
-        </div>}
-        {!hasEntries && (kindFilter !== "all" || activeProjectFilter !== "all" || search.length > 0) && (
-          <div className="archive-source-notice" role="status">
-            当前筛选条件已隐藏部分来源或项目。{" "}
+      {hasEntries && <div className="archive-settings-toolbar">
+        <div className="archive-search-box">
+          <ArchiveSearchSvg className="archive-search-icon" />
+          <input
+            ref={searchInputRef}
+            id="archived-tasks-search"
+            className="archive-search"
+            type="search"
+            aria-label="搜索已归档的聊天"
+            placeholder="搜索已归档的聊天"
+            value={search}
+            onChange={event => setSearch(event.target.value)}
+            onKeyDown={event => {
+              if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+              if (event.key === "Escape" && search) {
+                event.preventDefault();
+                event.stopPropagation();
+                setSearch("");
+              }
+            }}
+          />
+          {search.length > 0 && (
             <button
               type="button"
-              className="archive-action"
+              className="archive-search-clear"
+              aria-label="清除搜索"
               onClick={() => {
-                setKindFilter("all");
-                setProjectFilter("all");
                 setSearch("");
+                searchInputRef.current?.focus();
               }}
             >
-              重置筛选
+              <ArchiveClearSvg />
             </button>
-          </div>
-        )}
-        {kindFilter === "all" && !hasCloudSource && <div className="archive-source-notice" role="status">当前仅列出本地归档，云端归档尚未接入，全部聊天的来源不完整。</div>}
-        {cloudVisible && cloudArchive && !conversationArchive && <div className="archive-source-notice" role="status">云端任务归档；ChatGPT 会话归档尚未接入，当前结果不代表完整云端归档。</div>}
-        {cloudVisible && conversationArchive && <div className="archive-source-notice" role="status">按当前账号资格读取归档来源。ChatGPT 会话页面尚未接入；当前列表仅包含已读取的页。</div>}
-        {cloudVisible && conversationArchive && !cloudArchive && <div className="archive-source-notice" role="status">云端任务来源尚未接入，当前结果不代表完整云端归档。</div>}
-        {kindFilter === "cloud" && !hasCloudSource && <div className="archive-source-notice" role="status">云端归档尚未实现，无法读取云端结果。</div>}
-        {cloudVisible && durableArchive && <div className="archive-cloud-status" role="status">
-          {durableArchive.status === "signed_out" && <span>请登录 ChatGPT 账号以读取云端聊天归档。</span>}
-          {durableArchive.status === "unsupported_auth" && <span>当前登录方式不支持云端聊天归档。</span>}
-          {durableArchive.status === "loading" && <span>正在读取云端聊天归档…</span>}
-          {durableArchive.status === "error" && <><span>无法读取云端聊天归档：{durableArchive.error}</span><button type="button" className="archive-action" onClick={() => refreshCloudSource("durable", true)}>重试云端聊天归档</button></>}
-        </div>}
-        {cloudVisible && cloudArchive && <div className="archive-cloud-status" role="status">
-          {cloudArchive.status === "signed_out" && <span>请登录 ChatGPT 账号以读取云端任务归档。</span>}
-          {cloudArchive.status === "unsupported_auth" && <span>当前登录方式不支持云端任务归档，请使用 ChatGPT 账号。</span>}
-          {cloudArchive.status === "loading" && <span>正在读取云端任务归档…</span>}
-          {cloudArchive.status === "error" && <><span>无法读取云端任务归档：{cloudArchive.error}</span><button type="button" className="archive-action" onClick={() => refreshCloudSource("cloud-task", true)}>重试云端归档</button></>}
-          {cloudArchive.httpEmptyStatus !== null && <span>云端任务来源返回 HTTP {cloudArchive.httpEmptyStatus}，按该来源规则无可显示任务；这不是完整云端归档结论。</span>}
-          {cloudArchive.pageError && <><span>云端任务后续页读取失败：{cloudArchive.pageError}</span><button type="button" className="archive-action" disabled={cloudArchive.loadingMore} onClick={cloudArchive.loadMore}>重试加载云端任务</button></>}
-          {!cloudArchive.pageError && cloudArchive.status === "ready" && cloudArchive.nextCursor !== null && <button type="button" className="archive-action" disabled={cloudArchive.loadingMore} onClick={cloudArchive.loadMore}>{cloudArchive.loadingMore ? "正在加载云端任务…" : "加载更多云端任务"}</button>}
-        </div>}
-        {cloudVisible && conversationArchive && <div className="archive-cloud-status" role="status">
-          {conversationArchive.status === "signed_out" && <span>请登录 ChatGPT 账号以读取 ChatGPT 会话归档。</span>}
-          {conversationArchive.status === "unsupported_auth" && <span>当前登录方式不支持 ChatGPT 会话归档。</span>}
-          {conversationArchive.status === "denied" && <span>当前账号无权读取 ChatGPT 会话归档。</span>}
-          {conversationArchive.status === "loading" && <span>正在读取 ChatGPT 会话归档…</span>}
-          {conversationArchive.status === "error" && <><span>无法读取 ChatGPT 会话归档：{conversationArchive.error}</span><button type="button" className="archive-action" onClick={() => refreshCloudSource("chatgpt-conversation", true)}>重试 ChatGPT 会话归档</button></>}
-          {conversationArchive.pageError && <><span>ChatGPT 会话后续页读取失败：{conversationArchive.pageError}</span><button type="button" className="archive-action" disabled={conversationArchive.loadingMore} onClick={conversationArchive.loadMore}>重试加载 ChatGPT 会话</button></>}
-          {!conversationArchive.pageError && conversationArchive.status === "ready" && conversationArchive.nextOffset !== null && <button type="button" className="archive-action" disabled={conversationArchive.loadingMore} onClick={conversationArchive.loadMore}>{conversationArchive.loadingMore ? "正在加载 ChatGPT 会话…" : "加载更多 ChatGPT 会话"}</button>}
-        </div>}
-        {activeProjectFilter === "special:automations" && kindFilter !== "cloud" && <div className="archive-source-notice" role="status">计划任务归档的身份映射尚未接入，无法确认结果。</div>}
-      </>}
+          )}
+        </div>
+        <div className="archive-settings-filters">
+          <ArchiveFilterMenu
+            kindFilter={kindFilter}
+            sortKey={sortKey}
+            cloudDisabled={!hasCloudSource}
+            onKindFilterChange={setKindFilter}
+            onSortKeyChange={setSortKey}
+          />
+          <GeneralPreferenceSelect id="archive-project-filter" label="按项目筛选已归档的聊天" value={activeProjectFilter} options={projectOptions} onChange={setProjectFilter} />
+        </div>
+      </div>}
 
-      {settings && Object.entries(cloudRecoveries).map(([key, recovery]) => {
+      {!hasEntries && (kindFilter !== "all" || activeProjectFilter !== "all" || search.length > 0) && (
+        <div className="archive-source-notice" role="status">
+          当前筛选条件已隐藏部分来源或项目。{" "}
+          <button
+            type="button"
+            className="archive-action"
+            onClick={() => {
+              setKindFilter("all");
+              setProjectFilter("all");
+              setSearch("");
+            }}
+          >
+            重置筛选
+          </button>
+        </div>
+      )}
+
+      {cloudVisible && durableArchive && <div className="archive-cloud-status" role="status">
+        {durableArchive.status === "signed_out" && <span>请登录 ChatGPT 账号以读取云端聊天归档。</span>}
+        {durableArchive.status === "unsupported_auth" && <span>当前登录方式不支持云端聊天归档。</span>}
+        {durableArchive.status === "loading" && <span>正在读取云端聊天归档…</span>}
+        {durableArchive.status === "error" && <><span>无法读取云端聊天归档：{durableArchive.error}</span><button type="button" className="archive-action" onClick={() => refreshCloudSource("durable", true)}>重试云端聊天归档</button></>}
+      </div>}
+      {cloudVisible && cloudArchive && <div className="archive-cloud-status" role="status">
+        {cloudArchive.status === "signed_out" && <span>请登录 ChatGPT 账号以读取云端任务归档。</span>}
+        {cloudArchive.status === "unsupported_auth" && <span>当前登录方式不支持云端任务归档，请使用 ChatGPT 账号。</span>}
+        {cloudArchive.status === "loading" && <span>正在读取云端任务归档…</span>}
+        {cloudArchive.status === "error" && <><span>无法读取云端任务归档：{cloudArchive.error}</span><button type="button" className="archive-action" onClick={() => refreshCloudSource("cloud-task", true)}>重试云端归档</button></>}
+        {cloudArchive.httpEmptyStatus !== null && <span>云端任务来源返回 HTTP {cloudArchive.httpEmptyStatus}，按该来源规则无可显示任务。</span>}
+        {cloudArchive.pageError && <><span>云端任务后续页读取失败：{cloudArchive.pageError}</span><button type="button" className="archive-action" disabled={cloudArchive.loadingMore} onClick={cloudArchive.loadMore}>重试加载云端任务</button></>}
+        {!cloudArchive.pageError && cloudArchive.status === "ready" && cloudArchive.nextCursor !== null && <button type="button" className="archive-action" disabled={cloudArchive.loadingMore} onClick={cloudArchive.loadMore}>{cloudArchive.loadingMore ? "正在加载云端任务…" : "加载更多云端任务"}</button>}
+      </div>}
+      {cloudVisible && conversationArchive && <div className="archive-cloud-status" role="status">
+        {conversationArchive.status === "signed_out" && <span>请登录 ChatGPT 账号以读取 ChatGPT 会话归档。</span>}
+        {conversationArchive.status === "unsupported_auth" && <span>当前登录方式不支持 ChatGPT 会话归档。</span>}
+        {conversationArchive.status === "denied" && <span>当前账号无权读取 ChatGPT 会话归档。</span>}
+        {conversationArchive.status === "loading" && <span>正在读取 ChatGPT 会话归档…</span>}
+        {conversationArchive.status === "error" && <><span>无法读取 ChatGPT 会话归档：{conversationArchive.error}</span><button type="button" className="archive-action" onClick={() => refreshCloudSource("chatgpt-conversation", true)}>重试 ChatGPT 会话归档</button></>}
+        {conversationArchive.pageError && <><span>ChatGPT 会话后续页读取失败：{conversationArchive.pageError}</span><button type="button" className="archive-action" disabled={conversationArchive.loadingMore} onClick={conversationArchive.loadMore}>重试加载 ChatGPT 会话</button></>}
+        {!conversationArchive.pageError && conversationArchive.status === "ready" && conversationArchive.nextOffset !== null && <button type="button" className="archive-action" disabled={conversationArchive.loadingMore} onClick={conversationArchive.loadMore}>{conversationArchive.loadingMore ? "正在加载 ChatGPT 会话…" : "加载更多 ChatGPT 会话"}</button>}
+      </div>}
+
+      {cloudSourcesEnabled && Object.entries(cloudRecoveries).map(([key, recovery]) => {
         const reader = cloudReader(recovery.source);
         if (!sameArchiveIdentity(reader?.identity, recovery.identity)) return null;
         const needsRead = recovery.status === "unknown" || recovery.status === "accepted" && (reader?.status === "error" || recovery.detail);
@@ -1012,14 +987,14 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
 
       {error && localSourceVisible && (
         <div className="archive-error">
-          <span>{settings ? "无法加载已归档的聊天" : "无法读取归档会话"}：{error}</span>
+          <span>无法加载已归档的聊天：{error}</span>
           <button type="button" onClick={() => void load()}>
             重试
           </button>
         </div>
       )}
 
-      {settings && localSourceVisible && loading && displayedCount === 0 && (
+      {localSourceVisible && loading && displayedCount === 0 && (
         <div className="archive-empty archive-loading-row" role="status">
           <ArchiveSpinnerSvg className="archive-loading-spinner" />
           <span>正在加载已归档的聊天…</span>
@@ -1027,15 +1002,15 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
       )}
       {emptyReady && displayedCount === 0 && (
         <div className="archive-empty">
-          <div className="archive-empty-title" role={settings ? "status" : undefined}>{emptyLabel}</div>
+          <div className="archive-empty-title" role="status">{emptyLabel}</div>
         </div>
       )}
 
       {displayedCount > 0 && displayedGroups.map(group => {
-        const groupLocalIds = settings && onDeleteProject && group.label ? localArchiveIds(group.threads) : [];
+        const groupLocalIds = onDeleteProject && group.label ? localArchiveIds(group.threads) : [];
         return (
         <section key={group.id} className="archive-group">
-          {settings && activeProjectFilter === "all" && <header className="archive-group-header"><ArchiveFolderSvg /><h3>{group.label || "无项目"}</h3><span>{group.threads.length} 个聊天</span>
+          {activeProjectFilter === "all" && <header className="archive-group-header"><ArchiveFolderSvg /><h3>{group.label || "无项目"}</h3><span>{group.threads.length} 个聊天</span>
             {groupLocalIds.length > 0 && <ThreadActionsMenu triggerAriaLabel={`${group.label} 项目操作`} label={<ArchiveEllipsisSvg />} buttonClassName="archive-action archive-group-menu-trigger"
               items={[{ id: "delete-project", label: `删除 ${groupLocalIds.length} 个本地聊天`, icon: <ArchiveTrashSvg />, danger: true, disabled: loading || !!error || busyId !== null }]}
               onSelect={() => {
@@ -1044,14 +1019,14 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
           </header>}
         <div className="archive-list">
           {group.threads.map((thread) => (
-            <div key={settings ? `${thread.archiveSource || "local"}:${thread.id}` : thread.id} className={`archive-row${thread.archiveSource ? " archive-cloud-row" : ""}${thread.archiveSource === "chatgpt-conversation" ? " archive-conversation-row" : ""}`} >
+            <div key={`${thread.archiveSource || "local"}:${thread.id}`} className={`archive-row${thread.archiveSource ? " archive-cloud-row" : ""}${thread.archiveSource === "chatgpt-conversation" ? " archive-conversation-row" : ""}`} >
               {thread.archiveSource && <ArchiveCloudSvg ariaLabel={thread.archiveSource === "cloud-task" ? "云端任务" : thread.archiveSource === "durable" ? "云端聊天" : "ChatGPT 会话"} className="archive-cloud-icon" />}
               <div className="archive-row-main">
                 <span className="archive-row-title" title={thread.archiveSource === "chatgpt-conversation" ? "应用内 ChatGPT 会话页面尚未实现" : undefined}>
-                  {settings ? archiveTitle(thread) : thread.name || thread.preview || thread.id}
+                  {archiveTitle(thread)}
                 </span>
                 <span className="archive-row-meta">
-                  {settings ? <span>{(() => {
+                  <span>{(() => {
                     const updated = new Date((thread.updatedAt ?? NaN) * 1000), created = new Date((thread.createdAt ?? NaN) * 1000);
                     const date = thread.archiveSource
                       ? new Date(typeof thread.displayTime === "number" ? thread.displayTime * 1000 : thread.displayTime ?? NaN)
@@ -1064,12 +1039,7 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
                     const repo = activeProjectFilter !== "all" && !thread.archiveSource
                       ? archiveRepo(thread.cwd) || archiveRepo(thread.path) : "";
                     return repo ? `${label} • ${repo}` : label;
-                  })()}</span> : <span className="mono">{formatRelative(thread.updatedAt || thread.createdAt)}</span>}
-                  {!settings && thread.cwd && (
-                    <span className="mono archive-row-cwd" title={thread.cwd}>
-                      {thread.cwd}
-                    </span>
-                  )}
+                  })()}</span>
                 </span>
               </div>
               <div className="archive-row-actions">
@@ -1082,7 +1052,7 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
                   disabled={!cloudReader(thread.archiveSource)?.identity || !cloudReader(thread.archiveSource)?.canUnarchive?.(thread.id, cloudReader(thread.archiveSource)!.identity!)
                     || ["pending", "unknown", "accepted"].includes(cloudRecoveries[`${thread.archiveSource}:${thread.id}`]?.status)}
                   onClick={() => requestCloudDelete(thread, thread.archiveSource === "cloud-task" ? cloudArchive : conversationArchive)}>
-                  {cloudRecoveries[`${thread.archiveSource}:${thread.id}`]?.status === "pending" && cloudRecoveries[`${thread.archiveSource}:${thread.id}`]?.kind === "delete" && <ArchiveSpinnerSvg className="archive-recovery-spinner" />}删除</button>}</> : settings ? <>
+                  {cloudRecoveries[`${thread.archiveSource}:${thread.id}`]?.status === "pending" && cloudRecoveries[`${thread.archiveSource}:${thread.id}`]?.kind === "delete" && <ArchiveSpinnerSvg className="archive-recovery-spinner" />}删除</button>}</> : <>
                 <button
                   type="button"
                   className="archive-action"
@@ -1102,26 +1072,6 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
                 >
                   删除
                 </button>
-                </> : <>
-                <button
-                  type="button"
-                  className="archive-action danger"
-                  disabled={loading || busyId !== null}
-                  onClick={() => void handleDelete(thread)}
-                  title="永久删除"
-                  aria-label="删除已归档的聊天"
-                >
-                  <ArchiveTrashSvg />
-                </button>
-                <button
-                  type="button"
-                  className="archive-action"
-                  data-archived-chat-unarchive=""
-                  disabled={busyId !== null}
-                  onClick={event => void handleUnarchiveTrigger(thread, event?.currentTarget)}
-                >
-                  取消归档
-                </button>
                 </>}
               </div>
             </div>
@@ -1131,9 +1081,6 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
         );
       })}
 
-      {(!settings || displayedCount > 0) && !unavailableSource && <footer className="archive-footer">
-        {settings && hasCloudSource && kindFilter !== "local" ? `已显示 ${displayedCount} 个聊天（仅当前账号已读取的来源与页）` : <>共 {displayedCount} 个{settings ? "本地归档聊天" : "归档会话"}{loading ? "（加载中…）" : ""}</>}
-      </footer>}
       {cloudDeleteTarget && <CloudArchiveDeleteDialog title={archiveTitle(cloudDeleteTarget.thread)} fallbackRef={viewRef}
         busy={cloudRecoveries[`${cloudDeleteTarget.thread.archiveSource}:${cloudDeleteTarget.thread.id}`]?.kind === "delete" && cloudRecoveries[`${cloudDeleteTarget.thread.archiveSource}:${cloudDeleteTarget.thread.id}`]?.status === "pending"}
         blocked={![undefined, "failed"].includes(cloudRecoveries[`${cloudDeleteTarget.thread.archiveSource}:${cloudDeleteTarget.thread.id}`]?.status)

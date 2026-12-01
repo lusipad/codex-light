@@ -1,20 +1,7 @@
-/* 26.1120 Import settings: pure-white/dark canvas + 1px horizontal dividers */
+/* 26.1120 Import settings: flat canvas + 1px horizontal dividers */
 .settings-scroll-container.import-settings {
   gap: var(--settings-section-gap, 40px);
   min-width: 0;
-}
-
-.import-settings-top {
-  margin-top: -29px;
-  margin-bottom: -7px;
-}
-
-.import-settings-overview {
-  margin: 0;
-  color: var(--settings-subtitle-color, var(--text-secondary));
-  font-size: calc(14px * var(--font-ui-scale, 1));
-  font-weight: 430;
-  line-height: 24px;
 }
 
 .import-section-header {
@@ -25,7 +12,7 @@
   flex-wrap: wrap;
   min-height: 46px;
   padding: 0 0 10px;
-  border-bottom: 1px solid var(--settings-divider, var(--border-subtle));
+  border-bottom: 1px solid var(--settings-divider, #2b2b2b);
 }
 
 .import-section-heading {
@@ -85,8 +72,8 @@
   padding: 0 14px;
   border: 0;
   border-radius: var(--settings-control-radius, 10px);
-  background: var(--settings-switch-checked, var(--accent-blue, #0285ff));
-  color: #ffffff;
+  background: var(--settings-primary-btn-bg, #ffffff);
+  color: var(--settings-primary-btn-fg, #0d0d0d);
   font: inherit;
   font-size: calc(13px * var(--font-ui-scale, 1));
   font-weight: 500;
@@ -95,8 +82,17 @@
 }
 
 .import-settings .primary-btn:not(:disabled):hover {
-  filter: brightness(0.95);
+  background: var(--settings-primary-btn-hover-bg, rgba(255, 255, 255, 0.88));
   transform: none;
+}
+
+[data-theme="light"] .import-settings .primary-btn {
+  background: var(--settings-primary-btn-bg, #0d0d0d);
+  color: var(--settings-primary-btn-fg, #ffffff);
+}
+
+[data-theme="light"] .import-settings .primary-btn:not(:disabled):hover {
+  background: var(--settings-primary-btn-hover-bg, rgba(13, 13, 13, 0.86));
 }
 
 .import-provider-badge {
@@ -206,8 +202,12 @@
   height: 16px;
   margin-top: 2px;
   flex: 0 0 16px;
-  accent-color: var(--settings-switch-checked, var(--accent-blue, #0285ff));
+  accent-color: var(--settings-primary-btn-bg, #ffffff);
   cursor: pointer;
+}
+
+[data-theme="light"] .import-choice-checkbox {
+  accent-color: var(--settings-primary-btn-bg, #0d0d0d);
 }
 
 .import-choice-checkbox:disabled {

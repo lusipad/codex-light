@@ -179,13 +179,6 @@ export function UsageSettings({ accountIdentity, connectionIdentity }: { account
 
   return (
     <div className="settings-scroll-container usage-settings" aria-busy={loading}>
-      <div className="usage-settings-top">
-        <p className="usage-settings-overview">跟踪你的使用情况并查看限额</p>
-        <button type="button" className="usage-refresh-btn" disabled={loading} onClick={handleRefresh}>
-          刷新
-        </button>
-      </div>
-
       {linkError && <p role="alert" className="error-banner usage-settings-banner">{linkError}</p>}
 
       {loading && !data && (
@@ -257,17 +250,6 @@ export function UsageSettings({ accountIdentity, connectionIdentity }: { account
             </div>
           )}
 
-          <section className="usage-section usage-plan" aria-labelledby="usage-plan-heading">
-            <div className="usage-section-header">
-              <h3 id="usage-plan-heading">当前套餐</h3>
-            </div>
-            <div className="usage-card">
-              <div className="usage-row">
-                <span className="usage-row-title">{formatPlanLabel(data.plan)}</span>
-              </div>
-            </div>
-          </section>
-
           {data.warning && <p role="status" className="usage-settings-notice">{data.warning}</p>}
           {data.source === "connection" && <p className="usage-settings-notice">当前连接的用量限制</p>}
 
@@ -323,6 +305,24 @@ export function UsageSettings({ accountIdentity, connectionIdentity }: { account
                             : "剩余额度不可用"}
                     </span>
                     <span className="usage-row-description">当前余额</span>
+                  </div>
+                  <div className="usage-billing-actions">
+                    <button
+                      type="button"
+                      className="usage-refresh-btn"
+                      disabled
+                      title="购买更多额度暂不可用，请前往 ChatGPT 网页端管理"
+                    >
+                      购买更多额度
+                    </button>
+                    <button
+                      type="button"
+                      className="usage-refresh-btn"
+                      disabled
+                      title="套餐升级暂不可用，请前往 ChatGPT 网页端管理"
+                    >
+                      升级套餐
+                    </button>
                   </div>
                 </div>
               </div>

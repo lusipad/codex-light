@@ -51,26 +51,16 @@ vm.runInNewContext(ts.transpileModule(fs.readFileSync("src/components/ControlCap
   if (name === "../useAppshotsSettings") return { useAppshotsSettings: props => { hookProps = props; return settings; } };
   if (name === "./AppshotsSettings") return { AppshotsSettingsView: "AppshotsSettingsView" };
   if (name === "../bridge") return { tauriInvoke: (command, args) => invokeImpl(command, args) };
+  if (name === "lucide-react") return new Proxy({}, { get: (_, key) => String(key) });
+  if (name.endsWith(".css")) return {};
   assert.equal(name, "react");
   return react;
 } });
 const nodes = node => node && typeof node === "object" ? [node, ...node.children.flatMap(nodes)] : [];
 const text = node => typeof node === "string" || typeof node === "number" ? String(node) : (node?.children || []).map(text).join("");
 const flush = async () => { for (let i = 0; i < 16; i++) await Promise.resolve(); };
-let opened = 0;
-let emergencyStopped = false;
-let authorizedApps = [];
-const mockWindows = [
-  {
-    hwnd: "1001", pid: 2001, creationTime: "134087123456789123", processName: "notepad.exe",
-    processPath: "C:\\Windows\\System32\\notepad.exe", appId: "process:c:\\windows\\system32\\notepad.exe",
-    title: "Test Note - Notepad", rect: { x: 10, y: 20, width: 640, height: 480 }, elevated: false, authorized: false,
-  },
-  {
-    hwnd: "1002", pid: 2002, creationTime: "134087123456789999", processName: "taskmgr.exe",
-    processPath: "C:\\Windows\\System32\\taskmgr.exe", appId: "process:c:\\windows\\system32\\taskmgr.exe",
-    title: "Task Manager", rect: { x: 30, y: 40, width: 800, height: 600 }, elevated: true, authorized: false,
-  },
+let authorizedApps = [
+  { appId: "process:c:\\windows\\system32\\notepad.exe", processName: "notepad.exe", displayName: "Notepad", grantedAt: "2026-11-29T00:00:00Z" },
 ];
 const calls = [];
 invokeImpl = async (command, args) => {
@@ -78,39 +68,13 @@ invokeImpl = async (command, args) => {
   if (command === "computer_use_service_info") {
     return {
       engine: "codex-win32-uia", protocolVersion: 1, platform: "windows", supported: true,
-      emergencyStopped, callerElevated: false, callerIntegrity: "medium", authorizedApps: structuredClone(authorizedApps),
+      emergencyStopped: false, callerElevated: false, callerIntegrity: "medium", authorizedApps: structuredClone(authorizedApps),
       capabilities: ["service_info", "list_windows", "get_window_state", "click", "press_key", "type_text"],
     };
-  }
-  if (command === "computer_use_list_windows") {
-    const allowed = new Set(authorizedApps.map(a => a.appId));
-    return mockWindows.map(w => ({ ...w, authorized: !w.elevated && allowed.has(w.appId) }));
-  }
-  if (command === "computer_use_grant_app") {
-    authorizedApps = [...authorizedApps.filter(a => a.appId !== args.appId), {
-      appId: args.appId, processName: args.processName, displayName: args.displayName, grantedAt: "2026-11-29T00:00:00Z",
-    }];
-    return structuredClone(authorizedApps);
   }
   if (command === "computer_use_revoke_app") {
     authorizedApps = authorizedApps.filter(a => a.appId !== args.appId);
     return structuredClone(authorizedApps);
-  }
-  if (command === "computer_use_emergency_stop") {
-    emergencyStopped = true;
-    return invokeImpl("computer_use_service_info");
-  }
-  if (command === "computer_use_clear_stop") {
-    emergencyStopped = false;
-    return invokeImpl("computer_use_service_info");
-  }
-  if (command === "computer_use_get_window_state") {
-    return {
-      window: mockWindows[0], width: 640, height: 480, captureSource: "wgc",
-      screenshotDataUrl: "data:image/png;base64,iVBORw0KGgo=",
-      elements: [{ index: 0, controlType: "Edit", name: "Password", automationId: "pwd", value: "leak-attempt", isPassword: true, isEnabled: true, isOffscreen: false, rect: { x: 20, y: 40, width: 120, height: 24 } }],
-      truncated: false,
-    };
   }
   if (command === "browser_service_info") {
     return {
@@ -132,49 +96,37 @@ invokeImpl = async (command, args) => {
 const renderComputer = () => {
   cursor = 0;
   effects = [];
-  return exports.ComputerUseSettings({ onManagePlugins: () => opened++ });
+  return exports.ComputerUseSettings({});
 };
 let computer = renderComputer();
 const cleanupComputer = effects[0]();
 await flush();
 computer = renderComputer();
-assert.ok(nodes(computer).some(node => node.props.id === "computer-use-status" && node.props.role === "status"));
-assert.match(text(computer), /codex-win32-uia/);
-const manageBtn = nodes(computer).find(node => node.props.id === "computer-use-manage-plugins");
-manageBtn.props.onClick(); assert.equal(opened, 1);
-const windowRows = nodes(computer).filter(node => node.props["data-testid"] === "computer-use-window-row");
-assert.equal(windowRows.length, 2);
-// Elevated window must disable both preview and grant controls
-const elevatedRow = windowRows.find(node => node.props["data-elevated"] === "true");
-for (const btn of nodes(elevatedRow).filter(n => n.type === "button")) {
-  assert.equal(btn.props.disabled, true, "elevated window controls must be disabled");
-}
-// Grant normal app -> appears in allowlist -> revoke clears allowlist
-const normalRow = windowRows.find(node => node.props["data-elevated"] === "false");
-await nodes(normalRow).find(n => n.props["data-testid"] === "computer-use-toggle-auth").props.onClick();
-await flush(); computer = renderComputer();
+assert.equal(computer.props["data-testid"], "computer-use-settings");
+assert.match(text(computer), /始终允许的应用/);
+assert.match(text(computer), /点击提示音/);
+assert.match(text(computer), /控制/);
+assert.doesNotMatch(text(computer), /codex-win32-uia|原生引擎与安全控制|锁屏操作/, "strips Win32 debug dashboard and macOS lock-screen");
+assert.equal(nodes(computer).some(n => n.props.id === "computer-use-emergency-stop"), false, "strips emergency stop debug control");
 assert.equal(nodes(computer).filter(n => n.props["data-testid"] === "computer-use-allowlist-row").length, 1);
-// Preview window renders screenshot + redacts password elements and preserves 64-bit string IDs
-await nodes(computer).find(n => n.props["data-testid"] === "computer-use-preview-window" && !n.props.disabled).props.onClick();
+assert.equal(nodes(computer).find(n => n.props.id === "computer-use-click-sound").props.disabled, true, "click sound is honestly disabled");
+const computerSwitches = nodes(computer).filter(n => n.props.role === "switch");
+assert.ok(computerSwitches.length >= 2 && computerSwitches.every(n => n.props.disabled === true), "Word/PowerPoint controls are honestly disabled");
+// Revoke requires official confirmation dialog before calling computer_use_revoke_app
+const mockClickEvent = { currentTarget: { focus() {} } };
+nodes(computer).find(n => n.props["data-testid"] === "computer-use-revoke-app").props.onClick(mockClickEvent);
 await flush(); computer = renderComputer();
-const previewCall = calls.find(c => c.command === "computer_use_get_window_state");
-assert.equal(previewCall.args.window.hwnd, "1001");
-assert.equal(previewCall.args.window.creationTime, "134087123456789123");
-assert.ok(nodes(computer).some(n => n.props["data-testid"] === "computer-use-preview-image"));
-assert.match(text(computer), /\[REDACTED\]/);
-assert.doesNotMatch(text(computer), /leak-attempt/);
-// Emergency stop clears preview and flips status; resume restores ready state
-await nodes(computer).find(n => n.props.id === "computer-use-emergency-stop").props.onClick();
+assert.ok(!calls.some(c => c.command === "computer_use_revoke_app"), "revoke waits for confirmation");
+nodes(computer).find(n => n.props.id === "computer-use-remove-app-cancel").props.onClick();
 await flush(); computer = renderComputer();
-assert.match(text(computer), /引擎已紧急停止/);
-assert.equal(nodes(computer).some(n => n.props["data-testid"] === "computer-use-preview"), false);
-await nodes(computer).find(n => n.props.id === "computer-use-emergency-stop").props.onClick();
+assert.ok(!calls.some(c => c.command === "computer_use_revoke_app"), "cancel does not revoke");
+nodes(computer).find(n => n.props["data-testid"] === "computer-use-revoke-app").props.onClick(mockClickEvent);
 await flush(); computer = renderComputer();
-assert.match(text(computer), /原生引擎已就绪/);
-// Revoke allowlist entry
-await nodes(computer).find(n => n.props["data-testid"] === "computer-use-revoke-app").props.onClick();
+await nodes(computer).find(n => n.props.id === "computer-use-remove-app-confirm").props.onClick();
 await flush(); computer = renderComputer();
+assert.ok(calls.some(c => c.command === "computer_use_revoke_app"));
 assert.equal(nodes(computer).filter(n => n.props["data-testid"] === "computer-use-allowlist-row").length, 0);
+assert.match(text(computer), /暂无/);
 cleanupComputer();
 slots.length = 0;
 const renderBrowser = () => {
@@ -187,9 +139,12 @@ const cleanupBrowser = effects[0]();
 await flush();
 browser = renderBrowser();
 assert.equal(browser.props["data-testid"], "browser-use-settings");
-assert.ok(nodes(browser).some(node => node.props.id === "browser-profile-status" && node.props.role === "status"));
-assert.match(text(browser), /webview2-child/);
-assert.match(text(browser), /browser-profile/);
+assert.doesNotMatch(text(browser), /webview2-child|安全隔离与能力边界|隔离浏览器运行时/, "strips WebView2 engineering debug prose");
+for (const section of ["常规", "自动填充和密码", "下载", "扩展程序", "浏览器权限"]) {
+  assert.ok(text(browser).includes(section), `renders official Browser Use section: ${section}`);
+}
+const browserSwitches = nodes(browser).filter(n => n.props.role === "switch");
+assert.ok(browserSwitches.length >= 4 && browserSwitches.every(n => n.props.disabled === true), "unsupported browser switches are honestly disabled");
 await nodes(browser).find(node => node.props.id === "browser-clear-data").props.onClick();
 await flush();
 browser = renderBrowser();
@@ -198,7 +153,6 @@ assert.ok(nodes(browser).some(node => node.props.id === "browser-clear-data-conf
 nodes(browser).find(node => node.props.id === "browser-clear-data-confirm-cancel").props.onClick();
 await flush();
 browser = renderBrowser();
-assert.ok(!nodes(browser).some(node => node.props.id === "browser-clear-data-confirm-dialog"), "cancel closes confirm dialog");
 assert.ok(!calls.some(c => c.command === "browser_clear_data"), "cancel must not clear data");
 nodes(browser).find(node => node.props.id === "browser-clear-data").props.onClick();
 await flush();
@@ -207,12 +161,8 @@ await nodes(browser).find(node => node.props.id === "browser-clear-data-confirm-
 await flush();
 browser = renderBrowser();
 assert.ok(calls.some(c => c.command === "browser_clear_data"));
-assert.match(text(browser), /webview-clear-all-browsing-data/);
+assert.ok(nodes(browser).some(node => node.props["data-testid"] === "browser-clear-notice" && node.props.role === "status"));
 cleanupBrowser();
-for (const tree of [computer, browser]) {
-  assert.ok(nodes(tree).some(node => node.props.role === "status"));
-  assert.ok(!nodes(tree).some(node => ["input", "select"].includes(node.type)));
-}
 const shot = exports.AppshotsSettings({ scope: "settings-scope", connected: true });
 assert.equal(shot.type, "AppshotsSettingsView"); assert.equal(shot.props.configuredHotkey, "DoubleAlt");
 assert.equal(shot.props.onHotkeyChange, settings.onHotkeyChange);

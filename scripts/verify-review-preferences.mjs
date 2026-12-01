@@ -224,7 +224,8 @@ const renderView = () => { cursor = 0; effects = []; tree = component.CodeReview
 const nodes = node => flatten(node);
 const saveButton = () => nodes(tree).find(node => node.type === "button" && /^(?:保存|正在保存…)$/.test(textOf(node)));
 renderView(); effects[0]();
-assert.match(textOf(tree), /选择 Codex 如何审查你的代码仓库中的变更/);
+assert.match(fs.readFileSync("src/components/SettingsView.tsx", "utf8"), /选择 Codex 如何审查你的代码仓库中的变更/);
+assert.doesNotMatch(textOf(tree), /选择 Codex 如何审查你的代码仓库中的变更/, "subtitle moved to shared SettingsView header");
 assert.match(textOf(tree), /应用偏好设置/);
 assert.match(textOf(tree), /审查链接的打开位置/);
 assert.match(textOf(tree), /审查说明/);
@@ -256,7 +257,7 @@ nodes(tree).find(node => node.type === "textarea").props.onChange({ target: { va
 renderView();
 finishSave(true); await flush(); renderView();
 assert.equal(viewState.draft, "newer");
-assert.ok(!nodes(tree).some(node => node.props.role === "status"), "old success cannot show Saved for newer draft");
+assert.ok(!nodes(tree).some(node => node.props.role === "status" && node.props["aria-live"] === "polite"), "old success cannot show Saved for newer draft");
 effects[0](); timer();
 assert.equal(saves.at(-1).localReviewInstructions, "newer");
 finishSave(false); await flush(); renderView();
@@ -270,7 +271,7 @@ const savedStatus = nodes(tree).find(node => node.props.role === "status" && nod
 assert.ok(savedStatus && /已保存/.test(textOf(savedStatus)));
 assert.equal(delay, 3000, "Saved feedback lasts three seconds");
 timer(); renderView();
-assert.ok(!nodes(tree).some(node => node.props.role === "status"));
+assert.ok(!nodes(tree).some(node => node.props.role === "status" && node.props["aria-live"] === "polite"));
 nodes(tree).find(node => node.type === "textarea").props.onChange({ target: { value: "leaving" } });
 renderView(); const unmount = effects[1](); unmount();
 assert.equal(saves.at(-1).localReviewInstructions, "leaving", "unmount flushes newest draft");

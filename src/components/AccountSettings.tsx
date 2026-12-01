@@ -4,13 +4,13 @@ import { AccountDetails } from "./AccountDetails";
 import "./AccountSettings.css";
 
 const KNOWN_PLAN_LABELS: Record<string, string> = {
-  free: "Free",
+  free: "免费版",
   plus: "Plus",
   prolite: "Pro 100",
   pro: "Pro",
   promax: "Pro 500",
   go: "Go",
-  team: "Team",
+  team: "Business",
   business: "Business",
   enterprise: "Enterprise",
   edu: "Edu",
@@ -78,7 +78,6 @@ export function AccountSettings({ active, accountIdentity = "", connectionIdenti
     (!state.loading && (!state.info || (!account && (state.methods.status !== "ready" || (!state.methods.api && !state.methods.chatgpt))))),
   );
   return <div className="settings-scroll-container account-settings" aria-busy={busy}>
-    <p className="account-settings-overview">查看你的账户详情</p>
     {state.error && <div role="alert" className="error-banner account-settings-banner"><WarningTriangleIcon /><span>{state.error}</span></div>}
     {state.loading && !state.info && <div role="status" className="account-settings-status-row"><SpinnerIcon /><span>正在加载…</span></div>}
     {state.info && account && <section className="account-settings-section" aria-labelledby="account-details-heading">
@@ -92,12 +91,26 @@ export function AccountSettings({ active, accountIdentity = "", connectionIdenti
           </div>
           <span className="account-settings-value">{formatPlanLabel(account.planType)}</span>
         </div>}
-        <div className="account-settings-row">
+        {account.type === "chatgpt" && <div className="account-settings-row">
           <div className="account-settings-copy">
-            <span>账户状态</span>
+            <span>删除账户</span>
+            <p>永久删除你的 ChatGPT 账户及相关数据</p>
           </div>
-          <span className="account-settings-value">{account.type === "chatgpt" ? "已通过 ChatGPT 登录" : account.type === "apiKey" ? "已通过 API 密钥登录" : account.type === "amazonBedrock" ? "已通过 Amazon Bedrock 登录" : "无法识别的账户类型"}</span>
-        </div>
+          <button
+            type="button"
+            className="secondary-btn account-delete-btn"
+            disabled
+            title="删除账户需在 ChatGPT 网页端完成安全验证"
+          >
+            删除
+          </button>
+        </div>}
+        {account.type !== "chatgpt" && <div className="account-settings-row">
+          <div className="account-settings-copy">
+            <span>登录方式</span>
+          </div>
+          <span className="account-settings-value">{account.type === "apiKey" ? "已通过 API 密钥登录" : account.type === "amazonBedrock" ? "已通过 Amazon Bedrock 登录" : "无法识别的账户类型"}</span>
+        </div>}
       </div>
       <div className="account-settings-actions"><button type="button" className="secondary-btn account-logout-btn" disabled={busy} onClick={() => {
         const logout = () => { void state.logout(); }; if (detailsGuard.current?.(logout) !== false) logout();

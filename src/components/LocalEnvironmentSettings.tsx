@@ -1,8 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
-import { isTauriRuntime, tauriInvoke } from "../bridge";
+import { GeneralPreferenceSelect } from "./GeneralPreferenceSelect";
 import {
   ENVIRONMENT_SVG_PATHS,
-  LOCAL_ENVIRONMENTS_DOCS_URL,
   SETUP_ENV_VARS,
   environmentDraft,
   environmentDraftError,
@@ -503,26 +502,6 @@ export function LocalEnvironmentSettings({ cwd, projects, connectionIdentity = "
 
       {!view ? (
         <>
-          <p className="local-environment-subtitle">
-            本地环境用于指导 ChatGPT 如何为项目设置工作树。
-            <a
-              href={LOCAL_ENVIRONMENTS_DOCS_URL}
-              target="_blank"
-              rel="noreferrer"
-              onClick={event => {
-                if (!isTauriRuntime?.()) return;
-                event.preventDefault();
-                const ticket = generation.current, key = currentContext.current;
-                setError(null);
-                void tauriInvoke("review_link_open", { url: LOCAL_ENVIRONMENTS_DOCS_URL }).catch(cause => {
-                  if (valid(ticket, key)) setError(`无法打开文档链接：${String(cause)}`);
-                });
-              }}
-            >
-              了解更多
-            </a>
-          </p>
-
           <section className="local-environment-section">
             <header className="local-environment-header local-environment-header-divider">
               <h3>选择项目</h3>
@@ -605,28 +584,31 @@ export function LocalEnvironmentSettings({ cwd, projects, connectionIdentity = "
                           )}
 
                           <div className="local-environment-card-row local-environment-selection-row">
-                            <label>
-                              <span>工作树环境</span>
-                              <select
-                                aria-label={`项目环境 ${project.path}`}
+                            <div className="local-environment-selection-field">
+                              <label htmlFor={`local-env-select-${project.path}`}>工作树环境</label>
+                              <GeneralPreferenceSelect
+                                id={`local-env-select-${project.path}`}
+                                label={`项目环境 ${project.path}`}
+                                className="local-environment-select"
                                 disabled={busy || !catalog?.selection || !catalog.list}
                                 value={!catalog?.selection ? "__unknown__" : automatic ? "__default__" : catalog.selection.configPath ?? "__none__"}
-                                onChange={event => {
-                                  if (!["__default__", "__unknown__"].includes(event.target.value)) {
-                                    void select(project, event.target.value === "__none__" ? null : event.target.value);
+                                placeholder={!catalog?.selection ? "未读取环境选择" : automatic ? "默认环境" : "不使用环境"}
+                                options={[
+                                  { value: "__none__", label: "不使用环境" },
+                                  ...environments
+                                    .filter(snapshot => !snapshot.schemaError)
+                                    .map(snapshot => ({
+                                      value: snapshot.path,
+                                      label: snapshot.environment?.name || snapshot.fileName,
+                                    })),
+                                ]}
+                                onChange={value => {
+                                  if (!["__default__", "__unknown__"].includes(value)) {
+                                    void select(project, value === "__none__" ? null : value);
                                   }
                                 }}
-                              >
-                                {!catalog?.selection && <option value="__unknown__" disabled>未读取环境选择</option>}
-                                {automatic && <option value="__default__" disabled>默认环境</option>}
-                                <option value="__none__">不使用环境</option>
-                                {environments.map(snapshot => (
-                                  <option key={snapshot.path} value={snapshot.path} disabled={Boolean(snapshot.schemaError)}>
-                                    {snapshot.environment?.name || snapshot.fileName}
-                                  </option>
-                                ))}
-                              </select>
-                            </label>
+                              />
+                            </div>
                             <button type="button" className="secondary-btn-sm" disabled={busy} onClick={() => create(project)}>创建本地环境</button>
                           </div>
 

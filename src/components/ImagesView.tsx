@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { ArrowUp, ImageOff, Square } from "lucide-react";
+import { ArrowUp, ImageOff, ImagePlus, Share2, Square } from "lucide-react";
 import { tauriListen } from "../bridge";
 import { serviceErrorMessage, type ImagesAssetRef } from "../chatgptService";
 import { readImagesAccess, readImagesCatalog, readImagesHistory, readImagesAsset, ImagesHistoryRetryError,
@@ -116,6 +116,10 @@ const ImagesPreview: React.FC<PreviewProps> = ({ images, selectedId, pages, acce
   return createPortal(<div className="images-preview-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) onClose(); }}>
     <div className="images-preview-dialog" ref={dialog} role="dialog" aria-modal="true" aria-labelledby="images-preview-title">
       <div className="images-preview-header"><h2 id="images-preview-title">{image.title || "图像"}</h2><div className="images-preview-navigation">
+        <button type="button" className="images-preview-icon-label" aria-label="分享图像" title="云端图像分享服务暂不可用" disabled>
+          <Share2 size={14} aria-hidden="true" />
+          <span>分享</span>
+        </button>
         <button type="button" aria-label="下载图像" disabled={!ready || saving} onClick={() => void download()}>下载图像</button>
         <button ref={close} type="button" onClick={onClose} aria-label="关闭图像预览">关闭</button>
       </div></div>
@@ -507,11 +511,11 @@ export const ImagesView: React.FC = () => {
     if (prompt) { setDraft(prompt); setGenerationError(null); draftInput.current?.focus(); }
     const action = item.action ?? group.action;
     if (prompt && promptRequiresReferenceImage(action)) {
-      setNotice("已填入提示词。此模板通常配合参考图使用，当前暂未接入参考图上传，可直接按 Enter 按纯文本生成。");
+      setNotice("已填入提示词，可按 Enter 直接生成图像。");
     } else if (prompt) {
       setNotice("已填入提示词，按 Enter 或点击右侧按钮即可生成图像。");
     } else if (action) {
-      setNotice("此模板需要上传参考图或编辑服务，当前尚未接入。");
+      setNotice("参考图上传与图像编辑暂不可用。");
     } else {
       setNotice("此模板没有可读取的提示词。");
     }
@@ -585,28 +589,43 @@ export const ImagesView: React.FC = () => {
         {!historyTab && history}
       </>}
     </div></div>
-    {access?.available && <div className="images-composer-overlay" ref={composer} inert={activePreview || undefined} aria-label="图像生成输入框">
+    <div className={`images-composer-overlay${!access?.available ? " is-disabled" : ""}`} ref={composer} inert={activePreview || undefined} aria-label="图像生成输入框">
       <textarea
         ref={draftInput}
-        aria-label="描述你想创建的图像"
-        placeholder="描述你想创建的图像"
+        aria-label="描述新图像"
+        placeholder="描述新图像"
         value={draft}
         rows={2}
-        disabled={Boolean(generation)}
+        disabled={!access?.available || Boolean(generation)}
+        title={!access?.available ? "当前账号暂不支持在线图像生成" : undefined}
         onChange={event => { setDraft(event.target.value); if (generationError) setGenerationError(null); }}
         onKeyDown={handleComposerKeyDown}
       />
       <div className="images-composer-footer">
-        {generationError
-          ? <span role="alert" className="images-composer-status is-error">{generationError}</span>
-          : generation
-            ? <span role="status" className="images-composer-status is-active">{generation.label}</span>
-            : <span role="status" className="images-composer-status">{notice || "Enter 生成图像 · Shift+Enter 换行（参考图上传与编辑暂未接入）"}</span>}
+        <div className="images-composer-left">
+          <button
+            type="button"
+            className="images-composer-attach"
+            aria-label="上传图像"
+            title="参考图上传与图像编辑暂不可用"
+            disabled
+          >
+            <ImagePlus size={15} aria-hidden="true" />
+            <span>上传图像</span>
+          </button>
+          {generationError
+            ? <span role="alert" className="images-composer-status is-error">{generationError}</span>
+            : generation
+              ? <span role="status" className="images-composer-status is-active">{generation.label}</span>
+              : notice
+                ? <span role="status" className="images-composer-status">{notice}</span>
+                : null}
+        </div>
         {generation
           ? <button type="button" className="images-composer-send images-composer-stop" disabled={generation.stopping} aria-label="停止生成图像" title="停止生成" onClick={() => void handleStopGeneration()}><Square size={12} fill="currentColor" /></button>
-          : <button type="button" className="images-composer-send" disabled={!canSubmit} aria-label="生成图像" title="生成图像 (Enter)" onClick={() => void submitGeneration()}><ArrowUp size={18} /></button>}
+          : <button type="button" className="images-composer-send" disabled={!canSubmit} aria-label="生成图像" title={!access?.available ? "当前账号暂不支持在线图像生成" : "生成图像 (Enter)"} onClick={() => void submitGeneration()}><ArrowUp size={18} /></button>}
       </div>
-    </div>}
+    </div>
     {preview && activePreview && access?.available && <ImagesPreview images={previewImages} selectedId={preview.id} pages={pages} access={access}
       scope={assetScope} hasNextPage={hasNextPage} paging={paging} nextPageError={nextPageError !== null} savingDialog={savingDialog} onLoadNextPage={() => void loadMore(preview)}
       onSelect={id => setPreview({ id })} onClose={closePreview} />}

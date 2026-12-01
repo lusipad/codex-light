@@ -11,6 +11,7 @@ import {
   Play,
   Plus,
   Search,
+  Share2,
   Trash2,
 } from "lucide-react";
 import { tauriInvoke } from "../bridge";
@@ -821,6 +822,11 @@ export const AutomationsView: React.FC<AutomationsViewProps> = ({
         onClick={() => select?.(record.threadId!)}>查看会话</button>}
     </div>;
 
+  const hasAnyAutomation = useMemo(
+    () => automations.some((item) => item.status !== "DELETED"),
+    [automations]
+  );
+
   const hasValidWorkspace = editingItem
     ? editingItem.cwds.some(cwd => cwd.trim())
     : Boolean(activeWorkspaceRoot.trim());
@@ -841,7 +847,7 @@ export const AutomationsView: React.FC<AutomationsViewProps> = ({
         <button ref={addTaskRef} type="button" className="automation-add" onClick={event => {
           if (startCreate()) rowTriggerRef.current = event.currentTarget;
         }} disabled={writeBusy}>
-          <Plus size={16} /> 添加
+          <Plus size={16} /> 新建任务
         </button>
       </header>}
       <div className="automation-layout">
@@ -861,6 +867,7 @@ export const AutomationsView: React.FC<AutomationsViewProps> = ({
               </button>
               {filterOpen && <div ref={filterMenuRef} className="automation-filter-menu" role="menu" aria-label="筛选和排序任务"
                 onKeyDown={event => {
+                  if (event.nativeEvent?.isComposing || event.keyCode === 229) return;
                   if (event.key === "Escape") {
                     event.preventDefault(); event.stopPropagation(); setFilterOpen(false);
                     event.currentTarget.parentElement?.querySelector("button")?.focus();
@@ -888,7 +895,7 @@ export const AutomationsView: React.FC<AutomationsViewProps> = ({
               </div>}
             </div>
             <label className="automation-search"><Search size={15} />
-              <input aria-label="搜索任务" placeholder="搜索任务" maxLength={256} value={searchQuery}
+              <input aria-label="搜索定时任务" placeholder="搜索定时任务" maxLength={256} value={searchQuery}
                 onChange={event => setSearchQuery(event.target.value)} />
             </label>
           </div>
@@ -897,7 +904,7 @@ export const AutomationsView: React.FC<AutomationsViewProps> = ({
             <p>{listError}</p><button type="button" className="secondary-btn" onClick={refresh}>重试</button>
           </div> : listLoading ? <p className="automation-list-message" role="status">正在加载任务…</p> : <>
             <div className="automation-table-heading" aria-hidden="true"><span>任务</span><span>下次运行</span><span>已安排</span></div>
-            {filteredItems.length === 0 ? <p className="automation-list-message">没有符合筛选条件的任务</p> :
+            {filteredItems.length === 0 ? <p className="automation-list-message">{hasAnyAutomation ? "没有匹配的任务" : "暂无任何定时任务"}</p> :
               <div className="automation-task-list" aria-label="任务列表">
                 {filteredItems.map(item => <div className="automation-task-row-wrap" key={item.id}>
                   <button type="button" className={`automation-task-row ${selectedAutomationId === item.id ? "selected" : ""}`}
@@ -925,7 +932,7 @@ export const AutomationsView: React.FC<AutomationsViewProps> = ({
           {listError && <button type="button" className="secondary-btn" onClick={() => void refresh()}>重试</button>}
         </aside>}
         {(showCreateForm || selectedItem) && <aside className="automation-detail" aria-label={showCreateForm ? "任务配置" : "任务详情"}>
-          <header className="automation-detail-header"><h2>{showCreateForm ? editingItem ? "编辑定时任务" : "添加定时任务" : selectedItem?.name}</h2>
+          <header className="automation-detail-header"><h2>{showCreateForm ? editingItem ? "编辑定时任务" : "新建任务" : selectedItem?.name}</h2>
             <div className="automation-detail-header-actions">
               {!showCreateForm && selectedItem && <>
                 <ThreadActionsMenu
@@ -937,6 +944,7 @@ export const AutomationsView: React.FC<AutomationsViewProps> = ({
                       disabled: writeBusy || runBusyId !== null },
                     { id: "status", label: selectedItem.status === "PAUSED" ? "继续" : selectedItem.status === "COMPLETED" ? "重新开启" : "暂停",
                       icon: selectedItem.status === "PAUSED" || selectedItem.status === "COMPLETED" ? <Play size={14} /> : <Pause size={14} />, disabled: writeBusy },
+                    { id: "share", label: "分享", icon: <Share2 size={14} />, disabled: true, hint: "云端任务分享服务暂不可用" },
                     { id: "delete", label: "删除", icon: <Trash2 size={14} />, danger: true, disabled: writeBusy },
                   ]}
                   onSelect={id => {
@@ -957,7 +965,7 @@ export const AutomationsView: React.FC<AutomationsViewProps> = ({
           </header>
           {threadTask && notice && <p className={`automation-notice ${notice.kind}`} role={notice.kind === "error" ? "alert" : "status"}>{notice.text}</p>}
       {showCreateForm && (
-        <fieldset className="automation-config-fieldset" disabled={writeBusy} style={{ minWidth: 0 }}>
+        <fieldset className="automation-config-fieldset" disabled={writeBusy}>
           <div className="form-grid-row">
             <div className="form-field">
               <label>名称</label>
@@ -972,9 +980,12 @@ export const AutomationsView: React.FC<AutomationsViewProps> = ({
               <label>类型</label>
               <select
                 value={kind}
-                onChange={(e) =>
-                  setKind(e.target.value as "cron" | "heartbeat" | "goal")
-                }
+                onChange={(e) => {
+                  const nextKind = e.target.value;
+                  if (nextKind === "cron" || nextKind === "heartbeat" || nextKind === "goal") {
+                    setKind(nextKind);
+                  }
+                }}
               >
                 <option value="cron">Cron 定时计划任务</option>
                 {editingItem?.targetThreadId?.trim() ? (
@@ -983,6 +994,7 @@ export const AutomationsView: React.FC<AutomationsViewProps> = ({
                   <option value="heartbeat" disabled>Heartbeat 会话巡检（需绑定会话）</option>
                 ) : null}
                 <option value="goal">Goal 长期自治目标 (/goal)</option>
+                <option value="cloud_event" disabled title="仅支持本地定时计划，云端事件触发暂不可用">云端事件触发（暂不可用）</option>
               </select>
             </div>
             <div className="form-field">
@@ -1018,12 +1030,16 @@ export const AutomationsView: React.FC<AutomationsViewProps> = ({
               <label>执行环境</label>
               <select
                 value={execEnv}
-                onChange={(e) =>
-                  setExecEnv(e.target.value as "worktree" | "local")
-                }
+                onChange={(e) => {
+                  const nextEnv = e.target.value;
+                  if (nextEnv === "worktree" || nextEnv === "local") {
+                    setExecEnv(nextEnv);
+                  }
+                }}
               >
                 <option value="worktree">隔离 Worktree（安全推荐）</option>
                 <option value="local">当前本地工作目录</option>
+                <option value="cloud" disabled title="仅支持本地定时计划，云端事件触发暂不可用">云端环境（暂不可用）</option>
               </select>
             </div>
             <div className="form-field">
@@ -1041,7 +1057,7 @@ export const AutomationsView: React.FC<AutomationsViewProps> = ({
               </select>
             </div>
           </div>
-          <div className="form-field" style={{ marginTop: 10 }}>
+          <div className="form-field automation-form-field-spaced">
             <label>指令</label>
             <textarea
               rows={3}
@@ -1051,16 +1067,16 @@ export const AutomationsView: React.FC<AutomationsViewProps> = ({
             />
           </div>
           {missingWorkspace && (
-            <p className="automation-detail-error" role="alert" style={{ marginTop: 8 }}>
+            <p className="automation-detail-error automation-form-error" role="alert">
               请先选择有效的工作区目录，再创建定时或目标任务。
             </p>
           )}
           {invalidHeartbeat && (
-            <p className="automation-detail-error" role="alert" style={{ marginTop: 8 }}>
+            <p className="automation-detail-error automation-form-error" role="alert">
               Heartbeat 会话巡检仅支持在已有会话中创建或编辑。
             </p>
           )}
-          <div style={{ marginTop: 10, display: "flex", gap: 8 }}>
+          <div className="automation-form-actions">
             <button
               type="button"
               className="primary-btn"

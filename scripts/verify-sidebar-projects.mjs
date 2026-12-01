@@ -494,7 +494,7 @@ console.log("PASS drag presentation state: threshold, source fade marker, portal
   organizer(sidebar).onSelect("organize-project");
   assert.equal(items()[0].checked, true);
   assert.equal(projectOptions().align, "left");
-  assert.ok(all(sidebar.render()).some(n => n.props.title === "添加本地项目文件夹"), "creation entry remains available");
+  assert.ok(all(sidebar.render()).some(n => n.props.title === "添加新项目"), "creation entry remains available");
   assert.ok(!all(sidebar.render()).some(n => n.props.title === "管理所有项目"), "obsolete management tool is replaced, not retained alongside options");
   assert.deepEqual(sidebar.calls, [], "organization only changes the preference, without navigation or chat creation");
   const restored = mount({}, sidebar.storage);

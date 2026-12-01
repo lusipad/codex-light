@@ -17,18 +17,14 @@
   height: 32px;
   min-height: 32px;
   padding: 0 12px;
-  border: 1px solid rgba(255, 255, 255, 0.14);
+  border: 1px solid var(--settings-search-border, rgba(255, 255, 255, 0.14));
   border-radius: 9999px;
-  background: var(--settings-search-bg, var(--bg-primary));
+  background: var(--settings-search-bg, var(--settings-canvas-bg, var(--bg-primary)));
   color: var(--settings-text-primary, var(--text-primary));
   font: inherit;
   font-size: calc(13px * var(--font-ui-scale, 1));
   outline: none;
   transition: border-color 120ms ease;
-}
-
-[data-theme="light"] .mcp-settings-search {
-  border-color: rgba(26, 28, 31, 0.14);
 }
 
 .mcp-settings-search:focus {
@@ -206,6 +202,7 @@
 }
 
 .mcp-add-btn,
+.mcp-oauth-btn,
 .mcp-ghost-btn,
 .mcp-danger-btn {
   display: inline-flex;
@@ -215,12 +212,24 @@
   height: var(--settings-control-height, 28px);
   min-height: var(--settings-control-height, 28px);
   padding: 0 10px;
-  border-radius: 10px;
+  border-radius: var(--settings-control-radius, 10px);
   font: inherit;
   font-size: calc(13px * var(--font-ui-scale, 1));
   font-weight: 430;
   line-height: 18px;
+  white-space: nowrap;
   cursor: pointer;
+}
+
+.mcp-oauth-btn {
+  background: var(--settings-control-bg, transparent);
+  color: var(--settings-text-primary, var(--text-primary));
+  border: 1px solid var(--settings-control-border, var(--settings-divider, var(--border-subtle)));
+}
+
+.mcp-oauth-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 .mcp-add-btn {
@@ -288,17 +297,13 @@
   height: 36px;
   min-height: 36px;
   padding: 0 10px;
-  border: 1px solid rgba(255, 255, 255, 0.18);
-  border-radius: 8px;
-  background: var(--settings-control-bg, var(--bg-primary));
+  border: 1px solid var(--settings-control-border, var(--settings-divider, rgba(255, 255, 255, 0.14)));
+  border-radius: var(--settings-control-radius, 10px);
+  background: var(--settings-control-bg, var(--settings-canvas-bg, var(--bg-primary)));
   color: var(--settings-text-primary, var(--text-primary));
   font: inherit;
   font-size: calc(13px * var(--font-ui-scale, 1));
   min-width: 0;
-}
-
-[data-theme="light"] .mcp-settings input:not(.mcp-settings-search) {
-  border-color: rgba(26, 28, 31, 0.14);
 }
 
 .mcp-settings select {
@@ -306,9 +311,9 @@
   height: var(--settings-control-height, 28px);
   min-height: var(--settings-control-height, 28px);
   padding: 0 10px;
-  border: 1px solid var(--settings-control-border, var(--border-default));
+  border: 1px solid var(--settings-control-border, var(--settings-divider, var(--border-default)));
   border-radius: var(--settings-control-radius, 10px);
-  background: var(--settings-control-bg, var(--bg-primary));
+  background: var(--settings-control-bg, var(--settings-canvas-bg, var(--bg-primary)));
   color: var(--settings-text-primary, var(--text-primary));
   font: inherit;
   font-size: calc(13px * var(--font-ui-scale, 1));
@@ -524,7 +529,7 @@
   height: var(--settings-switch-height, 20px);
   border: 0;
   border-radius: 9999px;
-  background: var(--settings-switch-bg, color-mix(in srgb, var(--text-primary) 12%, transparent));
+  background: var(--settings-switch-bg, rgba(255, 255, 255, 0.22));
   padding: 2px;
   flex-shrink: 0;
   cursor: pointer;
@@ -532,7 +537,7 @@
 }
 
 .mcp-settings-switch:hover:not(:disabled):not([aria-checked="true"]) {
-  background: var(--settings-switch-bg-hover, color-mix(in srgb, var(--text-primary) 18%, transparent));
+  background: var(--settings-switch-bg-hover, rgba(255, 255, 255, 0.3));
 }
 
 .mcp-settings-switch > span {
@@ -556,7 +561,7 @@
 .mcp-settings button:disabled,
 .mcp-settings input:disabled,
 .mcp-settings select:disabled {
-  opacity: 0.5;
+  opacity: 0.55;
   cursor: default;
 }
 
@@ -564,7 +569,7 @@
 .mcp-settings input:focus-visible,
 .mcp-settings select:focus-visible,
 .mcp-docs-link:focus-visible {
-  outline: 2px solid var(--accent-blue, #0285ff);
+  outline: 2px solid var(--border-focus, var(--settings-switch-checked, #0285ff));
   outline-offset: 2px;
 }
 
@@ -573,10 +578,10 @@
   height: auto;
   padding: 24px;
   margin: auto;
-  border: 1px solid var(--border-default);
+  border: 1px solid var(--settings-control-border, var(--settings-divider, var(--border-default)));
   border-radius: 16px;
-  background: var(--bg-primary);
-  color: var(--text-primary);
+  background: var(--settings-canvas-bg, var(--bg-primary, #181818));
+  color: var(--settings-text-primary, var(--text-primary));
 }
 
 .mcp-discard-dialog:not([open]) {
@@ -620,6 +625,7 @@
 
   .mcp-server-actions,
   .mcp-detail-status-row > button,
+  .mcp-detail-status-row > .mcp-section-actions,
   .mcp-status-banner > button {
     width: 100%;
     justify-content: flex-end;

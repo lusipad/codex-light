@@ -135,10 +135,10 @@ export function PluginDirectoryDetail({ detail, actions, included, onActivatePro
       </div><div className="plugin-detail-actions">{actions}</div></div>
     </header>
     {model.prompts.length > 0 && <div className="plugin-detail-prompts">
-      {model.prompts.map((text, index) => <button key={`${text}-${index}`} type="button" disabled={pending || !!promptDisabledReason || !onActivatePrompt} title={promptDisabledReason} aria-busy={pending} onClick={() => { void activate(text, index); }}>{text}</button>)}
+      {model.prompts.map((text, index) => <button key={`${text}-${index}`} type="button" disabled={pending || !!promptDisabledReason || !onActivatePrompt} title={promptDisabledReason || (!onActivatePrompt ? "当前入口暂不支持直接试用此提示词" : undefined)} aria-busy={pending} onClick={() => { void activate(text, index); }}>{text}</button>)}
     </div>}
-    {promptError && <p role="alert">{promptError}</p>}
-    {linkError && <p role="alert">{linkError}</p>}
+    {promptError && <p role="alert" className="plugin-detail-alert">{promptError}</p>}
+    {linkError && <p role="alert" className="plugin-detail-alert">{linkError}</p>}
     {model.description && <ExpandableContent key={`${identity}-description`} identity={`${identity}\0${model.description}`} lines={15}>
       <MarkdownView content={model.description} remoteContent="no-remote-images" />
     </ExpandableContent>}

@@ -11,7 +11,8 @@
   --review-card-bg: rgba(255, 255, 255, 0.03);
   --review-card-selected-bg: rgba(2, 133, 255, 0.12);
   --review-card-selected-border: rgba(2, 133, 255, 0.45);
-  --review-modal-bg: #222222;
+  --review-modal-bg: #212121;
+  --review-focus-ring: rgba(255, 255, 255, 0.24);
   --review-error-color: #f87171;
   --review-error-bg: rgba(239, 68, 68, 0.12);
   --review-error-border: rgba(239, 68, 68, 0.28);
@@ -23,6 +24,7 @@
   margin: 0 auto;
   width: 100%;
   min-width: 0;
+  overflow-x: hidden;
   color: var(--text-primary);
 }
 
@@ -39,9 +41,22 @@
   --review-card-selected-bg: rgba(2, 133, 255, 0.06);
   --review-card-selected-border: rgb(2, 133, 255);
   --review-modal-bg: #ffffff;
+  --review-focus-ring: rgba(26, 28, 31, 0.22);
   --review-error-color: #dc2626;
   --review-error-bg: rgba(220, 38, 38, 0.06);
   --review-error-border: rgba(220, 38, 38, 0.22);
+}
+
+.code-review-view button:focus:not(:focus-visible),
+.code-review-view input:focus:not(:focus-visible),
+.code-review-view select:focus:not(:focus-visible),
+.code-review-view textarea:focus:not(:focus-visible) {
+  outline: none;
+}
+
+.code-review-view button:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--review-focus-ring);
 }
 
 .review-header {
@@ -274,7 +289,9 @@
 .review-select:focus,
 .review-input:focus,
 .review-textarea:focus {
-  border-color: var(--accent-blue);
+  border-color: var(--border-focus);
+  box-shadow: none;
+  outline: none;
 }
 
 .review-textarea {
@@ -400,6 +417,13 @@
   flex-wrap: wrap;
 }
 
+.review-error-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
 .code-review-view .tag-badge {
   font-size: calc(11px * var(--font-ui-scale, 1));
   padding: 2px 7px;
@@ -410,7 +434,7 @@
   font-weight: 500;
 }
 
-/* PR list & GitHub CLI setup states */
+/* PR list & compact unavailable state */
 .review-pr-container {
   display: flex;
   flex-direction: column;
@@ -418,44 +442,50 @@
   min-width: 0;
 }
 
-.review-gh-card {
+.review-pr-unavailable {
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  padding: 18px 0;
-  border-bottom: 1px solid var(--review-divider);
+  align-items: center;
+  text-align: center;
+  gap: 10px;
+  max-width: 448px;
+  margin: 24px auto;
+  padding: 24px 16px;
 }
 
-.review-gh-card h3 {
+.review-pr-unavailable h3 {
   margin: 0;
-  font-size: calc(15px * var(--font-ui-scale, 1));
+  font-size: calc(16px * var(--font-ui-scale, 1));
   font-weight: 500;
+  line-height: 24px;
   color: var(--text-primary);
 }
 
-.review-gh-card p {
+.review-pr-unavailable p {
   margin: 0;
   color: var(--review-subtitle);
   font-size: calc(13.5px * var(--font-ui-scale, 1));
   line-height: 20px;
 }
 
-.review-code-box {
+.review-pr-unavailable-actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  background: var(--review-code-bg);
-  border: 1px solid var(--review-divider);
-  border-radius: 8px;
-  padding: 8px 12px;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 6px;
 }
 
-.review-code-box code {
-  font-family: var(--font-mono);
-  font-size: calc(12.5px * var(--font-ui-scale, 1));
-  color: var(--text-primary);
-  overflow-wrap: anywhere;
+.review-pr-unavailable-actions .primary-btn,
+.review-pr-unavailable-actions .secondary-btn-sm {
+  height: 32px;
+  padding: 0 14px;
+  border-radius: 9999px;
+}
+
+.review-last-result-spaced {
+  margin-top: 16px;
 }
 
 .review-pr-list {

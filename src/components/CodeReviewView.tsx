@@ -1,7 +1,6 @@
 import { openReviewLink, runPullRequestReview } from "../reviewPreferences";
 import React, { useEffect, useMemo, useState } from "react";
 import { tauriInvoke } from "../bridge";
-import { copyTextToClipboard } from "../clipboard";
 import { openWebLink } from "../webLinks";
 import type { ReviewRun } from "../reviewResults";
 import type { ModelReviewComment, UnresolvedReviewFinding } from "../reviewFindings";
@@ -133,7 +132,6 @@ export const CodeReviewView: React.FC<CodeReviewViewProps> = ({
   const [prLoading, setPrLoading] = useState<boolean>(false);
   const [prListError, setPrListError] = useState<string | null>(null);
   const [prActionError, setPrActionError] = useState<string | null>(null);
-  const [copiedCmd, setCopiedCmd] = useState<boolean>(false);
   const [selectedPr, setSelectedPr] = useState<GitPullRequestItem | null>(null);
   const [checkoutLoading, setCheckoutLoading] = useState<boolean>(false);
   const [checkoutMsg, setCheckoutMsg] = useState<string | null>(null);
@@ -141,7 +139,6 @@ export const CodeReviewView: React.FC<CodeReviewViewProps> = ({
   const prActionGeneration = React.useRef(0);
   const ghRequestRef = React.useRef(0);
   const checkoutRequestRef = React.useRef(0);
-  const copiedCmdTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const prModalTriggerRef = React.useRef<HTMLElement | null>(null);
   const prModalCloseRef = React.useRef<HTMLButtonElement | null>(null);
   const [prActionBusy, setPrActionBusy] = useState(false);
@@ -167,10 +164,6 @@ export const CodeReviewView: React.FC<CodeReviewViewProps> = ({
       trigger.focus();
     }
   };
-
-  useEffect(() => () => {
-    if (copiedCmdTimerRef.current !== null) clearTimeout(copiedCmdTimerRef.current);
-  }, []);
 
   useEffect(() => {
     prActionPending.current = false;
@@ -293,17 +286,6 @@ export const CodeReviewView: React.FC<CodeReviewViewProps> = ({
     });
   };
 
-  const handleCopyInstallCmd = async () => {
-    const ok = await copyTextToClipboard("winget install --id GitHub.cli");
-    if (!ok) return;
-    setCopiedCmd(true);
-    if (copiedCmdTimerRef.current !== null) clearTimeout(copiedCmdTimerRef.current);
-    copiedCmdTimerRef.current = setTimeout(() => {
-      copiedCmdTimerRef.current = null;
-      setCopiedCmd(false);
-    }, 2000);
-  };
-
   return (
     <div className="code-review-view">
       <header className="review-header">
@@ -314,9 +296,9 @@ export const CodeReviewView: React.FC<CodeReviewViewProps> = ({
             </button>
           )}
           <div>
-            <h2 className="review-title">代码审查与 PR 工作台</h2>
+            <h1 className="review-title">代码审查</h1>
             <p className="review-subtitle">
-              对本地改动执行 Codex 智能体审查，审查意见将流式返回。
+              使用 Codex 审查代码，发现问题并修复问题
             </p>
           </div>
         </div>
@@ -454,72 +436,61 @@ export const CodeReviewView: React.FC<CodeReviewViewProps> = ({
         <div className="review-pr-container">
           {ghLoading ? (
             <div className="review-pr-empty">
-              正在探查 GitHub CLI 状态…
+              正在检查 GitHub 连接状态…
             </div>
-          ) : !ghStatus?.is_installed ? (
-            <div className="review-gh-card">
-              <h3>需要安装 GitHub CLI (`gh`)</h3>
+          ) : !ghStatus?.is_installed || !ghStatus?.is_authenticated ? (
+            <div className="review-pr-unavailable">
+              <h3>{!ghStatus?.is_installed ? "代码审查无法使用" : "未连接 GitHub 账号"}</h3>
               <p>
-                Codex 桌面端通过官方 GitHub CLI 浏览、拉取与审查 Pull Requests。检测到当前机器尚未安装 `gh` 命令行工具。
+                {!ghStatus?.is_installed
+                  ? "未检测到本地 GitHub CLI，无法读取仓库拉取请求列表。"
+                  : "本地 GitHub CLI 尚未完成账号认证，请完成后重新检测。"}
               </p>
-              <div className="review-code-box">
-                <code>winget install --id GitHub.cli</code>
-                <button
-                  type="button"
-                  className="secondary-pill-action-btn-sm"
-                  onClick={handleCopyInstallCmd}
-                >
-                  {copiedCmd ? "✓ 已复制" : "复制代码"}
-                </button>
-              </div>
-              <div>
+              <div className="review-pr-unavailable-actions">
                 <button
                   type="button"
                   className="primary-btn"
-                  onClick={loadGhInfo}
+                  disabled
+                  title="远端 GitHub/GitLab 账号 OAuth 授权暂不可用"
                 >
-                  重新检测 GitHub CLI
+                  设置 GitHub
                 </button>
-              </div>
-            </div>
-          ) : !ghStatus?.is_authenticated ? (
-            <div className="review-gh-card">
-              <h3>需要登录 GitHub 账号</h3>
-              <p>
-                已检测到 GitHub CLI ({ghStatus.version || "已安装"})，但在当前系统环境中尚未登录。请在终端执行：
-              </p>
-              <div className="review-code-box">
-                <code>gh auth login</code>
-              </div>
-              <div>
                 <button
                   type="button"
-                  className="primary-btn"
+                  className="secondary-btn-sm"
+                  disabled
+                  title="远端 GitHub/GitLab 账号 OAuth 授权暂不可用"
+                >
+                  设置 GitLab（测试版）
+                </button>
+                <button
+                  type="button"
+                  className="secondary-btn-sm"
                   onClick={loadGhInfo}
                 >
-                  已登录，刷新 PR 列表
+                  重新检测
                 </button>
               </div>
             </div>
           ) : prLoading ? (
             <div className="review-pr-empty">
-              正在读取当前仓库的 Pull Requests…
+              正在读取当前仓库的拉取请求…
             </div>
           ) : prListError ? (
-            <div className="error-banner" role="alert" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
-              <span>无法获取 PR 列表：{prListError}</span>
+            <div className="error-banner review-error-row" role="alert">
+              <span>无法获取拉取请求列表：{prListError}</span>
               <button type="button" className="secondary-btn-sm" onClick={() => void loadGhInfo()}>
                 重试
               </button>
             </div>
           ) : prList.length === 0 ? (
             <div className="review-pr-empty">
-              当前仓库暂无处于 Open 状态的 Pull Request
+              当前仓库暂无开放中的拉取请求
             </div>
           ) : (
             <>
               {prActionError && (
-                <div className="error-banner" role="alert" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
+                <div className="error-banner review-error-row" role="alert">
                   <span>{prActionError}</span>
                   <button type="button" className="secondary-btn-sm" aria-label="关闭错误提示" onClick={() => setPrActionError(null)}>
                     关闭
@@ -534,7 +505,7 @@ export const CodeReviewView: React.FC<CodeReviewViewProps> = ({
                         <span className="review-pr-number">#{pr.number}</span>
                         <strong>{pr.title}</strong>
                         {pr.is_draft && (
-                          <span className="tag-badge">Draft</span>
+                          <span className="tag-badge">草稿</span>
                         )}
                       </div>
                       <div className="review-pr-row-meta">
@@ -567,7 +538,7 @@ export const CodeReviewView: React.FC<CodeReviewViewProps> = ({
                         type="button"
                         className="primary-btn-sm"
                         disabled
-                        title="尚未接入选定账号与固定远程提交比较，不会回退到本地同名分支"
+                        title="未连接远端代码审查账号，无法审查此拉取请求"
                         onClick={() => void runPrAction(isCurrent => runPullRequestReview(pr, onStartReview, isCurrent))}
                       >
                         私人 PR 审查（未接入）
@@ -613,7 +584,7 @@ export const CodeReviewView: React.FC<CodeReviewViewProps> = ({
             </div>
 
             {prActionError && (
-              <div className="error-banner" role="alert" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
+              <div className="error-banner review-error-row" role="alert">
                 <span>{prActionError}</span>
                 <button type="button" className="secondary-btn-sm" aria-label="关闭错误提示" onClick={() => setPrActionError(null)}>
                   关闭
@@ -661,7 +632,7 @@ export const CodeReviewView: React.FC<CodeReviewViewProps> = ({
                 type="button"
                 className="primary-btn-sm"
                 disabled
-                title="尚未接入选定账号与固定远程提交比较，不会回退到本地同名分支"
+                title="未连接远端代码审查账号，无法审查此拉取请求"
                 onClick={() => void runPrAction(isCurrent => runPullRequestReview(selectedPr, onStartReview, isCurrent))}
               >
                 私人 PR 审查（未接入）
@@ -716,7 +687,7 @@ export const CodeReviewView: React.FC<CodeReviewViewProps> = ({
           </article>)}
         </section>
       ) : lastResult && (
-        <div className="review-last-result" style={{ marginTop: 16 }}>
+        <div className="review-last-result review-last-result-spaced">
           <div className="review-last-result-title">最近一次审查</div>
           <div className="review-last-result-body">{lastResult}</div>
         </div>

@@ -133,6 +133,20 @@ export function ImportSettings({
   const confirmDialogRef = React.useRef<HTMLDialogElement>(null);
   const cancelConfirmRef = React.useRef<HTMLButtonElement>(null);
   const importButtonRef = React.useRef<HTMLButtonElement>(null);
+  const autoDetectedCwdRef = React.useRef<string | null>(null);
+
+  React.useEffect(() => {
+    if (
+      state.phase === "idle" &&
+      !state.error &&
+      !state.uncertain &&
+      state.choices.length === 0 &&
+      autoDetectedCwdRef.current !== cwd
+    ) {
+      autoDetectedCwdRef.current = cwd;
+      void state.detect(cwd, true);
+    }
+  }, [cwd, state.phase, state.error, state.uncertain, state.choices.length]);
 
   const closeConfirm = (restoreFocus: boolean) => {
     setConfirmOpen(false);
@@ -175,10 +189,6 @@ export function ImportSettings({
 
   return (
     <div className="settings-scroll-container import-settings" aria-busy={busy}>
-      <div className="import-settings-top">
-        <p className="import-settings-overview">将其他 AI 应用的设置、项目和聊天导入 Codex</p>
-      </div>
-
       <section className="settings-general-group" aria-labelledby="import-detection-heading">
         <div className="import-section-header">
           <div className="import-section-heading">
@@ -186,30 +196,13 @@ export function ImportSettings({
             <p className="import-section-desc">
               {groups.length > 0
                 ? "检测到可添加到 Codex 的配置，选择后再执行导入。"
-                : "检测可导入的指令、设置、技能和聊天记录，选择后再执行导入。"}
+                : "导入前查看可用项目"}
             </p>
           </div>
-          <button
-            type="button"
-            className="secondary-btn"
-            disabled={busy}
-            onClick={() => void state.detect(cwd, true)}
-          >
-            {state.phase === "detecting" ? "正在检测…" : "检测可导入内容"}
-          </button>
         </div>
 
         <div className="settings-general-card">
-          {state.scope.cwd && (
-            <div className="settings-general-row">
-              <div className="settings-general-copy">
-                <span>检测工作区</span>
-                <p>{state.scope.cwd}</p>
-              </div>
-            </div>
-          )}
-
-          {state.phase === "detecting" && (
+          {(state.phase === "detecting" || (state.phase === "idle" && !state.choices.length && !state.error)) && (
             <div className="settings-general-row" role="status">
               <div className="import-row-leading">
                 <span className="import-status-icon"><SpinnerIcon /></span>
@@ -277,25 +270,13 @@ export function ImportSettings({
             </div>
           )}
 
-          {state.phase === "idle" && !state.choices.length && !state.error && (
+          {(state.phase === "choosing" || state.phase === "finished") && !state.choices.length && !state.error && (
             <div className="settings-general-row">
               <div className="import-row-leading">
                 <span className="import-status-icon"><ImportTrayIcon /></span>
                 <div className="settings-general-copy">
-                  <span>从其他 AI 应用导入</span>
-                  <p>支持 Claude Code 与 Cursor 的指令、配置、技能及兼容项目。</p>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {state.phase === "choosing" && !state.choices.length && (
-            <div className="settings-general-row">
-              <div className="import-row-leading">
-                <span className="import-status-icon"><ImportTrayIcon /></span>
-                <div className="settings-general-copy">
-                  <span>未找到可导入的设置</span>
-                  <p>未检测到可导入内容。</p>
+                  <span>{state.reports.length > 0 ? "未找到新项目" : "未找到可导入的设置"}</span>
+                  <p>支持 Claude Code 与 Cursor 的设置、技能、指令和兼容项目。</p>
                 </div>
               </div>
               <div className="settings-general-control">

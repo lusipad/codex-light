@@ -1,7 +1,8 @@
 .site-title-setting > input { max-width: 336px; }
 .site-title-setting > div { flex: 1; }
 .site-setting-save-error { color: var(--text-secondary); }
-.site-setting-save-error button, .site-environment-add { border: 1px solid var(--border-subtle); border-radius: 8px; padding: 6px 12px; background: var(--bg-primary); color: var(--text-primary); }
+.site-setting-save-error button, .site-environment-add { height: 30px; border: 1px solid var(--border-subtle); border-radius: 9999px; padding: 0 12px; background: var(--sites-control-bg, rgba(255, 255, 255, 0.05)); color: var(--text-primary); }
+.site-setting-save-error button:hover:not(:disabled), .site-environment-add:hover:not(:disabled) { background: var(--sites-control-hover, rgba(255, 255, 255, 0.1)); border-color: var(--border-default); }
 .site-environment-heading { display: flex; justify-content: space-between; align-items: center; gap: 16px; margin-bottom: 16px; }
 .site-environment-grid { display: grid; grid-template-columns: repeat(12,minmax(0,1fr)); align-items: center; gap: 8px; padding: 16px; }
 .site-environment-columns, .site-environment-edit-row { display: contents; }
@@ -11,13 +12,14 @@
 .site-environment-key, .site-environment-value { grid-column: span 5; }
 .site-environment-edit-row .site-environment-secret { display: flex; justify-content: center; }
 .site-environment-secret input { width: 16px; height: 16px; margin: 8px 0; }
-.site-environment-value button { min-height: 34px; border: 1px solid var(--border-subtle); border-radius: 8px; background: var(--bg-primary); color: var(--text-primary); }
+.site-environment-value button { min-height: 32px; border: 1px solid var(--border-subtle); border-radius: 8px; background: var(--sites-control-bg, rgba(255, 255, 255, 0.05)); color: var(--text-primary); }
 .site-environment-remove { display: flex; align-items: center; justify-content: center; min-height: 34px; border: 0; background: transparent; color: var(--text-secondary); }
 .site-environment-add { display: inline-flex; align-items: center; gap: 8px; flex-shrink: 0; }
-.site-environment-delete { position: fixed; inset: 50% auto auto 50%; transform: translate(-50%, -50%); margin: 0; width: 520px; max-width: 92vw; box-sizing: border-box; overflow: hidden; border: 0; border-radius: 20px; padding: 20px; color: var(--text-primary); background: rgb(65 65 65 / 90%); backdrop-filter: blur(24px); box-shadow: 0 0 0 .5px var(--border-default), var(--shadow-lg); }
-[data-theme="light"] .site-environment-delete { background: rgb(249 249 249 / 90%); }
-.site-environment-delete > h2 { margin: 0; }
-.site-environment-delete > p { margin: 12px 0 0; }
-.site-environment-delete::backdrop { background: #0008; }
-.site-environment-delete > div { display: flex; justify-content: flex-end; gap: 12px; margin-top: 20px; }
-.site-environment-delete button { padding: 6px 12px; border: 1px solid var(--border-subtle); border-radius: 8px; color: var(--text-primary); background: var(--bg-secondary); }
+.site-environment-delete { position: fixed; inset: 50% auto auto 50%; transform: translate(-50%, -50%); margin: 0; width: 520px; max-width: 92vw; box-sizing: border-box; overflow: hidden; border: 1px solid var(--border-default); border-radius: 16px; padding: 20px; color: var(--text-primary); background: #212121; box-shadow: var(--shadow-lg); }
+[data-theme="light"] .site-environment-delete { background: #ffffff; color: #1a1c1f; }
+.site-environment-delete > h2 { margin: 0; font-size: 16px; font-weight: 500; }
+.site-environment-delete > p { margin: 12px 0 0; color: var(--text-secondary); }
+.site-environment-delete::backdrop { background: rgba(0, 0, 0, 0.5); }
+.site-environment-delete > div { display: flex; justify-content: flex-end; gap: 10px; margin-top: 20px; }
+.site-environment-delete button { height: 32px; padding: 0 14px; border: 1px solid var(--border-subtle); border-radius: 9999px; color: var(--text-primary); background: var(--sites-control-bg, rgba(255, 255, 255, 0.06)); }
+[data-theme="light"] .site-environment-delete button { background: rgba(26, 28, 31, 0.05); color: #1a1c1f; }

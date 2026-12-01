@@ -6,7 +6,6 @@ import ts from "typescript";
 const source = fs.readFileSync(new URL("../src/components/TerminalDock.tsx", import.meta.url), "utf8");
 const ast = ts.createSourceFile("TerminalDock.tsx", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
 let tabHandler, actionsHandler, appearance, appearanceEffect, clearTerminal, closeTerminal, moveDock, startResize, resizeDock;
-const fontButtons={};
 const dragHandlers = {};
 function visit(node) {
   if (ts.isVariableDeclaration(node) && node.name.getText(ast)==="clearActiveTerminal") clearTerminal=node.initializer;
@@ -22,19 +21,10 @@ function visit(node) {
   if (ts.isFunctionDeclaration(node) && node.name?.text === "terminalAppearance") appearance = node;
   if (ts.isJsxOpeningElement(node)) {
     const text = node.getText(ast);
-    for (const [name,title] of [["decrease","缩小终端字号"],["increase","放大终端字号"]]) {
-      if (text.includes(`title="${title}"`)) {
-        const attrs=node.attributes.properties;
-        fontButtons[name]={
-          click:attrs.find(a=>ts.isJsxAttribute(a)&&a.name.text==="onClick")?.initializer.expression,
-          disabled:attrs.find(a=>ts.isJsxAttribute(a)&&a.name.text==="disabled")?.initializer.expression,
-        };
-      }
-    }
     const callback = node.attributes.properties.find(attribute => ts.isJsxAttribute(attribute) && attribute.name.text === "onKeyDown")?.initializer;
     if (callback && ts.isJsxExpression(callback)) {
       if (text.includes('role="tab"')) tabHandler = callback.expression;
-      if (text.includes('className="terminal-session-actions"')) actionsHandler = callback.expression;
+      if (text.includes('className="terminal-actions-menu"')) actionsHandler = callback.expression;
     }
   }
   ts.forEachChild(node, visit);
@@ -200,16 +190,8 @@ vm.runInNewContext(compile(clearTerminal),tabContext)();
 assert.equal(cleared,1);assert.equal(released,0,"TU05: clearing output keeps input classification listeners");
 vm.runInNewContext(compile(closeTerminal),tabContext)("a");
 assert.equal(released,1,"TU05: closing a tab releases input classification listeners");
-for (const initial of [8,10,12,20,24]) {
-  for (const direction of ["decrease","increase"]) {
-    const fontContext={fontSize:initial,setFontSize:update=>{fontContext.fontSize=update(fontContext.fontSize);}};
-    vm.runInNewContext(compile(fontButtons[direction].click),fontContext)();
-    const expected=direction==="decrease"?Math.max(8,initial-1):Math.min(24,initial+1);
-    assert.equal(fontContext.fontSize,expected,`TU03: ${direction} remains monotonic at ${initial}px`);
-    assert.ok(fontButtons[direction].disabled,"TU03: boundary has a disabled expression");
-    fontContext.fontSize=initial;
-    const disabled=vm.runInNewContext(compile(fontButtons[direction].disabled),fontContext);
-    assert.equal(disabled,direction==="decrease"?initial<=8:initial>=24);
-  }
-}
+assert.ok(
+  !source.includes('title="缩小终端字号"') && !source.includes('title="放大终端字号"'),
+  "TU03: invented A-/A+ terminal font buttons remain stripped; terminal font size follows --font-code-size appearance tokens"
+);
 console.log("PASS TU01–TU03 production callbacks: tab navigation/wrap/close, IME guard, disclosure Escape/focus and applied appearance tokens");

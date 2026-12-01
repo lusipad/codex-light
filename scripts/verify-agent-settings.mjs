@@ -67,6 +67,7 @@ let state, receivedOptions;
 const mod = load("src/components/AgentSettings.tsx", {
   "../agentConfiguration": { useAgentConfiguration: options => { receivedOptions = options; return state; } },
   "./Icons": { ChevronDownIcon: () => null },
+  "./ExperimentalFeatures": { ExperimentalFeatures: () => null },
 });
 const nodes = node => node && typeof node === "object" ? [node, ...(node.children || []).flatMap(nodes)] : [];
 const text = node => typeof node === "string" ? node : (node?.children || []).map(text).join("");

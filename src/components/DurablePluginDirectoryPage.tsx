@@ -65,7 +65,7 @@ export function DurablePluginDirectoryPage({ connectionIdentity, pluginId, onBac
   }, [scope, version, snapshot]);
 
   const detail = snapshot?.detail, summary = detail?.summary;
-  const disabledReason = !summary?.installed ? "此入口暂不支持安装插件。" : summary.availability === "DISABLED_BY_ADMIN" ? "插件已被管理员禁用。"
+  const disabledReason = !summary?.installed ? "云端插件安装服务暂不可用" : summary.availability === "DISABLED_BY_ADMIN" ? "插件已被管理员禁用。"
     : !summary.enabled ? "插件已禁用，请在设置中管理。" : summary.remotePolicyKnown !== true ? "无法确认插件可用性，请重新读取。"
       : !onTryPlugin ? "当前入口暂不支持将插件添加到草稿。" : undefined;
   const activate = async (text: string, index: number): Promise<boolean> => {
@@ -81,13 +81,15 @@ export function DurablePluginDirectoryPage({ connectionIdentity, pluginId, onBac
       if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
       event.preventDefault(); if (active()) onBack();
     }}>插件</a>
-    {!visible || visible.loading ? <p role="status">正在加载…</p> : visible.error || !detail ? <div role="alert">
-      <p>无法加载插件</p><button type="button" className="secondary-btn-sm" onClick={reload}>重试</button>
+    {!visible || visible.loading ? <p role="status" className="pm-durable-state">正在加载…</p> : visible.error || !detail ? <div role="alert" className="pm-durable-state pm-durable-error">
+      <p className="pm-durable-error-title">插件加载失败</p>
+      <p className="pm-durable-error-desc">无法加载插件详情，请重试。</p>
+      <button type="button" className="secondary-btn-sm pm-detail-pill-btn" onClick={reload}>重试</button>
     </div> : <PluginDirectoryDetail key={JSON.stringify([scope, version, snapshot?.identity])} detail={detail}
       promptDisabledReason={disabledReason} onActivatePrompt={activate}
-      actions={summary!.installed ? onManage && <button type="button" className="secondary-btn-sm"
+      actions={summary!.installed ? onManage && <button type="button" className="secondary-btn-sm pm-detail-pill-btn"
         onClick={() => { if (ready()) onManage(pluginId); }}>管理</button>
-        : <button type="button" className="primary-btn-sm" disabled title="此入口暂不支持安装插件。">安装</button>}
+        : <button type="button" className="primary-btn-sm pm-detail-pill-btn" disabled title="云端插件安装服务暂不可用">安装插件</button>}
       included={<PluginDirectoryIncluded detail={detail} installedSkills={null}
         connectionIdentity={JSON.stringify([scope, version, snapshot?.identity])} workspaceRoot="" />} />}
   </section>;

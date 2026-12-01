@@ -1,0 +1,313 @@
+/* 26.1120 flat settings canvas + 1px hairlines for S19 Computer Use & S21 Browser Use */
+.cc-settings {
+  display: flex;
+  flex-direction: column;
+  gap: var(--settings-section-gap, 40px);
+  min-width: 0;
+  background: transparent;
+}
+
+.cc-section {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  min-width: 0;
+  background: transparent;
+}
+
+.cc-section-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 46px;
+  padding: 0 0 6px;
+  border-bottom: 1px solid var(--settings-divider, var(--border-subtle));
+  box-sizing: border-box;
+}
+
+.cc-section-heading {
+  margin: 0;
+  color: var(--settings-text-primary, var(--text-primary));
+  font-size: calc(14px * var(--font-ui-scale, 1));
+  font-weight: 500;
+  line-height: 21px;
+}
+
+.cc-section-standalone {
+  border-top: 0;
+  border-bottom: 1px solid var(--settings-divider, var(--border-subtle));
+}
+
+.cc-section-standalone > .cc-row:last-child {
+  border-bottom: 0;
+}
+
+.cc-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  min-height: 69px;
+  padding: var(--settings-row-padding-y, 14px) 0;
+  border-bottom: 1px solid var(--settings-divider, var(--border-subtle));
+  background: transparent;
+  box-sizing: border-box;
+  min-width: 0;
+}
+
+.cc-row:last-child {
+  border-bottom: 0;
+}
+
+.cc-empty-row {
+  min-height: 52px;
+  color: var(--settings-muted-text, var(--text-secondary));
+  font-size: calc(13px * var(--font-ui-scale, 1));
+  line-height: 18px;
+}
+
+.cc-row-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.cc-row-label {
+  color: var(--settings-text-primary, var(--text-primary));
+  font-size: calc(14px * var(--font-ui-scale, 1));
+  font-weight: 500;
+  line-height: 20px;
+  overflow-wrap: anywhere;
+}
+
+.cc-row-desc {
+  margin: 0;
+  color: var(--settings-muted-text, var(--text-secondary));
+  font-size: calc(13px * var(--font-ui-scale, 1));
+  font-weight: 400;
+  line-height: 18px;
+  overflow-wrap: anywhere;
+}
+
+.cc-row-status {
+  margin: 4px 0 0;
+  color: var(--settings-subtitle-color, var(--text-secondary));
+  font-size: calc(12.5px * var(--font-ui-scale, 1));
+  line-height: 18px;
+}
+
+.cc-inline-error {
+  margin: 6px 0 0;
+  color: var(--accent-red, #ef4444);
+  font-size: calc(13px * var(--font-ui-scale, 1));
+  line-height: 18px;
+}
+
+.cc-row-control {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-shrink: 0;
+  max-width: 100%;
+}
+
+/* Pill / outline control button matching 26.1120 */
+.cc-action-btn,
+.cc-pill-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: var(--settings-control-height, 28px);
+  min-height: var(--settings-control-height, 28px);
+  padding: 0 12px;
+  border-radius: var(--settings-control-radius, 10px);
+  font: inherit;
+  font-size: calc(13px * var(--font-ui-scale, 1));
+  font-weight: 430;
+  line-height: 18px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+.cc-action-btn {
+  border: 1px solid var(--settings-control-border, var(--settings-divider, var(--border-default)));
+  background: var(--settings-control-bg, transparent);
+  color: var(--settings-text-primary, var(--text-primary));
+}
+
+.cc-action-btn:hover:not(:disabled) {
+  background: var(--settings-control-hover-bg, var(--bg-hover));
+}
+
+.cc-pill-btn {
+  border: 1px solid transparent;
+  background: var(--settings-pill-btn-bg, var(--bg-pill));
+  color: var(--settings-text-primary, var(--text-primary));
+}
+
+.cc-pill-btn:hover:not(:disabled) {
+  background: var(--settings-pill-btn-hover-bg, var(--bg-pill-hover));
+}
+
+/* Select trigger matching GeneralPreferenceSelect */
+.cc-select-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  height: var(--settings-control-height, 28px);
+  min-height: var(--settings-control-height, 28px);
+  max-width: 100%;
+  box-sizing: border-box;
+  padding: 0 12px;
+  border: 1px solid var(--settings-control-border, var(--settings-divider, var(--border-default)));
+  border-radius: var(--settings-control-radius, 10px);
+  background: var(--settings-control-bg, transparent);
+  color: var(--settings-text-primary, var(--text-primary));
+  font: inherit;
+  font-size: calc(13px * var(--font-ui-scale, 1));
+  font-weight: 430;
+  line-height: 18px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.cc-select-trigger > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cc-select-trigger > svg {
+  flex-shrink: 0;
+  color: var(--settings-muted-text, var(--text-tertiary));
+}
+
+/* Disclosure / chevron button for unimplemented sub-pages */
+.cc-disclosure-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-width: var(--settings-control-height, 28px);
+  height: var(--settings-control-height, 28px);
+  padding: 0 6px;
+  border: 1px solid transparent;
+  border-radius: var(--settings-control-radius, 10px);
+  background: transparent;
+  color: var(--settings-muted-text, var(--text-secondary));
+  font: inherit;
+  font-size: calc(13px * var(--font-ui-scale, 1));
+  font-weight: 430;
+  line-height: 18px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.cc-action-btn:disabled,
+.cc-pill-btn:disabled,
+.cc-select-trigger:disabled,
+.cc-disclosure-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.cc-action-btn:focus-visible,
+.cc-pill-btn:focus-visible,
+.cc-select-trigger:focus-visible,
+.cc-disclosure-btn:focus-visible,
+.cc-switch:focus-visible {
+  outline: 2px solid var(--border-focus, var(--settings-switch-checked, #0285ff));
+  outline-offset: 2px;
+}
+
+/* Unified 32x20px switch matching SettingsView.css */
+.cc-switch {
+  appearance: none;
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 var(--settings-switch-width, 32px);
+  width: var(--settings-switch-width, 32px);
+  height: var(--settings-switch-height, 20px);
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 9999px;
+  background: var(--settings-switch-bg, rgba(255, 255, 255, 0.22));
+  cursor: pointer;
+  transition: background-color 150ms ease-out;
+}
+
+.cc-switch::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: var(--settings-switch-thumb, 16px);
+  height: var(--settings-switch-thumb, 16px);
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.18);
+  transition: transform 150ms ease-out;
+}
+
+.cc-switch[aria-checked="true"] {
+  background: var(--settings-switch-checked, var(--accent-blue, #0285ff));
+}
+
+.cc-switch[aria-checked="true"]::after {
+  transform: translateX(12px);
+}
+
+.cc-switch:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* Confirm dialog overrides aligned to --settings-canvas-bg */
+.cc-confirm-dialog {
+  margin: auto;
+  background: var(--settings-canvas-bg, var(--bg-primary, #181818));
+  border: 1px solid var(--settings-control-border, var(--settings-divider, var(--border-default)));
+  color: var(--settings-text-primary, var(--text-primary));
+}
+
+.cc-confirm-dialog::backdrop {
+  background: rgba(0, 0, 0, 0.45);
+}
+
+.cc-confirm-dialog h4 {
+  color: var(--settings-text-primary, var(--text-primary));
+}
+
+.cc-confirm-dialog p {
+  color: var(--settings-muted-text, var(--text-secondary));
+}
+
+.cc-confirm-danger {
+  background: var(--accent-red, #ef4444);
+  color: #ffffff;
+}
+
+.cc-confirm-danger:hover:not(:disabled) {
+  filter: brightness(0.94);
+}
+
+@media (max-width: 560px) {
+  .cc-row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+  }
+
+  .cc-row-control {
+    justify-content: flex-start;
+  }
+}

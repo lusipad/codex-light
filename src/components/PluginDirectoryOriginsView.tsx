@@ -109,7 +109,7 @@ export function PluginDirectoryOriginsView({ tab, onTabChange, contextKey, enabl
     ...(!personalKnownEmpty || tab === "personal" ? [{ id: "personal" as const, title: "个人" }] : [])];
   const selected = tabs.some(item => item.id === tab) ? tab : "openai";
   function keyDown(event: KeyboardEvent<HTMLDivElement>) {
-    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || !["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+    if (event.nativeEvent?.isComposing || event.keyCode === 229 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || !["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
     const elements = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
     const index = elements.indexOf(event.target as HTMLButtonElement);
     if (index < 0) return;

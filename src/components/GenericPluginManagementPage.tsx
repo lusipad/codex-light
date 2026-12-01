@@ -43,7 +43,7 @@ export function GenericPluginManagementPage({ connectionIdentity, snapshot, acti
   const guardAction = (event: React.SyntheticEvent) => {
     if (!current()) { event.preventDefault(); event.stopPropagation(); }
   };
-  if (snapshot.kind !== "generic" || !detail) return <div role="alert">无法加载插件设置</div>;
+  if (snapshot.kind !== "generic" || !detail) return <div role="alert" className="gpm-error">无法加载插件设置</div>;
   return <PluginManagementDetail detail={detail} identity={identity}
     onBack={() => { if (current()) onBack(); }}
     onViewDetails={onViewDetails ? () => { if (current()) onViewDetails(); } : undefined}
@@ -59,6 +59,7 @@ export function GenericPluginManagementPage({ connectionIdentity, snapshot, acti
         const logo = { id: entry.id ?? entry.template?.templateId ?? String(index), source: { type: "remote" as const },
           interface: { logoUrl: connector?.logo_url ?? entry.template?.logoUrl, logoUrlDark: connector?.logo_url_dark ?? entry.template?.logoUrlDark } };
         return <button type="button" className="gpm-row" key={entry.id ?? entry.template?.templateId ?? index} disabled={entry.id === null}
+          title={entry.id === null ? "尚未为你的工作空间配置此应用" : undefined}
           onClick={() => { if (entry.id !== null && current()) onOpenApp(entry.id); }}>
           {/* Known-app vectors and hosted logo transport remain separate parity gaps. */}
           <PluginLogo plugin={logo} className="gpm-app-logo" />

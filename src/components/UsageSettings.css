@@ -5,24 +5,11 @@
   font-size: calc(14px * var(--font-ui-scale, 1));
 }
 
-.usage-settings-top {
-  display: flex;
+.usage-billing-actions {
+  display: inline-flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  flex-wrap: wrap;
-  margin-top: -29px;
-  margin-bottom: -7px;
-}
-
-.usage-settings-overview {
-  margin: 0;
-  color: var(--settings-subtitle-color, var(--text-secondary));
-  font-size: calc(14px * var(--font-ui-scale, 1));
-  font-weight: 430;
-  line-height: 24px;
-  min-width: 0;
-  overflow-wrap: anywhere;
+  gap: 8px;
+  flex-shrink: 0;
 }
 
 .usage-refresh-btn,

@@ -63,7 +63,7 @@
   padding: 4px;
   border: 1px solid var(--settings-control-border, var(--border-default));
   border-radius: 12px;
-  background: var(--bg-primary);
+  background: var(--settings-canvas-bg, var(--bg-primary));
   box-shadow: var(--shadow-lg, 0 8px 24px #0003);
 }
 

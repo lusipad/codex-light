@@ -36,7 +36,14 @@ export function createEnvironmentHarness() {
   const client = load("src/localEnvironments.ts", { "./bridge": { tauriInvoke: invoke } });
   const actions = load("src/environmentActions.ts", { "./bridge": { tauriInvoke: invoke } });
   const navigation = load("src/navigationContinuation.ts", {});
-  const { LocalEnvironmentSettings } = load("src/components/LocalEnvironmentSettings.tsx", { "../navigationContinuation": navigation, "../environmentActions": actions, "../localEnvironments": client, "../bridge": { tauriInvoke: invoke } });
+  const GeneralPreferenceSelect = props => react.createElement("general-preference-select", { ...props, "aria-label": props.label });
+  const { LocalEnvironmentSettings } = load("src/components/LocalEnvironmentSettings.tsx", {
+    "../navigationContinuation": navigation,
+    "../environmentActions": actions,
+    "../localEnvironments": client,
+    "../bridge": { tauriInvoke: invoke },
+    "./GeneralPreferenceSelect": { GeneralPreferenceSelect },
+  });
   const nodes = node => node && typeof node === "object" ? [node, ...(node.children || []).flatMap(nodes)] : [];
   const text = node => typeof node === "string" || typeof node === "number" ? String(node) : (node?.children || []).map(text).join("");
   const modal = { open: false, showModal() { this.open = true; }, close() { this.open = false; } };
@@ -46,10 +53,10 @@ export function createEnvironmentHarness() {
     async tick() { for (let index = 0; index < 45; index++) await Promise.resolve(); render(); },
     button(label) { const node = nodes(tree).find(node => node.type === "button" && (text(node).trim() === label || node.props["aria-label"] === label)); assert.ok(node, `button ${label}`); return node; },
     segment(groupLabel, optionLabel) { const group = nodes(tree).find(node => node.props.role === "group" && node.props["aria-label"] === groupLabel); assert.ok(group, `segment group ${groupLabel}`); const btn = nodes(group).find(node => node.type === "button" && text(node).trim() === optionLabel); assert.ok(btn, `segment ${groupLabel} -> ${optionLabel}`); return btn; },
-    input(label) { const node = nodes(tree).find(node => node.props["aria-label"] === label); assert.ok(node, `input ${label}`); return node; },
+    input(label) { const node = nodes(tree).find(node => node.props["aria-label"] === label || (node.type === GeneralPreferenceSelect && node.props.label === label)); assert.ok(node, `input ${label}`); return node; },
     project(cwd) { const node = nodes(tree).find(node => node.props["data-project-open"] === cwd); assert.ok(node, `project ${cwd}`); return node; },
     open(configPath) { const node = nodes(tree).find(node => node.props["data-environment-open"] === configPath); assert.ok(node, `environment ${configPath}`); node.props.onClick(); render(); },
-    change(label, value) { this.input(label).props.onChange({ target: { value } }); render(); },
+    change(label, value) { const target = this.input(label); target.props.onChange(target.type === GeneralPreferenceSelect ? value : { target: { value } }); render(); },
     setHandler(value) { handler = value; }, unmount() { effects.forEach(effect => effect?.cleanup?.()); },
   };
 }
@@ -65,7 +72,7 @@ export async function verifyLocalEnvironmentsUI() {
   const h = createEnvironmentHarness(); h.render(); await h.tick();
   assert.equal(h.nodes(h.tree).filter(node => node.props["data-project-open"]).length, 2, "same project names retain distinct registered path identities");
   assert.ok(!h.nodes(h.tree).some(node => node.props["aria-label"] === "环境 TOML"));
-  assert.match(h.text(h.tree), /本地环境用于指导 ChatGPT 如何为项目设置工作树/);
+  assert.match(fs.readFileSync("src/components/SettingsView.tsx", "utf8"), /本地环境用于指导 ChatGPT 如何为项目设置工作树/);
   h.project("C:/one").props.onClick(); h.render(); assert.equal(h.project("C:/one").props["aria-expanded"], false);
   h.project("C:/one").props.onClick(); h.render(); assert.equal(h.project("C:/one").props["aria-expanded"], true);
   h.open(h.first.path); await h.tick(); h.button("编辑").props.onClick(); h.render();

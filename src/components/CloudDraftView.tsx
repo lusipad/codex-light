@@ -381,9 +381,9 @@ export function CloudDraftView({ session, persisted, title, backToHome, onBack, 
   return <div className="cloud-draft-view" data-chat-host="durable">
     <section className="cloud-draft-chat" aria-label="云端会话">
       <header className="cloud-draft-heading">
-        <button type="button" className="back-to-app-pill" disabled={editing} onClick={onBack}>{backToHome ? "← 返回" : "← 返回环境"}</button>
+        <button type="button" className="back-to-app-pill" disabled={editing} title={editing ? "请先保存或取消草稿编辑" : undefined} onClick={onBack}>{backToHome ? "← 返回" : "← 返回环境"}</button>
         <h1>{title ?? `${session.binding.conversation ? "云端聊天" : session.setup ? "设置" : "编辑"} ${session.binding.name}`}</h1>
-        <button type="button" className="back-to-app-pill" ref={panelButton} disabled={editing} aria-expanded={panelOpen} aria-controls="cloud-draft-environment" onClick={() => setPanelOpen(value => !value)}>环境</button>
+        <button type="button" className="back-to-app-pill" ref={panelButton} disabled={editing} title={editing ? "请先保存或取消草稿编辑" : undefined} aria-expanded={panelOpen} aria-controls="cloud-draft-environment" onClick={() => setPanelOpen(value => !value)}>环境</button>
       </header>
       <div className="timeline-scroll-pane cloud-draft-timeline">
         <div className="timeline-content-wrapper">
@@ -415,9 +415,9 @@ export function CloudDraftView({ session, persisted, title, backToHome, onBack, 
         <CloudEnvironmentReply session={session} history={history} scope={scope} revision={applyWake} refreshHistory={refreshHistory} disabled={publicationLocked} />}
     </section>
     {panelOpen && <aside id="cloud-draft-environment" className="cloud-draft-environment" aria-labelledby="cloud-draft-environment-heading" onKeyDown={event => {
-      if (event.key === "Escape" && !event.nativeEvent.isComposing) { event.stopPropagation(); if (!editing) setPanelOpen(false); }
+      if (event.key === "Escape" && !event.nativeEvent?.isComposing && event.keyCode !== 229) { event.stopPropagation(); if (!editing) setPanelOpen(false); }
     }}>
-      <header className="cloud-draft-heading"><h2 id="cloud-draft-environment-heading" tabIndex={-1} ref={panelHeading}>环境</h2><button type="button" className="window-chrome-icon-btn" aria-label="关闭环境侧栏" disabled={editing} onClick={() => setPanelOpen(false)}><X size={16} aria-hidden="true" /></button></header>
+      <header className="cloud-draft-heading"><h2 id="cloud-draft-environment-heading" tabIndex={-1} ref={panelHeading}>环境</h2><button type="button" className="window-chrome-icon-btn" aria-label="关闭环境侧栏" disabled={editing} title={editing ? "请先保存或取消草稿编辑" : undefined} onClick={() => setPanelOpen(false)}><X size={16} aria-hidden="true" /></button></header>
       <div className="cloud-draft-fields">
         {scopeError ? <p role="alert">{scopeError}</p> : detailError ? <div role="alert">{detailError} <button type="button" onClick={() => setPanelAttempt(value => value + 1)}>重试</button></div> : detail ? <>
           {!editing && <><h3 className="cloud-draft-environment-name">{detail.name}</h3>{environmentFields}</>}
@@ -440,7 +440,7 @@ export function CloudDraftView({ session, persisted, title, backToHome, onBack, 
                   else { setEditor({ ...editor, metadata: { ...editor.metadata, name: nameBeforeEdit } }); setNameBeforeEdit(null); nameTrigger.current?.focus(); }
                 }}>{nameBeforeEdit === null ? <Pencil size={14} /> : <X size={14} />}</button>
             </div>
-            <label>Description<textarea className="cloud-draft-description" rows={2} placeholder="Describe when to use this environment" value={editor.metadata.description} readOnly={editLocked} onChange={event => {
+            <label>描述<textarea className="cloud-draft-description" rows={2} placeholder="描述此环境的适用场景" value={editor.metadata.description} readOnly={editLocked} onChange={event => {
               if (Array.from(event.target.value).length <= 512) setEditor({ ...editor, metadata: { ...editor.metadata, description: event.target.value } });
             }} /></label>
             {scope && <CloudDraftRepositories original={originalRepositories} selection={editor.repositories ?? originalRepositories}
@@ -463,9 +463,9 @@ export function CloudDraftView({ session, persisted, title, backToHome, onBack, 
             {saveError && <p role="alert">{saveError}</p>}
             <footer className="cloud-envs-footer">
               <button type="button" disabled={saveBusy} onClick={() => { setDetail(null); setEditor(null); setNameBeforeEdit(null); setSaveError(null); setSaveNotice(null); }}>取消</button>
-              {checkRequired ? <button key="check" type="button" disabled={saveBusy} onClick={event => { event.preventDefault(); void runSave(true); }}>核对服务端草稿</button> : <button key="save" type="submit" disabled={!dirty || saveBusy}>{saveBusy ? "正在保存…" : "保存草稿"}</button>}
+              {checkRequired ? <button key="check" type="button" disabled={saveBusy} onClick={event => { event.preventDefault(); void runSave(true); }}>核对服务端草稿</button> : <button key="save" type="submit" disabled={!dirty || saveBusy} title={!dirty ? "尚未做出需要保存的更改" : undefined}>{saveBusy ? "正在保存…" : "保存草稿"}</button>}
             </footer>
-          </form> : session.binding.draftId && detail.draft && <button type="button" className="back-to-app-pill" disabled={publicationLocked} onClick={() => {
+          </form> : session.binding.draftId && detail.draft && <button type="button" className="back-to-app-pill" disabled={publicationLocked} title={publicationLocked ? "环境发布流程进行中或已完成，暂不可编辑草稿" : undefined} onClick={() => {
             if (!detail.draft) return;
             panelRequest.current?.abort();
             setCheckRequired(null); setSaveError(null); setSaveNotice(null); setNameBeforeEdit(null); setCanManage(false);

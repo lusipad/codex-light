@@ -296,9 +296,8 @@ export function GitSettings({ state }: { state: GitPreferencesState }) {
 
   return (
     <div className="settings-scroll-container git-settings">
-      <div className="git-settings-top">
-        <p className="git-settings-overview">选择应用与你的 Git 代码仓库的交互方式</p>
-        {state.error && (
+      {state.error && (
+        <div className="git-settings-top">
           <div role="alert" className="error-banner git-settings-error-banner">
             <span>{state.error}</span>
             <button
@@ -321,8 +320,8 @@ export function GitSettings({ state }: { state: GitPreferencesState }) {
               重新读取
             </button>
           </div>
-        )}
-      </div>
+        </div>
+      )}
 
       <div className="settings-general-card git-settings-card" role="group" aria-label="Git">
         <div className="settings-general-row">

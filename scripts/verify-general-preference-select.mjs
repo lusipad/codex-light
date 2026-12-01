@@ -156,21 +156,12 @@ console.log('PASS portal menu: composing keys ignored, measured viewport positio
   assert.equal(controls[1].props.placeholder, '无可用 Shell');
   assert.equal(controls[1].props.options.length, 2);
   assert.equal(controls.every(control => control.props.disabled), true, 'loading disables service changes');
-  const changes = [];
   cursor = 0;
-  const off = flatten(module.exports.GeneralOpenPreferences({ bottomPanelLauncher: {
-    visible: false, busy: false, save: value => changes.push(value),
-  } }));
-  const toggle = off.find(node => node.props.role === 'switch');
-  assert.equal(toggle.props.checked, false);
-  assert.ok(!off.some(node => node.props.className === 'terminal-location-options'));
-  toggle.props.onChange({ target: { checked: true } });
-  assert.deepEqual(changes, [true]);
-  cursor = 0;
-  const on = flatten(module.exports.GeneralOpenPreferences({ bottomPanelLauncher: { visible: true, busy: false } }));
-  assert.ok(on.some(node => node.props.className === 'terminal-location-options'));
-  assert.equal(on.filter(node => node.props.className === 'settings-general-row').length, 4);
-  assert.equal(on.filter(node => node.props.className === 'settings-general-control').length, 4);
+  const officialOnly = flatten(module.exports.GeneralOpenPreferences({ bottomPanelLauncher: { visible: true, busy: false } }));
+  assert.equal(officialOnly.some(node => node.props.id === 'bottom-panel-launcher'), false, 'strips legacy bottom-panel-launcher row');
+  assert.equal(officialOnly.some(node => node.props.className === 'terminal-location-options'), false, 'strips legacy default-terminal-location row');
+  assert.equal(officialOnly.filter(node => node.props.className === 'settings-general-row').length, 2);
+  assert.equal(officialOnly.filter(node => node.props.className === 'settings-general-control').length, 2);
 }
 console.log('PASS general production consumer: service options, confirmed values, loading lock, custom menu replacing native selects');
 {

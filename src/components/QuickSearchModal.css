@@ -1,0 +1,224 @@
+/* Official 26.1120.6357.0 Command Menu / Quick Search (.command-menu-dialog)
+ * Scoped under .quick-search-backdrop to override legacy styles.css rules cleanly
+ * without modifying styles.css in Wave 1.
+ */
+
+body .quick-search-backdrop {
+  background: rgba(0, 0, 0, 0.22);
+}
+
+[data-theme="dark"] .quick-search-backdrop {
+  background: rgba(0, 0, 0, 0.42);
+}
+
+.quick-search-backdrop .quick-search-dialog {
+  width: min(520px, 92vw);
+  max-width: 92vw;
+  border-radius: 16px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: #212121;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+  color: var(--text-primary);
+}
+
+[data-theme="light"] .quick-search-backdrop .quick-search-dialog {
+  border-color: rgba(26, 28, 31, 0.1);
+  background: #ffffff;
+  box-shadow: 0 20px 48px rgba(0, 0, 0, 0.14), 0 4px 12px rgba(0, 0, 0, 0.06);
+}
+
+.quick-search-backdrop .quick-search-input-wrap {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+  background: transparent;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+[data-theme="light"] .quick-search-backdrop .quick-search-input-wrap {
+  border-bottom-color: rgba(26, 28, 31, 0.08);
+}
+
+.quick-search-backdrop .quick-search-icon {
+  flex: 0 0 auto;
+  color: var(--text-tertiary);
+}
+
+.quick-search-backdrop .quick-search-input {
+  flex: 1;
+  min-width: 0;
+  background: transparent;
+  border: 0;
+  outline: none;
+  color: var(--text-primary);
+  font-size: calc(14px * var(--font-ui-scale, 1));
+  line-height: 1.4;
+}
+
+.quick-search-backdrop .quick-search-input::placeholder {
+  color: var(--text-tertiary);
+}
+
+.quick-search-backdrop .quick-search-clear-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 9999px;
+  background: transparent;
+  color: var(--text-tertiary);
+  cursor: pointer;
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+
+.quick-search-backdrop .quick-search-clear-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.quick-search-backdrop .quick-search-results {
+  max-height: 300px;
+  overflow-y: auto;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.quick-search-backdrop .quick-search-section-header {
+  font-size: calc(11px * var(--font-ui-scale, 1));
+  font-weight: 500;
+  color: var(--text-tertiary);
+  padding: 8px 10px 4px;
+}
+
+.quick-search-backdrop .quick-search-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 36px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  cursor: pointer;
+  transition: background-color 0.1s ease;
+}
+
+.quick-search-backdrop .quick-search-row:hover:not(.disabled),
+.quick-search-backdrop .quick-search-row.active:not(.disabled) {
+  background: var(--bg-hover);
+}
+
+.quick-search-backdrop .quick-search-row.disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
+/* Official neutral 16px icons without blue square box */
+.quick-search-backdrop .quick-search-row-icon {
+  width: 18px;
+  height: 18px;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.quick-search-backdrop .quick-search-row.active .quick-search-row-icon {
+  color: var(--text-primary);
+}
+
+.quick-search-backdrop .quick-search-row-title {
+  font-size: var(--text-sm);
+  font-weight: 450;
+  color: var(--text-primary);
+}
+
+.quick-search-backdrop .quick-search-row-subtitle {
+  font-size: calc(11.5px * var(--font-ui-scale, 1));
+  color: var(--text-tertiary);
+  font-family: inherit;
+}
+
+.quick-search-backdrop .quick-search-kbd {
+  font-family: var(--font-mono);
+  font-size: calc(11.5px * var(--font-ui-scale, 1));
+  background: transparent;
+  border: 0;
+  border-radius: 4px;
+  padding: 0 2px;
+  color: var(--text-tertiary);
+  white-space: nowrap;
+}
+
+.quick-search-backdrop .quick-search-right-label {
+  font-size: calc(11.5px * var(--font-ui-scale, 1));
+  color: var(--text-tertiary);
+}
+
+.quick-search-backdrop .quick-search-footer-tabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 8px 10px;
+  background: transparent;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+[data-theme="light"] .quick-search-backdrop .quick-search-footer-tabs {
+  border-top-color: rgba(26, 28, 31, 0.08);
+}
+
+.quick-search-backdrop .quick-search-footer-tab {
+  border: 0;
+  border-radius: 9999px;
+  padding: 4px 11px;
+  font: inherit;
+  font-size: calc(12px * var(--font-ui-scale, 1));
+  font-weight: 450;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+
+.quick-search-backdrop .quick-search-footer-tab:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.quick-search-backdrop .quick-search-footer-tab.active {
+  background: rgba(255, 255, 255, 0.1);
+  color: var(--text-primary);
+  font-weight: 500;
+}
+
+[data-theme="light"] .quick-search-backdrop .quick-search-footer-tab.active {
+  background: rgba(26, 28, 31, 0.08);
+}
+
+.quick-search-backdrop .quick-search-scope-menu {
+  background: #282828;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 12px;
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.4);
+}
+
+[data-theme="light"] .quick-search-backdrop .quick-search-scope-menu {
+  background: #ffffff;
+  border-color: rgba(26, 28, 31, 0.1);
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.12);
+}
+
+.quick-search-backdrop .quick-search-empty-hint {
+  padding: 24px 12px;
+  text-align: center;
+  font-size: var(--text-sm);
+  color: var(--text-tertiary);
+}

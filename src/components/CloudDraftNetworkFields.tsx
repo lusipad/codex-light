@@ -45,16 +45,17 @@ export function CloudDraftNetworkFields({ network, disabled, onChange }: {
   const error = candidate && "error" in candidate ? candidate.error : null;
   return <section className="cloud-draft-network">
     <h3>互联网访问</h3>
-    <label><input type="checkbox" role="switch" checked={all} disabled={disabled} onChange={event => {
+    <label><input type="checkbox" role="switch" checked={all} disabled={disabled} title={disabled ? "当前状态暂不可修改互联网访问设置" : undefined} onChange={event => {
       if (event.target.checked) onChange({ ...network, type: "unrestricted" });
       else setRestricted(network.packageManagers, network.hosts);
     }} />允许 Codex 访问互联网</label>
-    <label><input type="checkbox" role="switch" checked={network.packageManagers} disabled={disabled || all}
-      onChange={event => setRestricted(event.target.checked, network.hosts)} />Enable package manager domains</label>
+    <label><input type="checkbox" role="switch" checked={network.packageManagers} disabled={disabled || all} title={all ? "已允许访问全部互联网地址" : disabled ? "当前状态暂不可修改此设置" : undefined}
+      onChange={event => setRestricted(event.target.checked, network.hosts)} />启用包管理器域名</label>
     <div className="cloud-draft-domain-row">
       <span>额外允许的域名</span>
       <span>{network.hosts.length ? `${network.hosts.length} 个域名 · ${network.hosts[0]}` : "无其他域名"}</span>
       <button ref={trigger} type="button" className="window-chrome-icon-btn" disabled={disabled || all}
+        title={all ? "已允许访问全部互联网地址" : disabled ? "当前状态暂不可编辑允许的域名" : undefined}
         aria-label={`编辑额外允许的域名（${network.hosts.length} 个域名）`}
         onClick={() => { setInput(""); setValidate(false); setDomains([...network.hosts]); }}><Pencil size={14} aria-hidden="true" /></button>
     </div>
@@ -69,7 +70,7 @@ export function CloudDraftNetworkFields({ network, disabled, onChange }: {
       onCancel={event => { event.preventDefault(); event.stopPropagation(); if (!composing.current) setDomains(null); }}
       onKeyDown={event => {
         event.stopPropagation();
-        if (event.key === "Escape" && (composing.current || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229)) event.preventDefault();
+        if (event.key === "Escape" && (composing.current || event.nativeEvent?.isComposing || event.keyCode === 229 || event.nativeEvent?.keyCode === 229)) event.preventDefault();
       }}>
       <div>
         <h3 id="cloud-draft-domain-heading">额外允许的域名</h3>
@@ -101,7 +102,7 @@ export function CloudDraftNetworkFields({ network, disabled, onChange }: {
           || (input.trim() ? "保存前，请按 Enter 键添加此域名" : "按 Enter 键添加，或粘贴以逗号或换行符分隔的列表")}</p>
         <footer className="cloud-envs-footer">
           <button type="button" onClick={() => setDomains(null)}>取消</button>
-          <button type="button" disabled={!!input.trim()} onClick={() => { setRestricted(network.packageManagers, domains); setDomains(null); }}>保存</button>
+          <button type="button" disabled={!!input.trim()} title={input.trim() ? "保存前，请按 Enter 键添加此域名" : undefined} onClick={() => { setRestricted(network.packageManagers, domains); setDomains(null); }}>保存</button>
         </footer>
       </div>
     </dialog>}

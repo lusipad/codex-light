@@ -1,24 +1,27 @@
-/* 26.1120 Settings Shell Design System: pure-white canvas + 1px horizontal dividers */
+/* 26.1120.6357.0 Settings Shell Design System: exact Dark (#151515/#181818/#2b2b2b) & Light (#ffffff/#ededed) + 1px hairlines */
 .settings-center-shell {
-  --settings-canvas-bg: var(--bg-primary, #212121);
-  --settings-sidebar-bg: var(--bg-primary, #212121);
-  --settings-sidebar-border: rgba(255, 255, 255, 0.08);
-  --settings-divider: rgba(255, 255, 255, 0.1);
-  --settings-text-primary: var(--text-primary, #ffffff);
+  --settings-canvas-bg: #181818;
+  --settings-sidebar-bg: #151515;
+  --settings-sidebar-border: #212121;
+  --settings-divider: #2b2b2b;
+  --settings-text-primary: #ffffff;
   --settings-subtitle-color: rgba(255, 255, 255, 0.65);
   --settings-muted-text: rgba(255, 255, 255, 0.52);
-  --settings-nav-active-bg: rgba(255, 255, 255, 0.09);
+  --settings-nav-active-bg: #272727;
   --settings-nav-hover-bg: rgba(255, 255, 255, 0.05);
   --settings-search-bg: rgba(255, 255, 255, 0.04);
-  --settings-search-border: rgba(255, 255, 255, 0.14);
+  --settings-search-border: rgba(255, 255, 255, 0.12);
   --settings-search-focus-border: rgba(255, 255, 255, 0.24);
-  --settings-control-bg: rgba(255, 255, 255, 0.05);
-  --settings-control-hover-bg: rgba(255, 255, 255, 0.1);
-  --settings-control-border: rgba(255, 255, 255, 0.14);
+  --settings-control-bg: rgba(255, 255, 255, 0.031);
+  --settings-control-hover-bg: rgba(255, 255, 255, 0.08);
+  --settings-control-border: rgba(255, 255, 255, 0.082);
   --settings-control-height: 28px;
   --settings-control-radius: 10px;
   --settings-pill-btn-bg: rgba(255, 255, 255, 0.08);
   --settings-pill-btn-hover-bg: rgba(255, 255, 255, 0.14);
+  --settings-primary-btn-bg: #ffffff;
+  --settings-primary-btn-fg: #0d0d0d;
+  --settings-primary-btn-hover-bg: rgba(255, 255, 255, 0.88);
   --settings-segmented-active-bg: rgba(255, 255, 255, 0.16);
   --settings-segmented-active-shadow: none;
   --settings-switch-width: 32px;
@@ -38,12 +41,12 @@
 [data-theme="light"] .settings-center-shell {
   --settings-canvas-bg: #ffffff;
   --settings-sidebar-bg: #ffffff;
-  --settings-sidebar-border: rgba(26, 28, 31, 0.06);
-  --settings-divider: rgba(26, 28, 31, 0.08);
+  --settings-sidebar-border: #f6f6f6;
+  --settings-divider: #ededed;
   --settings-text-primary: rgb(26, 28, 31);
   --settings-subtitle-color: rgba(26, 28, 31, 0.65);
   --settings-muted-text: rgba(26, 28, 31, 0.494);
-  --settings-nav-active-bg: rgba(26, 28, 31, 0.055);
+  --settings-nav-active-bg: #f2f3f3;
   --settings-nav-hover-bg: rgba(26, 28, 31, 0.035);
   --settings-search-bg: #ffffff;
   --settings-search-border: rgba(26, 28, 31, 0.118);
@@ -53,6 +56,9 @@
   --settings-control-border: rgba(26, 28, 31, 0.08);
   --settings-pill-btn-bg: rgba(26, 28, 31, 0.05);
   --settings-pill-btn-hover-bg: rgba(26, 28, 31, 0.09);
+  --settings-primary-btn-bg: #0d0d0d;
+  --settings-primary-btn-fg: #ffffff;
+  --settings-primary-btn-hover-bg: rgba(13, 13, 13, 0.86);
   --settings-segmented-active-bg: #ffffff;
   --settings-segmented-active-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
   --settings-switch-bg: rgba(26, 28, 31, 0.1);
@@ -331,11 +337,23 @@
 .settings-center-shell .settings-right-content {
   min-width: 0;
   padding: 38px 20px 48px;
-  border-radius: 10px 0 0 0;
+  border-radius: 12px 0 0 0;
   background: var(--settings-canvas-bg);
   scrollbar-gutter: stable;
   scrollbar-width: thin;
   scrollbar-color: var(--settings-scrollbar-thumb) transparent;
+}
+
+/* Official 26.1120 monochrome high-contrast primary solid buttons inside settings shell */
+.settings-center-shell .primary-btn {
+  background: var(--settings-primary-btn-bg);
+  color: var(--settings-primary-btn-fg);
+  border: 0;
+}
+
+.settings-center-shell .primary-btn:not(:disabled):hover {
+  background: var(--settings-primary-btn-hover-bg);
+  filter: none;
 }
 
 .settings-center-shell .settings-right-content > .panel-page-header {
@@ -662,12 +680,13 @@
 
 .settings-confirm-submit {
   border: 0;
-  background: var(--settings-switch-checked, #0285ff);
-  color: #ffffff;
+  background: var(--settings-primary-btn-bg);
+  color: var(--settings-primary-btn-fg);
 }
 
-.settings-confirm-submit:hover {
-  filter: brightness(0.95);
+.settings-confirm-submit:not(:disabled):hover {
+  background: var(--settings-primary-btn-hover-bg);
+  filter: none;
 }
 
 @media (max-width: 680px) {

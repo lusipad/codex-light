@@ -271,7 +271,10 @@ async function verify() {
   const listText = parity.text(parity.tree);
   assert.ok(!listText.includes("codex_app"), "reserved internal server is hidden in list UI");
   assert.ok(listText.includes("已连接") && listText.includes("已禁用") && listText.includes("需要身份验证"), "truthful status badges render per server");
-  assert.ok(listText.includes("OAuth"), "OAuth boundary notice is shown for notLoggedIn server without fake login");
+  assert.ok(
+    parity.nodes(parity.tree).some(n => n.type === "button" && n.props.disabled === true && /OAuth/.test(String(n.props.title ?? ""))),
+    "OAuth boundary renders an honestly disabled login button with OAuth tooltip for notLoggedIn server",
+  );
   assert.equal(parity.nodes(parity.tree).filter(n => n.type === "button" && parity.text(n) === "添加服务器").length, 1, "non-empty header shows single add button");
   parity.nodes(parity.tree).find(n => n.props["aria-label"] === "conn_srv 设置").props.onClick(); parity.render(); await parity.tick();
   assert.match(parity.text(parity.tree), /已连接，1 个工具/, "detail view renders real runtime status message");

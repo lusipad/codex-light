@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Search, X, Grid2X2, List } from "lucide-react";
+import { Search, X, Grid2X2, List, Upload } from "lucide-react";
 import { tauriListen } from "../bridge";
 import { serviceErrorMessage } from "../chatgptService";
 import { readLibraryAccess, readLibraryDirectoryPath, readLibraryBrowsePage, type LibraryAccess } from "../libraryClient";
@@ -385,6 +385,10 @@ export const LibraryView: React.FC<LibraryViewProps> = ({ onNavigationChange, ro
         placeholder={location.directoryId === null ? "搜索资料库" : "在当前文件夹中搜索"} onChange={event => replaceSearch(event.target.value)} />
       {location.search.length > 0 && <button type="button" aria-label="清空搜索" onClick={() => { searchInput.current?.focus(); replaceSearch(""); }}><X size={16} aria-hidden="true" /></button>}
     </div></> : undefined}
+    primaryAction={access?.available ? <button type="button" className="library-upload-btn" disabled title="ChatGPT 云端资料库上传服务暂不可用" aria-label="上传文件">
+      <Upload size={14} aria-hidden="true" />
+      <span>上传</span>
+    </button> : undefined}
     navigation={access?.available && root ? <div className="library-browse-controls">
       <div role="tablist" aria-label="资料库分区" className="library-browse-tabs" onKeyDown={event => {
         if (event.nativeEvent.isComposing || !["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
@@ -399,7 +403,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({ onNavigationChange, ro
     {pathError && <section aria-label="文件夹路径状态"><p role="alert">{pathError}</p><button type="button" onClick={retryPath}>重试路径</button></section>}
     {loading && <p role="status">正在读取资料库…</p>}
     {error && <section aria-label="资料库服务状态"><p role="alert">{error}</p><button type="button" onClick={retryList}>重试</button></section>}
-    {!loading && !error && access && !access.available && <p role="status">当前账号暂不支持资料库。</p>}
+    {!loading && !error && access && !access.available && <p role="status">{access.identity?.accountId ? "当前账号暂不支持资料库，请使用其他账号登录 ChatGPT 以打开资料库" : "登录 ChatGPT 即可打开你的资料库"}</p>}
     {!loading && !error && access?.available && !items.length && !cursor && <section role="status">{query || location.categories.length > 0 || location.sources.length > 0 ? <h3>未找到文件</h3>
       : location.directoryId !== null ? <p>此文件夹为空。</p>
         : location.tab === "images" ? <><h3>暂无图像</h3><p>使用 ChatGPT 创建图像。</p></>

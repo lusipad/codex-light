@@ -92,7 +92,7 @@ rail.focus(help()); rail.key(profile(), "ArrowRight"); rail.flush();
 assert.equal(rail.active.node.type, "button");
 assert.equal(text(rail.active.node), "新功能");
 rail.key(submenu(), "End");
-assert.equal(text(rail.active.node), "用户指南");
+assert.equal(text(rail.active.node), "隐私中心");
 rail.key(submenu(), "ArrowLeft");
 assert.equal(rail.element(submenu()).opened, false);
 assert.equal(popover.opened, true, "Left closes only the submenu");

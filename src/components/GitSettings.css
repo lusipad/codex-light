@@ -6,8 +6,6 @@
   display: flex;
   flex-direction: column;
   gap: 12px;
-  margin-top: -29px;
-  margin-bottom: -7px;
 }
 
 .git-settings-overview {
@@ -75,11 +73,11 @@
 .git-branch-prefix-input {
   width: 100%;
   min-width: 0;
-  height: 36px;
+  height: 32px;
   padding: 0 10px;
   border: 1px solid var(--settings-search-border, var(--border-default));
-  border-radius: 8px;
-  background: var(--settings-control-bg, var(--bg-primary));
+  border-radius: 10px;
+  background: var(--settings-control-bg, rgba(255, 255, 255, 0.06));
   color: var(--settings-text-primary, var(--text-primary));
   font: inherit;
   font-size: 13px;
@@ -233,10 +231,10 @@
   align-items: center;
   gap: 6px;
   padding: 5px 10px;
-  border: 1px solid var(--border-default);
+  border: 1px solid var(--settings-control-border, var(--border-default));
   border-radius: 8px;
-  background: var(--bg-primary);
-  color: var(--text-primary);
+  background: var(--settings-canvas-bg, #181818);
+  color: var(--settings-text-primary, var(--text-primary));
   font-size: 12px;
   line-height: 16px;
   white-space: nowrap;

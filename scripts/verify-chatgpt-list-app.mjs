@@ -177,7 +177,7 @@ test('deferred action uses committed latest rows, retires removal and cleanup, a
 const all = node => node && typeof node === 'object' ? [node, ...node.children.flatMap(all)] : [];
 const text = node => node && typeof node === 'object' ? node.children.map(text).join('') : typeof node === 'string' ? node : '';
 const hasRecentEmpty = tree => all(tree).some(node => node.type === 'div' && node.props.className === 'sidebar-project-empty'
-  && node.props.style?.paddingLeft === 12 && text(node) === '暂无聊天');
+  && node.props.style?.paddingLeft === 12 && text(node) === '无聊天');
 test('actual Sidebar loading, errors, pagination and true empty state follow real App props', async () => {
   const f = fixture(); let props = f.props(); const view = mount({ threads: [], ...props });
   assert.ok(text(view.render()).includes('正在加载聊天')); assert.equal(hasRecentEmpty(view.render()), false);

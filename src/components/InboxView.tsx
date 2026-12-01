@@ -1,6 +1,15 @@
-import React, { useState } from "react";
-import { BellIcon, CheckIcon, AutomationIcon, ShieldIcon, CloseIcon } from "./Icons";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import {
+  AutomationIcon,
+  BellIcon,
+  CheckIcon,
+  CloseIcon,
+  FilterIcon,
+  SearchIcon,
+  ShieldIcon,
+} from "./Icons";
 import { InboxNotificationItem } from "../types";
+import "./InboxView.css";
 
 export interface InboxViewProps {
   items: InboxNotificationItem[];
@@ -14,10 +23,15 @@ export interface InboxViewProps {
   onNavigateScheduled?: () => void;
 }
 
-function formatInboxTime(createdAt: number): string {
+function formatInboxTime(createdAt: number, nowMs: number): string {
   const date = new Date(createdAt);
   if (!Number.isFinite(date.getTime())) return "";
-  const now = new Date();
+  const diffMs = nowMs - createdAt;
+  if (Math.abs(diffMs) < 60_000) return "刚刚";
+  if (diffMs > 0 && diffMs < 3_600_000) {
+    return `${Math.floor(diffMs / 60_000)} 分钟前`;
+  }
+  const now = new Date(nowMs);
   const hh = String(date.getHours()).padStart(2, "0");
   const mm = String(date.getMinutes()).padStart(2, "0");
   const isToday =
@@ -35,224 +49,409 @@ export const InboxView: React.FC<InboxViewProps> = ({
   loadError,
   onRetryLoad,
   onMarkAllRead,
-  onClearAll,
   onDeleteItem,
   onToggleRead,
   onSelectNotification,
-  onNavigateScheduled,
 }) => {
-  const [filter, setFilter] = useState<"all" | "unread" | "automation" | "approval">("all");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [unreadOnly, setUnreadOnly] = useState(false);
+  const [filterOpen, setFilterOpen] = useState(false);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const filterWrapperRef = useRef<HTMLDivElement | null>(null);
+  const filterTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const filterMenuRef = useRef<HTMLDivElement | null>(null);
+  const filterFocusLastRef = useRef(false);
 
-  const visibleItems = items.filter((i) => {
-    if (filter === "unread") return !i.read;
-    if (filter === "automation") return i.kind === "automation";
-    if (filter === "approval") return i.kind === "approval";
-    return true;
-  });
+  useEffect(() => {
+    const timer = window.setInterval(() => setNowMs(Date.now()), 30_000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  useEffect(() => {
+    if (!filterOpen) return;
+    const controls = filterMenuRef.current?.querySelectorAll<HTMLButtonElement>(
+      "button:not(:disabled)"
+    );
+    controls?.[filterFocusLastRef.current ? controls.length - 1 : 0]?.focus();
+  }, [filterOpen]);
+
+  useEffect(() => {
+    if (!filterOpen) return;
+    const handleMouseDown = (event: MouseEvent) => {
+      const target = event.target as Node | null;
+      if (target && filterWrapperRef.current?.contains(target)) return;
+      setFilterOpen(false);
+    };
+    document.addEventListener("mousedown", handleMouseDown);
+    return () => document.removeEventListener("mousedown", handleMouseDown);
+  }, [filterOpen]);
+
+  const unreadCount = useMemo(
+    () => items.filter((item) => !item.read).length,
+    [items]
+  );
+
+  const normalizedQuery = searchQuery.trim().toLocaleLowerCase();
+
+  const visibleItems = useMemo(() => {
+    return items.filter((item) => {
+      if (unreadOnly && item.read) return false;
+      if (!normalizedQuery) return true;
+      return (
+        item.title.toLocaleLowerCase().includes(normalizedQuery) ||
+        item.subtitle.toLocaleLowerCase().includes(normalizedQuery)
+      );
+    });
+  }, [items, unreadOnly, normalizedQuery]);
+
+  const emptyState = useMemo(() => {
+    if (normalizedQuery) {
+      return {
+        title: "未找到匹配的通知",
+        description: "试试其他名称或关键词。",
+      };
+    }
+    if (unreadOnly) {
+      return {
+        title: "你已查看所有通知",
+        description: "新通知会显示在这里。",
+      };
+    }
+    return {
+      title: "暂无通知",
+      description: "工作空间的新通知会显示在这里",
+    };
+  }, [normalizedQuery, unreadOnly]);
+
+  const handleListKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (
+      (event.key !== "ArrowDown" && event.key !== "ArrowUp") ||
+      event.altKey ||
+      event.ctrlKey ||
+      event.metaKey ||
+      event.shiftKey ||
+      event.defaultPrevented ||
+      event.nativeEvent.isComposing ||
+      event.keyCode === 229
+    ) {
+      return;
+    }
+    const rows = Array.from(
+      event.currentTarget.querySelectorAll<HTMLElement>("[data-activity-id]")
+    );
+    const index = rows.findIndex((row) => row === event.target);
+    if (rows.length === 0 || (index === -1 && event.target !== event.currentTarget)) {
+      return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+    const nextIndex =
+      index === -1
+        ? event.key === "ArrowDown"
+          ? 0
+          : rows.length - 1
+        : index + (event.key === "ArrowDown" ? 1 : -1);
+    rows[nextIndex]?.focus();
+  };
 
   return (
-    <div className="full-route-view" style={{ background: "var(--bg-main)", overflowX: "hidden" }}>
-      <div className="full-route-container" style={{ maxWidth: 768 }}>
-        <div className="full-route-header" style={{ flexWrap: "wrap", gap: "12px 16px" }}>
-          <div style={{ minWidth: 0 }}>
-            <h1
-              className="full-route-title"
-              style={{
-                fontSize: "calc(24px * var(--font-ui-scale, 1))",
-                fontWeight: 500,
-                lineHeight: "28.8px",
-              }}
-            >
-              动态与收件箱
-            </h1>
-            <p className="full-route-subtitle" style={{ fontSize: "calc(14px * var(--font-ui-scale, 1))", lineHeight: "22px" }}>
-              查看计划任务运行报告、后台完成的会话以及待处理的审批提醒。
-            </p>
-          </div>
-          <div style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: 8, maxWidth: "100%" }}>
-            <div
-              className="effort-segmented-bar"
-              style={{
-                display: "inline-flex",
-                flexWrap: "wrap",
-                gap: 2,
-                background: "var(--bg-pill)",
-                border: "1px solid var(--border-subtle)",
-                borderRadius: 10,
-                padding: 2,
-                margin: 0,
-              }}
-            >
-              {([
-                ["all", `全部 (${items.length})`],
-                ["unread", `未读 (${items.filter((i) => !i.read).length})`],
-                ["automation", "自动化"],
-                ["approval", "审批"],
-              ] as const).map(([key, label]) => {
-                const active = filter === key;
-                return (
-                  <button
-                    key={key}
-                    type="button"
-                    className={`effort-segment-btn ${active ? "active" : ""}`}
-                    style={{
-                      height: 26,
-                      padding: "0 10px",
-                      borderRadius: 8,
-                      fontSize: "calc(12.5px * var(--font-ui-scale, 1))",
-                      fontWeight: active ? 500 : 430,
-                      background: active ? "var(--bg-card)" : "transparent",
-                      color: active ? "var(--text-primary)" : "var(--text-secondary)",
-                      boxShadow: active ? "var(--shadow-sm)" : "none",
-                      whiteSpace: "nowrap",
-                    }}
-                    onClick={() => setFilter(key)}
-                  >
-                    {label}
-                  </button>
-                );
-              })}
-            </div>
-            {onNavigateScheduled && (
-              <button
-                type="button"
-                className="secondary-pill-action-btn"
-                style={{ height: 28, padding: "0 12px", borderRadius: 10, background: "var(--bg-card)", borderColor: "var(--border-subtle)" }}
-                onClick={onNavigateScheduled}
-                title="查看已排期自动化任务列表"
-              >
-                <AutomationIcon size={13} />
-                <span>已排期任务 (Scheduled)</span>
-              </button>
-            )}
-            {items.some((i) => !i.read) && (
-              <button
-                type="button"
-                className="secondary-pill-action-btn"
-                style={{ height: 28, padding: "0 12px", borderRadius: 10, background: "var(--bg-card)", borderColor: "var(--border-subtle)" }}
-                onClick={onMarkAllRead}
-                title="将所有通知标记为已读"
-              >
-                <CheckIcon size={13} />
-                <span>全部已读</span>
-              </button>
-            )}
-            {onClearAll && items.length > 0 && (
-              <button
-                type="button"
-                className="secondary-pill-action-btn"
-                style={{ height: 28, padding: "0 12px", borderRadius: 10, background: "var(--bg-card)", borderColor: "var(--border-subtle)" }}
-                onClick={onClearAll}
-                title="清空所有收件箱通知"
-              >
-                <CloseIcon size={13} />
-                <span>清空通知</span>
-              </button>
-            )}
-          </div>
-        </div>
+    <section className="inbox-activity-view" aria-label="通知">
+      <div className="inbox-activity-container">
+        <header className="inbox-activity-header">
+          <h1 className="inbox-activity-title">通知</h1>
+          <div className="inbox-activity-toolbar">
+            <label className="inbox-activity-search">
+              <SearchIcon size={14} />
+              <input
+                type="text"
+                aria-label="搜索通知"
+                placeholder="搜索通知"
+                value={searchQuery}
+                onChange={(event) => setSearchQuery(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+                  if (event.key === "Escape" && searchQuery) {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    setSearchQuery("");
+                  }
+                }}
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  className="inbox-activity-search-clear"
+                  aria-label="清除搜索"
+                  title="清除搜索"
+                  onClick={() => setSearchQuery("")}
+                >
+                  <CloseIcon size={12} />
+                </button>
+              )}
+            </label>
 
-        {loadError && (
-          <div
-            role="alert"
-            style={{
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between",
-              gap: 12,
-              padding: "10px 14px",
-              borderRadius: 10,
-              border: "1px solid var(--border-subtle)",
-              color: "var(--accent-red)",
-            }}
-          >
-            <span>{loadError}</span>
+            <div
+              ref={filterWrapperRef}
+              className="inbox-activity-filter"
+              onBlur={(event) => {
+                if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+                  setFilterOpen(false);
+                }
+              }}
+            >
+              <button
+                ref={filterTriggerRef}
+                type="button"
+                className={`inbox-activity-filter-trigger${unreadOnly ? " is-active" : ""}`}
+                aria-label="筛选通知"
+                aria-haspopup="menu"
+                aria-expanded={filterOpen}
+                title="筛选通知"
+                onClick={() => {
+                  filterFocusLastRef.current = false;
+                  setFilterOpen((open) => !open);
+                }}
+                onKeyDown={(event) => {
+                  if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+                  if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+                  event.preventDefault();
+                  filterFocusLastRef.current = event.key === "ArrowUp";
+                  setFilterOpen(true);
+                }}
+              >
+                <FilterIcon size={14} />
+                <span>筛选通知</span>
+                {unreadOnly && <span className="inbox-activity-filter-dot" aria-hidden="true" />}
+              </button>
+
+              {filterOpen && (
+                <div
+                  ref={filterMenuRef}
+                  className="inbox-activity-filter-menu"
+                  role="menu"
+                  aria-label="筛选通知"
+                  onKeyDown={(event) => {
+                    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+                    if (event.key === "Escape") {
+                      event.preventDefault();
+                      event.stopPropagation();
+                      setFilterOpen(false);
+                      filterTriggerRef.current?.focus();
+                      return;
+                    }
+                    if (["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) {
+                      event.preventDefault();
+                      const controls = Array.from(
+                        event.currentTarget.querySelectorAll<HTMLButtonElement>(
+                          "button:not(:disabled)"
+                        )
+                      );
+                      if (controls.length === 0) return;
+                      const currentIndex = controls.indexOf(
+                        document.activeElement as HTMLButtonElement
+                      );
+                      const nextIndex =
+                        event.key === "Home"
+                          ? 0
+                          : event.key === "End"
+                            ? controls.length - 1
+                            : currentIndex < 0
+                              ? event.key === "ArrowDown"
+                                ? 0
+                                : controls.length - 1
+                              : (currentIndex +
+                                  (event.key === "ArrowDown" ? 1 : -1) +
+                                  controls.length) %
+                                controls.length;
+                      controls[nextIndex]?.focus();
+                    }
+                  }}
+                >
+                  <span className="inbox-activity-menu-heading">通知类型</span>
+                  <button
+                    type="button"
+                    className="inbox-activity-menu-item"
+                    role="menuitemradio"
+                    aria-checked={true}
+                    onClick={() => {
+                      setFilterOpen(false);
+                      filterTriggerRef.current?.focus();
+                    }}
+                  >
+                    <span>所有类型</span>
+                    <span className="inbox-activity-menu-check" aria-hidden="true">
+                      <CheckIcon size={13} />
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    className="inbox-activity-menu-item"
+                    role="menuitemradio"
+                    aria-checked={false}
+                    disabled
+                    title="需登录 ChatGPT 工作空间通知服务"
+                  >
+                    <span>提及</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="inbox-activity-menu-item"
+                    role="menuitemradio"
+                    aria-checked={false}
+                    disabled
+                    title="需登录 ChatGPT 工作空间通知服务"
+                  >
+                    <span>与你共享</span>
+                  </button>
+                  <div className="inbox-activity-menu-separator" role="separator" />
+                  <button
+                    type="button"
+                    className="inbox-activity-menu-item"
+                    role="menuitemcheckbox"
+                    aria-checked={unreadOnly}
+                    onClick={() => {
+                      setUnreadOnly((current) => !current);
+                      setFilterOpen(false);
+                      filterTriggerRef.current?.focus();
+                    }}
+                  >
+                    <span>仅显示未读</span>
+                    {unreadOnly && (
+                      <span className="inbox-activity-menu-check" aria-hidden="true">
+                        <CheckIcon size={13} />
+                      </span>
+                    )}
+                  </button>
+                </div>
+              )}
+            </div>
+
             <button
               type="button"
-              className="secondary-pill-action-btn"
-              style={{ height: 28, padding: "0 12px", borderRadius: 10, background: "var(--bg-card)" }}
-              onClick={onRetryLoad}
+              className="inbox-activity-readall-btn"
+              disabled={unreadCount === 0}
+              onClick={onMarkAllRead}
+              title={unreadCount > 0 ? "全部标为已读" : "暂无未读通知"}
             >
-              重试读取通知
+              <CheckIcon size={13} />
+              <span>全部标为已读</span>
             </button>
           </div>
+        </header>
+
+        {loadError && (
+          <div className="inbox-activity-error" role="alert">
+            <span>{loadError}</span>
+            {onRetryLoad && (
+              <button
+                type="button"
+                className="inbox-activity-retry-btn"
+                onClick={onRetryLoad}
+              >
+                重试
+              </button>
+            )}
+          </div>
         )}
+
         {visibleItems.length === 0 ? (
-          <div className="route-empty-state" style={{ borderTop: "1px solid var(--border-subtle)" }}>
-            <BellIcon size={28} />
-            <h3 style={{ fontWeight: 500 }}>{filter === "unread" ? "没有未读通知" : "暂无相关通知"}</h3>
-            <p>当计划任务完成运行或后台会话需要你批准时，你会在此收到通知。</p>
+          <div className="inbox-activity-empty">
+            <div className="inbox-activity-empty-icon" aria-hidden="true">
+              <BellIcon size={22} />
+            </div>
+            <h2>{emptyState.title}</h2>
+            <p>{emptyState.description}</p>
           </div>
         ) : (
-          <div className="inbox-list" style={{ gap: 0, borderTop: "1px solid var(--border-subtle)" }}>
+          <div
+            className="inbox-activity-list"
+            role="list"
+            aria-label="通知列表"
+            onKeyDown={handleListKeyDown}
+          >
             {visibleItems.map((item) => (
               <div
                 key={item.id}
                 role="button"
                 tabIndex={0}
-                className={`inbox-item-row ${!item.read ? "unread" : ""}`}
-                style={{
-                  background: "transparent",
-                  border: 0,
-                  borderBottom: "1px solid var(--border-subtle)",
-                  borderLeft: !item.read ? "2px solid var(--accent-blue)" : "2px solid transparent",
-                  borderRadius: 0,
-                  padding: "12px 10px",
-                }}
+                data-activity-id={item.id}
+                data-state={!item.read ? "unread" : "read"}
+                className="inbox-activity-row"
                 onClick={() => onSelectNotification(item)}
-                onKeyDown={(e) => {
-                  if (e.nativeEvent.isComposing || e.keyCode === 229) return;
-                  if (e.target instanceof Element && e.target.closest("button,a,input,select,textarea")) return;
-                  if (e.key === "Enter" || e.key === " ") {
-                    e.preventDefault();
+                onKeyDown={(event) => {
+                  if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+                  if (
+                    event.target instanceof Element &&
+                    event.target.closest("button,a,input,select,textarea")
+                  ) {
+                    return;
+                  }
+                  if (event.key === "Enter" || event.key === " ") {
+                    event.preventDefault();
                     onSelectNotification(item);
                   }
                 }}
               >
-                <div className="inbox-item-icon">
+                <span className="inbox-activity-unread-slot">
+                  {!item.read && (
+                    <span
+                      className="inbox-activity-unread-dot"
+                      aria-label="未读"
+                      title="未读"
+                    />
+                  )}
+                </span>
+                <div className="inbox-activity-row-icon" aria-hidden="true">
                   {item.kind === "automation" ? (
-                    <AutomationIcon size={16} />
+                    <AutomationIcon size={15} />
                   ) : item.kind === "approval" ? (
-                    <ShieldIcon size={16} />
+                    <ShieldIcon size={15} />
                   ) : (
-                    <BellIcon size={16} />
+                    <BellIcon size={15} />
                   )}
                 </div>
-                <div className="inbox-item-body">
-                  <div className="inbox-item-title-row">
-                    <span className="inbox-item-title">{item.title}</span>
-                    {!item.read && <span className="inbox-unread-pill">未读</span>}
-                  </div>
-                  <span className="inbox-item-subtitle">{item.subtitle}</span>
+                <div className="inbox-activity-row-body">
+                  <span className="inbox-activity-row-title">{item.title}</span>
+                  {item.subtitle && (
+                    <span className="inbox-activity-row-subtitle">{item.subtitle}</span>
+                  )}
                 </div>
-                <div className="inbox-item-right" style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                <div className="inbox-activity-row-right">
                   <span
-                    className="inbox-item-time"
-                    title={Number.isFinite(item.createdAt) ? new Date(item.createdAt).toLocaleString() : undefined}
+                    className="inbox-activity-row-time"
+                    title={
+                      Number.isFinite(item.createdAt)
+                        ? new Date(item.createdAt).toLocaleString("zh-CN")
+                        : undefined
+                    }
                   >
-                    {formatInboxTime(item.createdAt)}
+                    {formatInboxTime(item.createdAt, nowMs)}
                   </span>
-                  {onToggleRead && (
-                    <button
-                      type="button"
-                      className="thread-icon-btn"
-                      title={item.read ? "标为未读" : "标为已读"}
-                      aria-label={item.read ? "标为未读" : "标为已读"}
-                      onClick={(e) => onToggleRead(item.id, e)}
-                    >
-                      <CheckIcon size={12} />
-                    </button>
-                  )}
-                  {onDeleteItem && (
-                    <button
-                      type="button"
-                      className="thread-icon-btn danger"
-                      title="删除此通知"
-                      aria-label="删除此通知"
-                      onClick={(e) => onDeleteItem(item.id, e)}
-                    >
-                      <CloseIcon size={12} />
-                    </button>
+                  {(onToggleRead || onDeleteItem) && (
+                    <div className="inbox-activity-row-actions">
+                      {onToggleRead && (
+                        <button
+                          type="button"
+                          className="inbox-activity-icon-btn"
+                          title={item.read ? "标为未读" : "标为已读"}
+                          aria-label={item.read ? "标为未读" : "标为已读"}
+                          onClick={(event) => onToggleRead(item.id, event)}
+                        >
+                          <CheckIcon size={12} />
+                        </button>
+                      )}
+                      {onDeleteItem && (
+                        <button
+                          type="button"
+                          className="inbox-activity-icon-btn is-danger"
+                          title="删除此通知"
+                          aria-label="删除此通知"
+                          onClick={(event) => onDeleteItem(item.id, event)}
+                        >
+                          <CloseIcon size={12} />
+                        </button>
+                      )}
+                    </div>
                   )}
                 </div>
               </div>
@@ -260,6 +459,6 @@ export const InboxView: React.FC<InboxViewProps> = ({
           </div>
         )}
       </div>
-    </div>
+    </section>
   );
 };

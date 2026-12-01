@@ -45,6 +45,7 @@ import {
   SkillInfoItem,
 } from "../types";
 import "./PluginsMarket.css";
+import "./PluginDirectory.css";
 import { PluginPreparationPanel } from "./PluginPreparationPanel";
 import { RecommendedSkillsPanel } from "./RecommendedSkillsPanel";
 import { recommendedSkillDisplayName, readRecommendedSkills, type RecommendedSkill } from "../recommendedSkills";
@@ -1747,7 +1748,16 @@ export const SkillsMcpView: React.FC<SkillsMcpViewProps> = ({
   const skillResultCount = visibleSkillRows.length + (recommendedSearchCount ?? 0);
   const activeSkillSearchIndex = Math.min(skillSearchIndex, skillResultCount - 1);
   const handleSkillSearchKey = (event: React.KeyboardEvent<HTMLInputElement>) => {
-    if (!searchingSkills || event.nativeEvent.isComposing || event.keyCode === 229) return;
+    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+    if (event.key === "Escape" && searchQuery) {
+      event.preventDefault();
+      event.stopPropagation();
+      if (!manageOnly && subTab === "plugins") updateDirectoryUrl(pluginDirectoryBrowseUrl(directoryBase(), { search: "" }), true);
+      setSearchQuery("");
+      setSkillSearchIndex(0);
+      return;
+    }
+    if (!searchingSkills) return;
     if (event.key !== "ArrowDown" && event.key !== "ArrowUp" && event.key !== "Enter") return;
     const results = pageRef.current?.querySelectorAll<HTMLElement>("[data-skill-search-result]");
     if (!results?.length) return;
@@ -1946,9 +1956,18 @@ export const SkillsMcpView: React.FC<SkillsMcpViewProps> = ({
         <PluginLogo plugin={plugin} className="pm-catalog-logo" />
         <div className="pm-catalog-copy"><strong>{pluginDisplayName(plugin)}</strong>
           <p title={pluginDescription(plugin)}>{pluginDescription(plugin)}</p></div>
-        {installed ? <button type="button" className="pm-catalog-action" aria-label={`管理 ${pluginDisplayName(plugin)}`}
+        {installed ? <button type="button" className="pm-catalog-action" aria-label={`管理 ${pluginDisplayName(plugin)}`} title="设置"
           onClick={event => { event.stopPropagation(); onManagePlugins ? onManagePlugins() : open(); }}><CheckCircle2 size={18} /></button>
           : <button type="button" className="pm-catalog-action" aria-label={`安装 ${pluginDisplayName(plugin)}`}
+            title={plugin.availability === "DISABLED_BY_ADMIN"
+              ? "管理员已禁用此插件"
+              : plugin.installPolicy === "NOT_AVAILABLE"
+                ? "此插件当前不可用"
+                : unconfirmedInstalls.has(plugin.id)
+                  ? "安装结果尚未确认，请先刷新"
+                  : busy
+                    ? "正在安装"
+                    : "安装插件"}
             disabled={busy || installBlocked} onClick={event => { event.stopPropagation(); void handleInstallPlugin(plugin, marketplace); }}>
             {busy ? <Loader2 size={18} className="pm-spin" /> : <Download size={18} />}</button>}
       </div>;
@@ -2090,9 +2109,18 @@ export const SkillsMcpView: React.FC<SkillsMcpViewProps> = ({
       <PluginLogo plugin={{ id: listing.id, interface: { logoUrl: listing.iconUrl, logoUrlDark: listing.iconUrlDark } }} className="pm-catalog-logo" />
       <div className="pm-catalog-copy"><strong>{listing.displayName}</strong><p title={listing.description ?? ""}>{listing.description}</p></div>
       {state.installed === undefined ? <span role="status" aria-label="正在读取安装状态"><Loader2 size={18} className="pm-spin" /></span>
-        : state.installed ? <button type="button" className="pm-catalog-action" aria-label={`管理 ${listing.displayName}`}
+        : state.installed ? <button type="button" className="pm-catalog-action" aria-label={`管理 ${listing.displayName}`} title="设置"
           onClick={event => { event.stopPropagation(); onManagePlugins ? onManagePlugins() : open(); }}><CheckCircle2 size={18} /></button>
         : <button type="button" className="pm-catalog-action" aria-label={`安装 ${listing.displayName}`}
+          title={listing.disabledReason
+            ? listing.disabledReason
+            : listing.installationPolicy === "NOT_AVAILABLE"
+              ? "此插件当前不可用"
+              : unconfirmedInstalls.has(listing.id)
+                ? "安装结果尚未确认，请先刷新"
+                : busy
+                  ? "正在安装"
+                  : "安装插件"}
           disabled={busy || listing.installationPolicy === "NOT_AVAILABLE" || !!listing.disabledReason || unconfirmedInstalls.has(listing.id)}
           onClick={event => { event.stopPropagation(); void resolveDirectoryListing(listing.id, true); }}>
           {busy ? <Loader2 size={18} className="pm-spin" /> : <Download size={18} />}</button>}
@@ -2450,12 +2478,12 @@ export const SkillsMcpView: React.FC<SkillsMcpViewProps> = ({
       {managedDetail}
       {(!manageOnly && (subTab !== "plugins" || detailKey === null) || manageOnly && detailKey === null) && <div className="panel-page-header">
         <div>
-          {manageOnly ? <h1>插件</h1> : <h2>{subTab === "skills" ? "技能" : "插件"}</h2>}
+          <h1>{manageOnly ? "插件" : subTab === "skills" ? "技能" : "插件"}</h1>
           <p className="subtitle">
             {manageOnly ? "管理插件、技能和 MCP" : subTab === "skills" ? "通过任务专用技能扩展 Codex" : "连接插件，让 Codex 在你的各类工具中协同工作"}
           </p>
         </div>
-        <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+        <div className="pm-dir-header-actions">
           {!manageOnly && <label className="pm-dir-search">
             <svg className="pm-dir-search-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
               <circle cx="11" cy="11" r="8" />
@@ -2481,35 +2509,14 @@ export const SkillsMcpView: React.FC<SkillsMcpViewProps> = ({
             <button type="button" className="secondary-btn" onClick={onManagePlugins}>管理</button>
           )}
           {manageOnly && onBrowseDirectory && (
-            <button type="button" className="secondary-btn" onClick={() => onBrowseDirectory("plugins")}>
+            <button type="button" className="secondary-btn" onClick={() => onBrowseDirectory(subTab === "skills" ? "skills" : "plugins")}>
               浏览目录
-            </button>
-          )}
-          {manageOnly && showNonMcpTabs && !directoryHostUnsupported && !servicePlugins?.unsupported && (
-            <button
-              type="button"
-              className="secondary-btn"
-              onClick={() => {
-                const action = () => {
-                  ++detailRequestRef.current;
-                  detailContextRef.current = null;
-                  setDetailKey("management-permissions");
-                  setDetail(null);
-                  setDetailError(null);
-                  setDetailLoading(false);
-                  updateDirectoryUrl("/settings/plugins-settings/permissions");
-                };
-                if (subTab === "mcp" && mcpNavigationGuard.current && !mcpNavigationGuard.current(action)) return;
-                action();
-              }}
-            >
-              权限
             </button>
           )}
           {manageOnly && <PluginManagementActions
             onAddMarketplace={showNonMcpTabs ? () => setShowAddMarketplace(true) : undefined}
             onAddMcp={() => selectTab("mcp", () => setMcpCreateRequest(value => value + 1))} />}
-          {!manageOnly && <button type="button" className="secondary-btn" onClick={() => refreshAll()}>
+          {!manageOnly && <button type="button" className="secondary-btn pm-dir-refresh-btn" onClick={() => refreshAll()} title={subTab === "skills" ? "刷新技能" : "刷新插件"}>
             <RefreshCw size={14} /> 刷新
           </button>}
         </div>
@@ -2599,11 +2606,11 @@ export const SkillsMcpView: React.FC<SkillsMcpViewProps> = ({
         tabs={visibleManagementTabs.map(id => ({ id, label: tabLabels[id], count: tabCounts[id] }))}
         selected={subTab} onSelect={selectTab} query={searchQuery}
         onQueryChange={value => { setSearchQuery(value); setSkillSearchIndex(0); }} />
-      : (subTab !== "plugins" || detailKey === null) && <div className="sub-tabs" role="tablist" aria-label="管理扩展程序" style={{ marginBottom: 16 }}>
+      : (subTab !== "plugins" || detailKey === null) && <div className="sub-tabs" role="tablist" aria-label="插件与技能目录">
         {(["plugins", "skills"] as SubTab[]).map(tab =>
           <button key={tab} type="button" role="tab" aria-selected={subTab === tab}
             className={`sub-tab ${subTab === tab ? "active" : ""}`} onClick={() => selectTab(tab)}>
-            <span>{tabLabels[tab]} ({tabCounts[tab]})</span>
+            <span>{tabLabels[tab]}</span>
           </button>)}
       </div>}
       {managementError && <p role="alert">管理信息读取失败：{managementError} <button type="button" onClick={loadManagement}>重试</button></p>}
@@ -2627,11 +2634,25 @@ export const SkillsMcpView: React.FC<SkillsMcpViewProps> = ({
             detail.summary.installPolicy === "NOT_AVAILABLE" ? "此插件当前不可用" :
               busyPluginIds.has(pluginActionKey(detail.summary)) || unconfirmedInstalls.has(detail.summary.id) ? "请先确认插件状态" : undefined}
           actions={directoryDetailPlugin && (directoryDetailInstalled
-            ? <button type="button" className="secondary-btn" onClick={onManagePlugins} disabled={!onManagePlugins}>管理</button>
-            : <button type="button" className="primary-btn" disabled={!detail || detailLoading || !!detailError ||
-                busyPluginIds.has(pluginActionKey(directoryDetailPlugin)) || unconfirmedInstalls.has(directoryDetailPlugin.id) ||
-                directoryDetailPlugin.installPolicy === "NOT_AVAILABLE" || directoryDetailPlugin.availability === "DISABLED_BY_ADMIN"}
-              onClick={() => { const context = detailContextRef.current; if (context) void handleInstallPlugin(directoryDetailPlugin, context.marketplace); }}>安装</button>)}
+            ? <button type="button" className="secondary-btn" onClick={onManagePlugins} disabled={!onManagePlugins} title={!onManagePlugins ? "插件设置入口暂不可用" : undefined}>设置</button>
+            : <button type="button" className="primary-btn"
+                disabled={!detail || detailLoading || !!detailError ||
+                  busyPluginIds.has(pluginActionKey(directoryDetailPlugin)) || unconfirmedInstalls.has(directoryDetailPlugin.id) ||
+                  directoryDetailPlugin.installPolicy === "NOT_AVAILABLE" || directoryDetailPlugin.availability === "DISABLED_BY_ADMIN"}
+                title={directoryDetailPlugin.availability === "DISABLED_BY_ADMIN"
+                  ? "管理员已禁用此插件"
+                  : directoryDetailPlugin.installPolicy === "NOT_AVAILABLE"
+                    ? "此插件当前不可用"
+                    : unconfirmedInstalls.has(directoryDetailPlugin.id)
+                      ? "安装结果尚未确认，请先刷新"
+                      : undefined}
+                onClick={() => { const context = detailContextRef.current; if (context) void handleInstallPlugin(directoryDetailPlugin, context.marketplace); }}>
+                {directoryDetailPlugin.availability === "DISABLED_BY_ADMIN"
+                  ? "管理员已禁用"
+                  : busyPluginIds.has(pluginActionKey(directoryDetailPlugin))
+                    ? "正在安装"
+                    : "安装插件"}
+              </button>)}
           included={renderIncludedPluginContents("directory")}
         /> : renderPluginDetail(true)}
       </section> : <div className="pm-catalog">
@@ -2673,7 +2694,7 @@ export const SkillsMcpView: React.FC<SkillsMcpViewProps> = ({
             })) ?? []),
           ]}>
         {isBrowseBusy && renderLoadingRow("正在加载插件目录…")}
-        {browseError && renderLoadError(browseError, "插件目录", () => loadBrowsePlugins(true))}
+        {browseError && renderLoadError(browseError, "插件", () => loadBrowsePlugins(true))}
         {(searchQuery.trim() || directoryCategory) && installedError && renderLoadError(installedError, "已安装插件", () => loadInstalledPlugins({ confirmInstallResult: true }))}
         {!searchQuery.trim() && !directoryCategory && directorySource?.kind === "requires-chatgpt" && <p role="status">插件目录需要登录 ChatGPT。</p>}
         {directoryCategory && directorySource?.kind === "remote" ? <section className="pm-catalog-section">
@@ -2698,7 +2719,7 @@ export const SkillsMcpView: React.FC<SkillsMcpViewProps> = ({
             setDirectoryCategory(section.slug); updateDirectoryUrl(pluginDirectoryCategoryUrl(directoryBase(), section.slug));
           }}>查看更多</button>}</header><div className="pm-catalog-grid">{section.plugins.slice(0, 6).map(renderDirectoryListing)}</div>
         </section>) : <>
-          {browseData && !browseError && matchingBrowseCount === 0 && <p className="empty-hint">没有可用的插件</p>}
+          {browseData && !browseError && matchingBrowseCount === 0 && <p className="empty-hint">未找到插件</p>}
           {[...catalogSections].map(([category, entries]) => <section key={category} className="pm-catalog-section">
             <h3>{category}</h3><div className="pm-catalog-grid">{entries.map(({ plugin, marketplace }) => renderPluginCard(plugin, marketplace, { browse: true }))}</div>
           </section>)}
@@ -2800,9 +2821,11 @@ export const SkillsMcpView: React.FC<SkillsMcpViewProps> = ({
           <div className="split-left-list">
             {!searchingSkills && <div className="list-toolbar">
               <span>
-                {skillRows.some(row => row.scope === "seed") ? "技能与本地模版" : "已安装"} ({skillRows.length})
+                {!manageOnly
+                  ? (skillRows.some(row => row.scope === "seed") ? "技能与本地模版" : "已安装")
+                  : `${skillRows.some(row => row.scope === "seed") ? "技能与本地模版" : "已安装"} (${skillRows.length})`}
               </span>
-              <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <div className="pm-dir-toolbar-actions">
                 {remoteSkillsLoading && (
                   <Loader2 size={13} className="pm-spin" />
                 )}
@@ -2817,12 +2840,7 @@ export const SkillsMcpView: React.FC<SkillsMcpViewProps> = ({
                 {onStartSkillCreatorSession && (
                   <button
                     type="button"
-                    className="mini-btn"
-                    style={{
-                      background: "rgba(16, 163, 127, 0.15)",
-                      color: "#10a37f",
-                      border: "1px solid rgba(16, 163, 127, 0.3)",
-                    }}
+                    className="mini-btn pm-dir-creator-btn"
                     onClick={() => onStartSkillCreatorSession("$skill-creator ")}
                     title="在会话中通过 $skill-creator 引导创建新技能"
                   >
@@ -2832,7 +2850,7 @@ export const SkillsMcpView: React.FC<SkillsMcpViewProps> = ({
               </div>
             </div>}
             {remoteSkillsError && (
-              <div className="pm-hint" style={{ padding: "4px 2px" }}>
+              <div className="pm-hint pm-dir-inline-hint">
                 <AlertCircle size={12} /> skills/list 不可用，已回退本地技能读取：
                 {errorSummary(remoteSkillsError.message)}
               </div>
@@ -2846,7 +2864,7 @@ export const SkillsMcpView: React.FC<SkillsMcpViewProps> = ({
             <div className="scrollable-items pm-installed-skills-grid">
               {visibleSkillRows.map((row, index) => renderSkillRow(row, searchingSkills ? index === activeSkillSearchIndex : undefined))}
               {!searchingSkills && filteredSkillRows.length === 0 && (
-                <div className="empty-hint">没有匹配的技能。</div>
+                <div className="empty-hint">{skillRows.length === 0 ? "找不到技能" : "没有符合筛选条件的技能"}</div>
               )}
             </div>
           </div>

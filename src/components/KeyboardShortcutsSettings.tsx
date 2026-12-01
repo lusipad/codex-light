@@ -72,6 +72,44 @@ const NUMBER_OPTIONS: { value: NumberShortcutTarget; label: string }[] = [
   { value: "sidebar", label: "Ctrl+ 1-9 选择聊天" },
 ];
 
+export type ExternalBrowserLinkShortcut = "primary" | "alt" | "primaryShift" | "unassigned";
+
+const EXTERNAL_BROWSER_LINK_STORAGE_KEY = "codex.externalBrowserLinkShortcut";
+
+const EXTERNAL_BROWSER_LINK_OPTIONS: { value: ExternalBrowserLinkShortcut; label: string }[] = [
+  { value: "primary", label: "Ctrl+单击" },
+  { value: "alt", label: "Alt+单击" },
+  { value: "primaryShift", label: "Ctrl+Shift+点击" },
+  { value: "unassigned", label: "未分配" },
+];
+
+function readExternalBrowserLinkShortcut(): ExternalBrowserLinkShortcut {
+  try {
+    if (typeof localStorage === "undefined") return "primary";
+    const raw = localStorage.getItem(EXTERNAL_BROWSER_LINK_STORAGE_KEY);
+    if (raw === "primary" || raw === "alt" || raw === "primaryShift" || raw === "unassigned") {
+      return raw;
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return "primary";
+}
+
+function writeExternalBrowserLinkShortcut(value: ExternalBrowserLinkShortcut): boolean {
+  try {
+    if (typeof localStorage !== "undefined") {
+      localStorage.setItem(EXTERNAL_BROWSER_LINK_STORAGE_KEY, value);
+    }
+    if (typeof window !== "undefined" && typeof CustomEvent === "function") {
+      window.dispatchEvent(new CustomEvent("codex:external-browser-link-shortcut-changed", { detail: value }));
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function formatAccelerator(accelerator: string): string {
   return accelerator.replaceAll("CmdOrCtrl", "Ctrl").replaceAll("Control", "Ctrl");
 }
@@ -104,6 +142,8 @@ interface ReassignRequest {
 
 type PreferencesProp = KeyboardPreferencesState & {
   resetAll?: () => Promise<boolean>;
+  externalBrowserLinkShortcut?: ExternalBrowserLinkShortcut;
+  saveExternalBrowserLinkShortcut?: (value: ExternalBrowserLinkShortcut) => Promise<boolean> | boolean;
 };
 
 export const KeyboardShortcutsSettings: React.FC<{ state: PreferencesProp }> = ({ state }) => {
@@ -114,6 +154,11 @@ export const KeyboardShortcutsSettings: React.FC<{ state: PreferencesProp }> = (
   const [rowErrors, setRowErrors] = useState<Record<string, string>>({});
   const [numberError, setNumberError] = useState(false);
   const [numberSaving, setNumberSaving] = useState(false);
+  const [localExternalLinkShortcut, setLocalExternalLinkShortcut] = useState<ExternalBrowserLinkShortcut>(
+    state.externalBrowserLinkShortcut ?? readExternalBrowserLinkShortcut(),
+  );
+  const [externalLinkError, setExternalLinkError] = useState(false);
+  const [externalLinkSaving, setExternalLinkSaving] = useState(false);
   const [resetOpen, setResetOpen] = useState(false);
   const [resetting, setResetting] = useState(false);
   const [resetError, setResetError] = useState<string | null>(null);
@@ -351,6 +396,28 @@ export const KeyboardShortcutsSettings: React.FC<{ state: PreferencesProp }> = (
     }
   };
 
+  const externalLinkShortcut = state.externalBrowserLinkShortcut ?? localExternalLinkShortcut;
+
+  const handleExternalLinkChange = async (next: ExternalBrowserLinkShortcut) => {
+    if (next === externalLinkShortcut || state.busy || externalLinkSaving) return;
+    setExternalLinkSaving(true);
+    setExternalLinkError(false);
+    try {
+      const ok = state.saveExternalBrowserLinkShortcut
+        ? await state.saveExternalBrowserLinkShortcut(next)
+        : writeExternalBrowserLinkShortcut(next);
+      if (ok) {
+        if (mounted.current) setLocalExternalLinkShortcut(next);
+      } else if (mounted.current) {
+        setExternalLinkError(true);
+      }
+    } catch {
+      if (mounted.current) setExternalLinkError(true);
+    } finally {
+      if (mounted.current) setExternalLinkSaving(false);
+    }
+  };
+
   const handleResetAll = async () => {
     if (resetting || state.busy) return;
     setResetError(null);
@@ -367,6 +434,13 @@ export const KeyboardShortcutsSettings: React.FC<{ state: PreferencesProp }> = (
           ok = await state.save([]);
         }
       }
+      if (ok && externalLinkShortcut !== "primary") {
+        const resetLinkOk = state.saveExternalBrowserLinkShortcut
+          ? await state.saveExternalBrowserLinkShortcut("primary")
+          : writeExternalBrowserLinkShortcut("primary");
+        if (resetLinkOk && mounted.current) setLocalExternalLinkShortcut("primary");
+        else ok = false;
+      }
       if (!ok) {
         if (mounted.current) setResetError("重置键盘快捷键失败");
         return;
@@ -374,6 +448,7 @@ export const KeyboardShortcutsSettings: React.FC<{ state: PreferencesProp }> = (
       if (mounted.current) {
         setRowErrors({});
         setNumberError(false);
+        setExternalLinkError(false);
         setResetOpen(false);
       }
     } catch (error) {
@@ -385,7 +460,9 @@ export const KeyboardShortcutsSettings: React.FC<{ state: PreferencesProp }> = (
     }
   };
 
-  const hasCustomizations = state.bindings.length > 0 || state.primaryNumberShortcutTarget !== "tabs";
+  const hasCustomizations = state.bindings.length > 0
+    || state.primaryNumberShortcutTarget !== "tabs"
+    || externalLinkShortcut !== "primary";
   const search = query.trim().toLocaleLowerCase();
   const numberDescription = state.primaryNumberShortcutTarget === "sidebar"
     ? "使用 Ctrl+ 1–9 切换聊天，使用 Alt+ 1–9 切换标签页"
@@ -397,7 +474,17 @@ export const KeyboardShortcutsSettings: React.FC<{ state: PreferencesProp }> = (
     "使用 Ctrl+ 1–9 切换聊天，使用 Alt+ 1–9 切换标签页",
     "使用 Ctrl+ 1–9 切换标签页，使用 Alt+ 1–9 切换聊天",
   ].join(" ").toLocaleLowerCase();
+  const externalLinkSearchCorpus = [
+    "在默认浏览器中打开网页链接",
+    "按住指定按键并点击网页链接，即可在系统默认浏览器中打开该链接",
+    "Ctrl+单击",
+    "Alt+单击",
+    "Ctrl+Shift+点击",
+    "未分配",
+  ].join(" ").toLocaleLowerCase();
   const showNumberCard = !keystrokes && (!search || numberCardSearchCorpus.includes(search));
+  const showExternalLinkRow = !keystrokes && (!search || externalLinkSearchCorpus.includes(search));
+  const showTopPreferencesCard = showNumberCard || showExternalLinkRow;
   const numberConflict = hasNumberShortcutConflict(state.bindings, state.primaryNumberShortcutTarget);
 
   const rows = ORDERED_SHORTCUTS.filter(shortcut =>
@@ -518,28 +605,51 @@ export const KeyboardShortcutsSettings: React.FC<{ state: PreferencesProp }> = (
         </div>
       )}
 
-      {showNumberCard && (
+      {showTopPreferencesCard && (
         <div className="settings-general-card keyboard-settings-card">
-          <div className="settings-general-row keyboard-number-row">
-            <div className="settings-general-copy">
-              <label htmlFor="keyboard-number-target">数字快捷键</label>
-              <p>
-                <span>{numberDescription}</span>
-                {numberConflict && <span className="keyboard-number-conflict">部分数字快捷键已分配给其他操作</span>}
-                {numberError && <span className="keyboard-inline-error" role="alert">无法保存快捷键偏好设置</span>}
-              </p>
+          {showNumberCard && (
+            <div className="settings-general-row keyboard-number-row">
+              <div className="settings-general-copy">
+                <label htmlFor="keyboard-number-target">数字快捷键</label>
+                <p>
+                  <span>{numberDescription}</span>
+                  {numberConflict && <span className="keyboard-number-conflict">部分数字快捷键已分配给其他操作</span>}
+                  {numberError && <span className="keyboard-inline-error" role="alert">无法保存快捷键偏好设置</span>}
+                </p>
+              </div>
+              <div className="settings-general-control keyboard-number-control">
+                <GeneralPreferenceSelect
+                  id="keyboard-number-target"
+                  label="数字快捷键"
+                  value={state.primaryNumberShortcutTarget}
+                  disabled={state.busy || numberSaving || !!editing || keystrokes}
+                  options={NUMBER_OPTIONS}
+                  onChange={value => void handleNumberTargetChange(value as NumberShortcutTarget)}
+                />
+              </div>
             </div>
-            <div className="settings-general-control keyboard-number-control">
-              <GeneralPreferenceSelect
-                id="keyboard-number-target"
-                label="数字快捷键"
-                value={state.primaryNumberShortcutTarget}
-                disabled={state.busy || numberSaving || !!editing || keystrokes}
-                options={NUMBER_OPTIONS}
-                onChange={value => void handleNumberTargetChange(value as NumberShortcutTarget)}
-              />
+          )}
+          {showExternalLinkRow && (
+            <div className="settings-general-row keyboard-number-row" id="keyboard-shortcut-external-browser-link-row">
+              <div className="settings-general-copy">
+                <label htmlFor="keyboard-shortcut-external-browser-link">在默认浏览器中打开网页链接</label>
+                <p>
+                  <span>按住指定按键并点击网页链接，即可在系统默认浏览器中打开该链接</span>
+                  {externalLinkError && <span className="keyboard-inline-error" role="alert">无法保存快捷键偏好设置</span>}
+                </p>
+              </div>
+              <div className="settings-general-control keyboard-number-control">
+                <GeneralPreferenceSelect
+                  id="keyboard-shortcut-external-browser-link"
+                  label="在默认浏览器中打开网页链接"
+                  value={externalLinkShortcut}
+                  disabled={state.busy || externalLinkSaving || !!editing || keystrokes}
+                  options={EXTERNAL_BROWSER_LINK_OPTIONS}
+                  onChange={value => void handleExternalLinkChange(value as ExternalBrowserLinkShortcut)}
+                />
+              </div>
             </div>
-          </div>
+          )}
         </div>
       )}
 
@@ -693,7 +803,7 @@ export const KeyboardShortcutsSettings: React.FC<{ state: PreferencesProp }> = (
             })}
           </ul>
         </div>
-      ) : !showNumberCard ? (
+      ) : !showTopPreferencesCard ? (
         <div className="settings-general-card keyboard-settings-card">
           <p role="status" className="keyboard-settings-empty">没有匹配的快捷键</p>
         </div>

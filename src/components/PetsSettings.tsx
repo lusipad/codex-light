@@ -1,10 +1,10 @@
 import React, { useEffect, useRef, useState } from "react";
 import type { PetPreferencesState } from "../petPreferences";
-import { isTauriRuntime, tauriInvoke, tauriListen } from "../bridge";
+import { isTauriRuntime, tauriInvoke } from "../bridge";
 import { PET_SPECIES_LIST } from "../types";
 import { GeneralPreferenceSelect } from "./GeneralPreferenceSelect";
 import { PetSprite } from "./PetSprite";
-import { BuiltInPetAvatar, isBuiltInPetSpecies, type BuiltInPetState } from "./BuiltInPetAvatar";
+import { BuiltInPetAvatar, isBuiltInPetSpecies } from "./BuiltInPetAvatar";
 import "./SettingsGeneralRows.css";
 import "./PetsSettings.css";
 
@@ -53,57 +53,47 @@ function SpinnerIcon() {
   );
 }
 
+function CloseIcon() {
+  return (
+    <svg width={16} height={16} viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <path
+        d="M3.64645 3.64645C3.84171 3.45118 4.15829 3.45118 4.35355 3.64645L8 7.29289L11.6464 3.64645C11.8417 3.45118 12.1583 3.45118 12.3536 3.64645C12.5488 3.84171 12.5488 4.15829 12.3536 4.35355L8.70711 8L12.3536 11.6464C12.5488 11.8417 12.5488 12.1583 12.3536 12.3536C12.1583 12.5488 11.8417 12.5488 11.6464 12.3536L8 8.70711L4.35355 12.3536C4.15829 12.5488 3.84171 12.5488 3.64645 12.3536C3.45118 12.1583 3.45118 11.8417 3.64645 11.6464L7.29289 8L3.64645 4.35355C3.45118 4.15829 3.45118 3.84171 3.64645 3.64645Z"
+        fill="currentColor"
+      />
+    </svg>
+  );
+}
+
 const VISIBILITY_OPTIONS = [
   { value: "always-visible", label: "始终可见", description: "在桌面上始终显示迷你界面" },
   { value: "on-demand", label: "按需显示", description: "通过菜单显示，点击其他位置时隐藏。" },
 ];
 
-const PREVIEW_STATES: ReadonlyArray<{ value: BuiltInPetState; label: string }> = [
-  { value: "idle", label: "待机" },
-  { value: "running", label: "工作中" },
-  { value: "waiting", label: "待审批" },
-  { value: "waving", label: "挥手" },
-];
-
 const BUILT_IN_DESCRIPTIONS: Record<string, string> = {
-  codex: "本地内置云朵极客矢量精灵",
-  rocky: "本地内置像素岩灵矢量精灵",
+  codex: "轻量级 Codex 小伙伴",
+  rocky: "像素岩灵伙伴",
 };
 
-const DESKTOP_MINI_PET_SESSION_KEY = "codex_desktop_mini_pet_visible_v1";
-
-function readDesktopMiniPetVisible(): boolean {
-  try {
-    return typeof sessionStorage !== "undefined" && sessionStorage.getItem(DESKTOP_MINI_PET_SESSION_KEY) === "true";
-  } catch {
-    return false;
-  }
-}
-
-function writeDesktopMiniPetVisible(visible: boolean): void {
-  try {
-    if (typeof sessionStorage !== "undefined") {
-      sessionStorage.setItem(DESKTOP_MINI_PET_SESSION_KEY, visible ? "true" : "false");
-    }
-  } catch {
-    // ignore storage errors
-  }
-}
-
-export function PetsSettings({ state, visible, desktopWindowVisible: desktopWindowVisibleProp, onSetVisible }: {
-  state: PetPreferencesState; visible: boolean; desktopWindowVisible?: boolean; onSetVisible: (visible: boolean) => void;
+export function PetsSettings({
+  state,
+  visible,
+  desktopWindowVisible,
+  onSetVisible,
+}: {
+  state: PetPreferencesState;
+  visible: boolean;
+  desktopWindowVisible?: boolean;
+  onSetVisible: (visible: boolean) => void;
 }) {
   const { preferences, pets, ready, busy, error, save, load } = state;
   const [folderError, setFolderError] = useState<string | null>(null);
-  const [previewState, setPreviewState] = useState<BuiltInPetState>("idle");
-  const [localDesktopWindowVisible, setLocalDesktopWindowVisible] = useState<boolean>(
-    desktopWindowVisibleProp ?? readDesktopMiniPetVisible()
-  );
-  const [desktopWindowBusy, setDesktopWindowBusy] = useState(false);
-  const [desktopWindowError, setDesktopWindowError] = useState<string | null>(null);
+  const [customizeOpen, setCustomizeOpen] = useState(false);
   const mountedRef = useRef(true);
   const folderGeneration = useRef(0);
-  const desktopPendingRef = useRef(false);
+  const customizeDialogRef = useRef<HTMLDialogElement>(null);
+  const customizeTriggerRef = useRef<HTMLButtonElement>(null);
+  const customizeCloseRef = useRef<HTMLButtonElement>(null);
+
   useEffect(() => {
     mountedRef.current = true;
     return () => {
@@ -111,42 +101,47 @@ export function PetsSettings({ state, visible, desktopWindowVisible: desktopWind
       folderGeneration.current++;
     };
   }, []);
+
   const [sizeDraft, setSizeDraft] = useState(preferences.petSize);
-  useEffect(() => { setSizeDraft(preferences.petSize); }, [preferences.petSize, ready]);
+  useEffect(() => {
+    setSizeDraft(preferences.petSize);
+  }, [preferences.petSize, ready]);
 
   useEffect(() => {
-    if (typeof isTauriRuntime !== "function" || !isTauriRuntime() || typeof tauriListen !== "function") return;
-    let disposed = false;
-    let unlisten: (() => void) | undefined;
-    void tauriListen<{ visible?: boolean }>("mini-pet:visibility", (payload) => {
-      if (!disposed) {
-        const nextVisible = Boolean(payload?.visible);
-        writeDesktopMiniPetVisible(nextVisible);
-        setLocalDesktopWindowVisible(nextVisible);
-      }
-    }).then((stop) => {
-      if (disposed) stop();
-      else unlisten = stop;
-    }).catch(() => {});
+    const dialog = customizeDialogRef.current;
+    if (!dialog) return;
+    if (customizeOpen) {
+      if (!dialog.open && typeof dialog.showModal === "function") dialog.showModal();
+      customizeCloseRef.current?.focus();
+    } else if (dialog.open && typeof dialog.close === "function") {
+      dialog.close();
+    }
     return () => {
-      disposed = true;
-      unlisten?.();
+      if (dialog.open && typeof dialog.close === "function") dialog.close();
     };
-  }, []);
+  }, [customizeOpen]);
 
-  const desktopWindowVisible = desktopWindowVisibleProp ?? localDesktopWindowVisible;
+  const closeCustomize = (restoreFocus: boolean) => {
+    setCustomizeOpen(false);
+    if (restoreFocus) {
+      const focusTrigger = () => customizeTriggerRef.current?.focus();
+      if (typeof requestAnimationFrame === "function") requestAnimationFrame(focusTrigger);
+      else focusTrigger();
+    }
+  };
+
   const selected = preferences.selectedAvatarId ?? "codex";
   const selectedCustomPet = pets.find(pet => pet.id === selected) ?? null;
   const selectedBuiltInMeta = PET_SPECIES_LIST.find(pet => pet.id === selected) ?? null;
   const unavailable = !selectedBuiltInMeta && !selectedCustomPet;
-  const selectedLabel = selectedCustomPet?.displayName || selectedBuiltInMeta?.name || "不可用";
   const sizePercent = Math.max(0, Math.min(100, ((sizeDraft - 80) / 144) * 100));
 
   const openFolder = async () => {
     const version = folderGeneration.current;
     setFolderError(null);
-    try { await tauriInvoke("pets_open_folder"); }
-    catch (cause) {
+    try {
+      await tauriInvoke("pets_open_folder");
+    } catch (cause) {
       if (version === folderGeneration.current) setFolderError(`无法打开智能伙伴文件夹：${String(cause)}`);
     }
   };
@@ -156,8 +151,6 @@ export function PetsSettings({ state, visible, desktopWindowVisible: desktopWind
     if (next && desktopWindowVisible && typeof isTauriRuntime === "function" && isTauriRuntime()) {
       try {
         await tauriInvoke("mini_pet_window_hide");
-        writeDesktopMiniPetVisible(false);
-        if (mountedRef.current) setLocalDesktopWindowVisible(false);
       } catch {
         // continue toggling in-app mini
       }
@@ -165,39 +158,19 @@ export function PetsSettings({ state, visible, desktopWindowVisible: desktopWind
     if (mountedRef.current) onSetVisible(next);
   };
 
-  const handleToggleDesktopWindow = async (next: boolean) => {
-    if (desktopPendingRef.current) return;
-    desktopPendingRef.current = true;
-    setDesktopWindowBusy(true);
-    setDesktopWindowError(null);
-    try {
-      const result = next
-        ? await tauriInvoke<boolean>("mini_pet_window_show", { petSize: preferences.petSize, expanded: false })
-        : await tauriInvoke<boolean>("mini_pet_window_hide");
-      const nowVisible = result === true;
-      writeDesktopMiniPetVisible(nowVisible);
-      if (!mountedRef.current) return;
-      setLocalDesktopWindowVisible(nowVisible);
-      if (nowVisible && visible) onSetVisible(false);
-    } catch (cause) {
-      if (mountedRef.current) setDesktopWindowError(`无法切换桌面置顶浮窗：${String(cause)}`);
-    } finally {
-      desktopPendingRef.current = false;
-      if (mountedRef.current) setDesktopWindowBusy(false);
-    }
+  const handleResetSize = () => {
+    setSizeDraft(112);
+    return save({ petSize: 112 });
   };
 
   return (
     <div className="settings-scroll-container pets-settings" aria-busy={busy}>
-      <p className="pets-overview">选择一个智能伙伴，在应用中陪伴你</p>
-
-      {/* ── Live Preview Stage (aligned to 26.1120 17-settings-pets.png) ── */}
+      {/* Live Preview Stage aligned to Official 26.1120 766401#eU */}
       <div
         className="pets-live-stage"
         data-testid="pets-live-stage"
         data-preview-species={selected}
         data-preview-size={sizeDraft}
-        data-preview-state={previewState}
       >
         <div className="pets-live-stage-viewport">
           {selectedCustomPet?.spritesheetDataUrl ? (
@@ -205,7 +178,7 @@ export function PetsSettings({ state, visible, desktopWindowVisible: desktopWind
               spritesheetUrl={selectedCustomPet.spritesheetDataUrl}
               spriteVersionNumber={selectedCustomPet.spriteVersionNumber}
               size={sizeDraft}
-              state={previewState}
+              state="idle"
               respondToHover
               trackCursor
             />
@@ -213,7 +186,7 @@ export function PetsSettings({ state, visible, desktopWindowVisible: desktopWind
             <BuiltInPetAvatar
               species={selected}
               size={sizeDraft}
-              state={previewState}
+              state="idle"
               respondToHover
               trackCursor
             />
@@ -222,39 +195,37 @@ export function PetsSettings({ state, visible, desktopWindowVisible: desktopWind
           )}
         </div>
 
-        <div className="pets-stage-dock" role="group" aria-label="预览动画状态">
-          {PREVIEW_STATES.map((item) => (
-            <button
-              key={item.value}
-              type="button"
-              className={`pets-stage-dock-btn${previewState === item.value ? " active" : ""}`}
-              aria-pressed={previewState === item.value}
-              onClick={() => setPreviewState(item.value)}
-            >
-              {item.label}
-            </button>
-          ))}
-        </div>
-
-        <div className="pets-stage-meta">
-          <span>{selectedLabel}</span>
-          <span>·</span>
-          <span>{sizeDraft} px</span>
-        </div>
+        <button
+          ref={customizeTriggerRef}
+          type="button"
+          className="pets-stage-customize-btn"
+          aria-haspopup="dialog"
+          aria-expanded={customizeOpen}
+          disabled={!ready || busy}
+          onClick={() => setCustomizeOpen(true)}
+        >
+          自定义
+        </button>
       </div>
 
       <section className="settings-general-group" aria-labelledby="pets-pick-heading">
         <div className="pets-section-header">
           <div className="pets-section-heading-copy">
             <h2 id="pets-pick-heading">选择智能伙伴</h2>
-            <p>Mini 管理聊天，并提示需要关注的事项。支持应用内浮层与可选独立透明桌面浮窗；官方云端宠物创建尚未接入。</p>
+            <p>智能伙伴可让你快速访问 ChatGPT</p>
           </div>
           <div className="pets-section-actions">
             <button type="button" className="pets-icon-btn" aria-label="刷新" title="刷新" disabled={busy} onClick={load}>
               <RefreshIcon />
             </button>
-            <button id="pets-toggle-mini" type="button" className="pets-toolbar-btn" disabled={!ready || busy} onClick={() => void handleToggleInAppMini()}>
-              {visible ? "收起 Mini" : "唤醒 Mini"}
+            <button
+              id="pets-toggle-mini"
+              type="button"
+              className="pets-toolbar-btn"
+              disabled={!ready || busy}
+              onClick={() => void handleToggleInAppMini()}
+            >
+              {visible ? "隐藏 Mini" : "显示迷你界面"}
             </button>
           </div>
         </div>
@@ -279,12 +250,6 @@ export function PetsSettings({ state, visible, desktopWindowVisible: desktopWind
             </div>
           )}
 
-          {ready && !pets.length && (
-            <div className="settings-general-row pets-empty-row">
-              <span>没有已安装的本地宠物。</span>
-            </div>
-          )}
-
           {pets.map(pet => (
             <div key={pet.id} className="settings-general-row pets-avatar-row">
               <div className="pets-avatar-main">
@@ -297,20 +262,18 @@ export function PetsSettings({ state, visible, desktopWindowVisible: desktopWind
                 </div>
               </div>
               <div className="pets-avatar-control">
-                <button type="button" className="pets-select-btn" aria-pressed={selected === pet.id}
-                  disabled={!ready || busy || selected === pet.id} onClick={() => save({ selectedAvatarId: pet.id })}>
+                <button
+                  type="button"
+                  className="pets-select-btn"
+                  aria-pressed={selected === pet.id}
+                  disabled={!ready || busy || selected === pet.id}
+                  onClick={() => save({ selectedAvatarId: pet.id })}
+                >
                   {selected === pet.id ? "已选" : "选择"}
                 </button>
               </div>
             </div>
           ))}
-
-          <div className="settings-general-row pets-fallback-header">
-            <div className="settings-general-copy">
-              <span className="pets-fallback-title">内置矢量伙伴</span>
-              <p>本地原创内置矢量精灵（本地自定义精灵图优先显示，非官方云端创建资源）。</p>
-            </div>
-          </div>
 
           {PET_SPECIES_LIST.map(pet => (
             <div key={pet.id} className="settings-general-row pets-avatar-row">
@@ -324,8 +287,13 @@ export function PetsSettings({ state, visible, desktopWindowVisible: desktopWind
                 </div>
               </div>
               <div className="pets-avatar-control">
-                <button type="button" className="pets-select-btn" aria-pressed={selected === pet.id}
-                  disabled={!ready || busy || selected === pet.id} onClick={() => save({ selectedAvatarId: pet.id })}>
+                <button
+                  type="button"
+                  className="pets-select-btn"
+                  aria-pressed={selected === pet.id}
+                  disabled={!ready || busy || selected === pet.id}
+                  onClick={() => save({ selectedAvatarId: pet.id })}
+                >
                   {selected === pet.id ? "已选" : "选择"}
                 </button>
               </div>
@@ -359,9 +327,15 @@ export function PetsSettings({ state, visible, desktopWindowVisible: desktopWind
               <p>选择让 Mini 常驻桌面还是按需显示</p>
             </div>
             <div className="settings-general-control">
-              <GeneralPreferenceSelect id="pet-visibility" label="可见性" className="pets-visibility-select"
-                value={preferences.petVisibility} disabled={!ready || busy} options={VISIBILITY_OPTIONS}
-                onChange={value => save({ petVisibility: value as "always-visible" | "on-demand" })} />
+              <GeneralPreferenceSelect
+                id="pet-visibility"
+                label="可见性"
+                className="pets-visibility-select"
+                value={preferences.petVisibility}
+                disabled={!ready || busy}
+                options={VISIBILITY_OPTIONS}
+                onChange={value => save({ petVisibility: value as "always-visible" | "on-demand" })}
+              />
             </div>
           </div>
 
@@ -372,48 +346,115 @@ export function PetsSettings({ state, visible, desktopWindowVisible: desktopWind
             </div>
             <div className="settings-general-control">
               <div className="pets-size-control">
-                <input id="pet-size" className="pets-size-range" type="range" min={80} max={224} step={1}
-                  value={sizeDraft} disabled={!ready || busy}
+                <input
+                  id="pet-size"
+                  className="pets-size-range"
+                  type="range"
+                  min={80}
+                  max={224}
+                  step={1}
+                  value={sizeDraft}
+                  disabled={!ready || busy}
                   style={{ "--pet-size-percent": `${sizePercent}%` } as React.CSSProperties}
                   onChange={event => setSizeDraft(Number(event.target.value))}
                   onPointerUp={event => save({ petSize: Number(event.currentTarget.value) })}
                   onKeyUp={event => save({ petSize: Number(event.currentTarget.value) })}
-                  onBlur={event => save({ petSize: Number(event.currentTarget.value) })} />
+                  onBlur={event => save({ petSize: Number(event.currentTarget.value) })}
+                />
                 <span className="pets-size-readout">{sizeDraft} px</span>
-                <button type="button" className="pets-ghost-btn" disabled={!ready || busy}
-                  onClick={() => { setSizeDraft(112); return save({ petSize: 112 }); }}>重置</button>
-              </div>
-            </div>
-          </div>
-
-          <div className="settings-general-row">
-            <div className="settings-general-copy">
-              <label htmlFor="pet-desktop-window-toggle">桌面置顶浮窗</label>
-              <p id="pet-desktop-window-description">
-                在独立透明置顶窗口中显示 Mini（开启时自动收起应用内 Mini 避免双影，主窗口关闭时自动退出）
-              </p>
-              {desktopWindowError && <p role="alert">{desktopWindowError}</p>}
-            </div>
-            <div className="settings-general-control">
-              <div className="bottom-panel-launcher-setting">
-                <label className="switch-control">
-                  <input
-                    id="pet-desktop-window-toggle"
-                    type="checkbox"
-                    role="switch"
-                    checked={desktopWindowVisible}
-                    aria-label="桌面置顶浮窗"
-                    aria-describedby="pet-desktop-window-description"
-                    disabled={!ready || busy || desktopWindowBusy}
-                    onChange={event => handleToggleDesktopWindow(event.target.checked)}
-                  />
-                  <span className="switch-slider" aria-hidden="true" />
-                </label>
+                <button
+                  type="button"
+                  className="pets-ghost-btn"
+                  disabled={!ready || busy}
+                  onClick={handleResetSize}
+                >
+                  重置
+                </button>
               </div>
             </div>
           </div>
         </div>
       </section>
+
+      <dialog
+        ref={customizeDialogRef}
+        className="codex-modal-dialog pets-customize-dialog"
+        aria-labelledby="pets-customize-dialog-title"
+        onCancel={event => {
+          event.preventDefault();
+          closeCustomize(true);
+        }}
+        onMouseDown={event => {
+          if (event.target !== event.currentTarget) return;
+          const rect = event.currentTarget.getBoundingClientRect();
+          if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) {
+            closeCustomize(true);
+          }
+        }}
+        onKeyDown={event => {
+          if (event.key === "Escape") {
+            if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) {
+              event.preventDefault();
+              event.stopPropagation();
+              return;
+            }
+            event.preventDefault();
+            event.stopPropagation();
+            closeCustomize(true);
+          }
+        }}
+      >
+        {customizeOpen && (
+          <div className="pets-customize-dialog-body">
+            <div className="pets-customize-dialog-header">
+              <h3 id="pets-customize-dialog-title">自定义智能伙伴</h3>
+              <button
+                ref={customizeCloseRef}
+                type="button"
+                className="pets-icon-btn"
+                aria-label="关闭"
+                onClick={() => closeCustomize(true)}
+              >
+                <CloseIcon />
+              </button>
+            </div>
+            <div className="settings-general-row pets-customize-size-row">
+              <div className="settings-general-copy">
+                <label htmlFor="pet-size-dialog">智能伙伴大小</label>
+                <p>调整智能伙伴大小</p>
+              </div>
+              <div className="settings-general-control">
+                <div className="pets-size-control">
+                  <input
+                    id="pet-size-dialog"
+                    className="pets-size-range"
+                    type="range"
+                    min={80}
+                    max={224}
+                    step={1}
+                    value={sizeDraft}
+                    disabled={!ready || busy}
+                    style={{ "--pet-size-percent": `${sizePercent}%` } as React.CSSProperties}
+                    onChange={event => setSizeDraft(Number(event.target.value))}
+                    onPointerUp={event => save({ petSize: Number(event.currentTarget.value) })}
+                    onKeyUp={event => save({ petSize: Number(event.currentTarget.value) })}
+                    onBlur={event => save({ petSize: Number(event.currentTarget.value) })}
+                  />
+                  <span className="pets-size-readout">{sizeDraft} px</span>
+                  <button
+                    type="button"
+                    className="pets-ghost-btn"
+                    disabled={!ready || busy}
+                    onClick={handleResetSize}
+                  >
+                    重置
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+      </dialog>
     </div>
   );
 }

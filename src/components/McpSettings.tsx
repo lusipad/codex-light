@@ -215,9 +215,19 @@ export function McpSettings({ cwd, connectionIdentity, onConfigUpdated, onRestar
         </div>
         {entry.readOnlyReason && entry.source !== "plugin" && <span className="mcp-settings-description">{entry.readOnlyReason}</span>}
         {status?.toolsError && <span className="mcp-settings-description mcp-text-danger">工具发现失败：{status.toolsError}</span>}
-        {status?.authStatus === "notLoggedIn" && <span className="mcp-settings-description">当前原生端暂未接入浏览器 OAuth 登录；请在终端或官方客户端完成认证后刷新状态。</span>}
       </div>
       <div className="mcp-server-actions">
+        {status?.authStatus === "notLoggedIn" && (
+          <button
+            type="button"
+            className="mcp-oauth-btn"
+            disabled
+            aria-disabled="true"
+            title="当前桌面客户端暂不支持浏览器 OAuth 登录"
+          >
+            登录
+          </button>
+        )}
         {!plugin && <button type="button" className="mcp-icon-btn" ref={node => { if (node) entryButtons.current.set(entry.name, node); else entryButtons.current.delete(entry.name); }}
           aria-label={`${entry.name} 设置`} title="设置" disabled={disabled || Boolean(entry.readOnlyReason) || entry.transport === "unknown"} onClick={() => state.open(entry)}><GearSettingsIcon /></button>}
         {!plugin && (entry.enabled === null ? <span className="mcp-settings-description">启用状态未知</span> : <button type="button" className="mcp-settings-switch" role="switch" aria-label={`${entry.name} 启用`} aria-checked={entry.enabled}
@@ -270,13 +280,26 @@ export function McpSettings({ cwd, connectionIdentity, onConfigUpdated, onRestar
       </div>
       {state.editor.entry && (() => {
         const currentEntry = state.editor.entry;
+        const needsOAuth = state.statuses[currentEntry.name]?.authStatus === "notLoggedIn";
         return <div className="mcp-detail-status-row">
           <div className="mcp-detail-status-copy">
             <span className="mcp-detail-status-label">运行状态</span>
             <span className="mcp-settings-description">{state.statusMessages[currentEntry.name] || "尚未读取运行状态"}</span>
-            {state.statuses[currentEntry.name]?.authStatus === "notLoggedIn" && <span className="mcp-settings-description">当前原生端暂未接入浏览器 OAuth 登录；请在终端或官方客户端完成认证后刷新状态。</span>}
           </div>
-          <button type="button" className="secondary-btn" disabled={disabled} onClick={() => void state.checkStatus(currentEntry.name)}>刷新状态</button>
+          <div className="mcp-section-actions">
+            {needsOAuth && (
+              <button
+                type="button"
+                className="mcp-oauth-btn"
+                disabled
+                aria-disabled="true"
+                title="当前桌面客户端暂不支持浏览器 OAuth 登录"
+              >
+                登录
+              </button>
+            )}
+            <button type="button" className="secondary-btn" disabled={disabled} onClick={() => void state.checkStatus(currentEntry.name)}>刷新状态</button>
+          </div>
         </div>;
       })()}
       {state.externalChange && <p role="status" className="mcp-status-banner">配置已在其他位置更改。你的草稿已保留。<button type="button" className="secondary-btn" disabled={state.busy} onClick={() => setConfirmation("reload")}>重新加载</button></p>}

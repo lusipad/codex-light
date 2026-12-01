@@ -3,8 +3,8 @@
 aside.diff-drawer {
   --wb-bg: var(--bg-main, #181818);
   --wb-surface-subtle: rgba(255, 255, 255, 0.03);
-  --wb-surface-elevated: #222222;
-  --wb-divider: rgba(255, 255, 255, 0.1);
+  --wb-surface-elevated: #282828;
+  --wb-divider: rgba(255, 255, 255, 0.08);
   --wb-border-card: rgba(255, 255, 255, 0.1);
   --wb-border-input: rgba(255, 255, 255, 0.14);
   --wb-border-focus: rgba(255, 255, 255, 0.28);
@@ -266,51 +266,94 @@ aside.diff-drawer .in-app-browser-container {
   background: var(--wb-bg);
 }
 
-/* Mode & Layout Segmented Toolbar (28px compact pills) */
+/* Official 26.1120 Single-Row Changes Header Toolbar */
 aside.diff-drawer .diff-mode-bar {
   display: flex;
   align-items: center;
-  gap: 4px;
-  padding: 6px 10px;
+  justify-content: space-between;
+  gap: 6px;
+  height: 40px;
+  min-height: 40px;
+  padding: 0 10px;
   background: var(--wb-bg);
   border-bottom: 1px solid var(--wb-divider);
   flex-shrink: 0;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  min-width: 0;
 }
 
-aside.diff-drawer .seg-btn {
+aside.diff-drawer .diff-source-trigger,
+aside.diff-drawer .diff-git-actions-trigger {
   display: inline-flex;
   align-items: center;
-  justify-content: center;
+  gap: 5px;
   height: 28px;
   min-height: 28px;
   padding: 0 9px;
   border: 1px solid transparent;
-  border-radius: 10px;
+  border-radius: 8px;
   background: transparent;
-  color: var(--wb-text-secondary);
+  color: var(--wb-text-primary);
   font-size: var(--text-xs);
-  font-weight: 430;
+  font-weight: 500;
   line-height: 1;
   white-space: nowrap;
   cursor: pointer;
+  flex-shrink: 0;
   transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
 }
 
-aside.diff-drawer .seg-btn:hover:not(:disabled) {
+aside.diff-drawer .diff-source-trigger {
+  min-width: 0;
+  max-width: 190px;
+  flex-shrink: 1;
+}
+
+aside.diff-drawer .diff-source-trigger-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+aside.diff-drawer .diff-git-actions-trigger {
+  border-color: var(--wb-divider);
+  background: var(--wb-surface-subtle);
+  color: var(--wb-text-primary);
+}
+
+aside.diff-drawer .diff-source-trigger:hover:not(:disabled),
+aside.diff-drawer .diff-git-actions-trigger:hover:not(:disabled) {
+  background: var(--wb-hover);
+  border-color: var(--wb-border-input);
+}
+
+aside.diff-drawer .diff-toolbar-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--wb-text-secondary);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+aside.diff-drawer .diff-toolbar-icon-btn:hover:not(:disabled) {
   background: var(--wb-hover);
   color: var(--wb-text-primary);
-  border-color: transparent;
 }
 
-aside.diff-drawer .seg-btn.active {
+aside.diff-drawer .diff-toolbar-icon-btn.active {
   background: var(--wb-active);
   color: var(--wb-text-primary);
-  border-color: var(--wb-divider);
-  font-weight: 500;
 }
 
-aside.diff-drawer .seg-btn:disabled {
+aside.diff-drawer .diff-toolbar-icon-btn:disabled {
   opacity: 0.4;
   cursor: default;
 }
@@ -318,29 +361,94 @@ aside.diff-drawer .seg-btn:disabled {
 aside.diff-drawer .diff-layout-switch {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   gap: 4px;
   margin-left: auto;
+  flex-shrink: 0;
 }
 
+aside.diff-drawer .diff-popover-menu,
 aside.diff-drawer .diff-display-options {
-  padding: 4px;
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  min-width: 188px;
+  max-width: min(260px, calc(100vw - 16px));
+  padding: 6px;
   color: var(--wb-text-primary);
   background: var(--wb-surface-elevated);
   border: 1px solid var(--wb-border-card);
-  border-radius: 10px;
-  box-shadow: var(--shadow-md);
+  border-radius: 14px;
+  box-shadow: var(--shadow-lg);
 }
 
+aside.diff-drawer .diff-popover-menu::backdrop,
+aside.diff-drawer .diff-display-options::backdrop {
+  background: transparent;
+}
+
+aside.diff-drawer .diff-popover-menu > button,
 aside.diff-drawer .diff-display-options > button {
-  border-radius: 7px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  min-height: 32px;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
   color: var(--wb-text-primary);
+  font: inherit;
   font-size: var(--text-xs);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 120ms ease;
 }
 
-aside.diff-drawer .diff-display-options > button:hover,
+aside.diff-drawer .diff-popover-menu > button:hover:not(:disabled),
+aside.diff-drawer .diff-popover-menu > button:focus-visible,
+aside.diff-drawer .diff-display-options > button:hover:not(:disabled),
 aside.diff-drawer .diff-display-options > button:focus-visible {
   background: var(--wb-hover);
+  outline: none;
+}
+
+aside.diff-drawer .diff-popover-menu > button:disabled,
+aside.diff-drawer .diff-display-options > button:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+aside.diff-drawer .diff-popover-sep {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--wb-divider);
+}
+
+aside.diff-drawer .diff-collapsed-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+}
+
+aside.diff-drawer .diff-collapsed-file-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--wb-divider);
+  background: var(--wb-surface-subtle);
+}
+
+aside.diff-drawer .diff-collapsed-file-row .diff-file-path {
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* Branch / File filter strip */
@@ -656,25 +764,81 @@ aside.diff-drawer .diff-inline-comment-box {
   padding-bottom: 8px;
 }
 
-/* Docked Commit & Push Bar */
-aside.diff-drawer .diff-commit-dock {
-  border-top: 1px solid var(--wb-divider);
-  background: var(--wb-bg);
-  padding: 10px 12px;
+/* Git Action Modal Dialogs (Commit / Create Branch / Create PR) */
+aside.diff-drawer .diff-git-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 120;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: rgba(0, 0, 0, 0.48);
+}
+
+aside.diff-drawer .diff-git-modal {
+  width: min(440px, calc(100vw - 32px));
+  display: flex;
+  flex-direction: column;
+  background: var(--wb-surface-elevated);
+  color: var(--wb-text-primary);
+  border: 1px solid var(--wb-border-card);
+  border-radius: 16px;
+  box-shadow: var(--shadow-lg);
+  overflow: hidden;
+}
+
+aside.diff-drawer .diff-git-modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 14px 16px 10px;
+  border-bottom: 1px solid var(--wb-divider);
+}
+
+aside.diff-drawer .diff-git-modal-header h2 {
+  margin: 0;
+  font-size: var(--text-base);
+  font-weight: 600;
+  color: var(--wb-text-primary);
+}
+
+aside.diff-drawer .diff-git-modal-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+}
+
+aside.diff-drawer .diff-git-modal-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
   gap: 8px;
 }
 
-aside.diff-drawer .diff-commit-box {
+aside.diff-drawer .diff-git-modal-inline-actions {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
   gap: 6px;
 }
 
+aside.diff-drawer .diff-git-modal-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 10px 16px 14px;
+  border-top: 1px solid var(--wb-divider);
+}
+
 aside.diff-drawer .commit-input {
-  flex: 1 1 180px;
+  width: 100%;
   min-width: 0;
-  height: 32px;
+  height: 34px;
   padding: 0 10px;
   border: 1px solid var(--wb-border-input);
   border-radius: 8px;
@@ -687,6 +851,7 @@ aside.diff-drawer .commit-input {
 aside.diff-drawer textarea.commit-input {
   padding: 8px 10px;
   line-height: 1.5;
+  resize: vertical;
 }
 
 aside.diff-drawer .commit-input:focus {
@@ -700,17 +865,32 @@ aside.diff-drawer .in-file-search-input::placeholder {
 }
 
 aside.diff-drawer .primary-btn.compact {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
   height: 28px;
-  padding: 0 11px;
+  padding: 0 12px;
+  border: 0;
   border-radius: 10px;
   background: var(--wb-accent);
   color: #ffffff;
   font-size: var(--text-xs);
   font-weight: 500;
   white-space: nowrap;
+  cursor: pointer;
+}
+
+aside.diff-drawer .primary-btn.compact:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
 }
 
 aside.diff-drawer .secondary-btn.compact {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
   height: 28px;
   padding: 0 10px;
   border-radius: 10px;
@@ -720,6 +900,7 @@ aside.diff-drawer .secondary-btn.compact {
   font-size: var(--text-xs);
   font-weight: 500;
   white-space: nowrap;
+  cursor: pointer;
 }
 
 aside.diff-drawer .secondary-btn.compact:hover:not(:disabled) {
@@ -727,31 +908,17 @@ aside.diff-drawer .secondary-btn.compact:hover:not(:disabled) {
   border-color: var(--wb-border-input);
 }
 
-aside.diff-drawer .diff-pr-panel {
-  padding: 10px 12px;
-  background: var(--wb-surface-subtle);
-  border: 1px solid var(--wb-border-card);
-  border-radius: 12px;
-  margin-bottom: 4px;
-}
-
-aside.diff-drawer .diff-pr-panel-header {
-  color: var(--wb-text-primary);
-}
-
-aside.diff-drawer .diff-pr-panel-footer {
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-aside.diff-drawer .diff-git-subbar {
-  flex-wrap: wrap;
-  gap: 6px 10px;
-  color: var(--wb-text-secondary);
+aside.diff-drawer .secondary-btn.compact:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
 }
 
 aside.diff-drawer .checkbox-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   color: var(--wb-text-secondary);
+  font-size: var(--text-xs);
 }
 
 /* File Browser & Editor inside Drawer */
@@ -829,41 +996,6 @@ aside.diff-drawer .file-image-preview {
   background: var(--wb-surface-subtle);
 }
 
-/* Summary & Artifacts Tab */
-aside.diff-drawer .workbench-summary-body {
-  padding: 12px;
-  gap: 12px;
-  background: var(--wb-bg);
-}
-
-aside.diff-drawer .workbench-section-card {
-  padding: 12px 14px;
-  background: var(--wb-bg);
-  border: 1px solid var(--wb-border-card);
-  border-radius: 12px;
-}
-
-aside.diff-drawer .workbench-section-title {
-  color: var(--wb-text-primary);
-  font-weight: 500;
-}
-
-aside.diff-drawer .workbench-artifact-item summary {
-  padding: 6px 10px;
-  border-radius: 8px;
-  background: var(--wb-active);
-  color: var(--wb-text-primary);
-}
-
-aside.diff-drawer .workbench-artifact-pre {
-  margin-top: 6px;
-  padding: 10px 12px;
-  border-radius: 8px;
-  background: var(--wb-surface-subtle);
-  border: 1px solid var(--wb-divider);
-  color: var(--wb-text-primary);
-}
-
 /* Ultra-thin scrollbars across all workbench scroll areas */
 aside.diff-drawer .diff-code-container,
 aside.diff-drawer .diff-code-content,
@@ -871,8 +1003,6 @@ aside.diff-drawer .diff-file-items,
 aside.diff-drawer .workspace-all-files,
 aside.diff-drawer .file-browser-list,
 aside.diff-drawer .file-editor-textarea,
-aside.diff-drawer .workbench-summary-body,
-aside.diff-drawer .workbench-artifact-pre,
 aside.diff-drawer .diff-split-col {
   scrollbar-width: thin;
   scrollbar-color: var(--wb-scrollbar) transparent;

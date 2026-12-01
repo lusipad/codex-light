@@ -2,21 +2,13 @@
   gap: var(--settings-section-gap, 40px);
 }
 
-.personalization-overview {
-  margin: -29px 0 -7px;
-  color: var(--settings-subtitle-color, var(--text-secondary));
-  font-size: calc(14px * var(--font-ui-scale, 1));
-  font-weight: 430;
-  line-height: 24px;
-}
-
 .personalization-banner.error-banner,
 .personalization-banner.success-banner,
 .personalization-banner {
   margin: 0;
   padding: 12px 0;
   border: 0;
-  border-bottom: 1px solid var(--settings-divider, var(--border-subtle));
+  border-bottom: 1px solid var(--settings-divider, #2b2b2b);
   border-radius: 0;
   background: transparent;
   justify-content: space-between;
@@ -41,7 +33,7 @@
   min-height: 46px;
   box-sizing: border-box;
   padding: 0 0 6px;
-  border-bottom: 1px solid var(--settings-divider, var(--border-subtle));
+  border-bottom: 1px solid var(--settings-divider, #2b2b2b);
 }
 
 .personalization-section-header > h3 {
@@ -134,11 +126,31 @@
 }
 
 .personalization-settings .primary-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   height: var(--settings-control-height, 28px);
   min-height: var(--settings-control-height, 28px);
   padding: 0 12px;
+  border: 0;
   border-radius: 10px;
+  background: var(--settings-primary-btn-bg, #ffffff);
+  color: var(--settings-primary-btn-fg, #0d0d0d);
   font-size: calc(13px * var(--font-ui-scale, 1));
+  font-weight: 500;
+}
+
+.personalization-settings .primary-btn:not(:disabled):hover {
+  background: var(--settings-primary-btn-hover-bg, rgba(255, 255, 255, 0.88));
+}
+
+[data-theme="light"] .personalization-settings .primary-btn {
+  background: var(--settings-primary-btn-bg, #0d0d0d);
+  color: var(--settings-primary-btn-fg, #ffffff);
+}
+
+[data-theme="light"] .personalization-settings .primary-btn:not(:disabled):hover {
+  background: var(--settings-primary-btn-hover-bg, rgba(13, 13, 13, 0.86));
 }
 
 .personalization-editor {
@@ -203,14 +215,15 @@
   box-sizing: border-box;
   width: 100%;
   min-height: 260px;
-  border: 1px solid rgba(255, 255, 255, 0.18);
+  border: 1px solid var(--settings-control-border, rgba(255, 255, 255, 0.14));
   border-radius: 8px;
-  background: var(--settings-control-bg, var(--bg-input));
+  background: var(--settings-control-bg, rgba(255, 255, 255, 0.031));
   color: var(--settings-text-primary, var(--text-primary));
 }
 
 [data-theme="light"] .personalization-editor .code-editor-textarea {
-  border-color: rgba(26, 28, 31, 0.14);
+  border-color: var(--settings-control-border, rgba(26, 28, 31, 0.14));
+  background: var(--settings-control-bg, #ffffff);
 }
 
 .personalization-override-notice {

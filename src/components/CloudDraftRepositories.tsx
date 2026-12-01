@@ -21,11 +21,12 @@ export function CloudDraftRepositories({ original, selection, disabled, identity
   const trigger = useRef<HTMLButtonElement>(null);
   return <section>
     <header className="cloud-draft-repository-heading"><h3>代码仓库</h3>
-      <button ref={trigger} type="button" className="back-to-app-pill" aria-label="Manage repositories"
-        aria-haspopup="dialog" disabled={disabled} onClick={() => setOpen(true)}>Manage</button>
+      <button ref={trigger} type="button" className="back-to-app-pill" aria-label="管理代码仓库"
+        aria-haspopup="dialog" disabled={disabled} title={disabled ? "当前状态暂不可修改代码仓库" : undefined} onClick={() => setOpen(true)}>管理</button>
     </header>
     {selection.map(repo => <div key={repo.id} className="cloud-envs-config-repo"><span>{repo.name}</span><span>{repo.ref}</span>
-      <button type="button" className="window-chrome-icon-btn" aria-label={`Remove ${repo.name}`} disabled={disabled}
+      <button type="button" className="window-chrome-icon-btn" aria-label={`移除 ${repo.name}`} disabled={disabled}
+        title={disabled ? "当前状态暂不可移除代码仓库" : undefined}
         onClick={() => onChange(selection.filter(row => row.id !== repo.id))}><X size={13} aria-hidden="true" /></button>
     </div>)}
     {open && <CloudRepositoryDialog original={original} initial={selection} identity={identity} scope={scope}
@@ -89,11 +90,14 @@ export function CloudRepositoryDialog({ original, initial, identity, scope, onCl
     }}
     onKeyDown={event => {
       event.stopPropagation();
+      if (composing.current || event.nativeEvent?.isComposing || event.keyCode === 229) {
+        if (event.key === "Escape") event.preventDefault();
+        return;
+      }
       if (event.key === "Enter" && event.target instanceof HTMLInputElement && event.target.type === "search") event.preventDefault();
-      if (event.key === "Escape" && (composing.current || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229)) event.preventDefault();
     }}>
     <div>
-      <header className="cloud-draft-repository-heading"><h3 id={heading}>{create ? "创建云端环境" : "Add git repository"}</h3>
+      <header className="cloud-draft-repository-heading"><h3 id={heading}>{create ? "创建云端环境" : "添加 Git 代码仓库"}</h3>
         <button type="button" className="window-chrome-icon-btn" aria-label="关闭仓库选择器" onClick={onClose}><X size={16} aria-hidden="true" /></button>
       </header>
       {create && <p>选择代码仓库，以便 Codex 确定需要安装哪些内容以及如何配置你的环境</p>}
@@ -112,7 +116,8 @@ export function CloudRepositoryDialog({ original, initial, identity, scope, onCl
         {create && <span className="cloud-create-repository-count" role="status">{selected.length ? `已选择 ${selected.length} 项` : "未选择任何项"}</span>}
         <button type="button" onClick={onClose}>取消</button>
         <button type="button" disabled={selected.length > maxRepositories || !validSelection}
-          onClick={() => onSave(selected)}>{create ? "开始设置" : "Save"}</button></footer>
+          title={selected.length > maxRepositories ? `最多选择 ${maxRepositories} 个代码仓库` : !validSelection ? (create ? "请先选择有效的代码仓库" : "尚未修改代码仓库选择") : undefined}
+          onClick={() => onSave(selected)}>{create ? "开始设置" : "保存"}</button></footer>
     </div>
   </dialog>;
 }

@@ -16,10 +16,10 @@ const titlebarHeightMatch = stylesCss.match(/--app-titlebar-height:\s*([0-9]+px)
 assert.ok(titlebarHeightMatch, "DIFF-01A-01: styles.css must define --app-titlebar-height");
 assert.strictEqual(
   titlebarHeightMatch[1],
-  "36px",
-  `DIFF-01A-01: current Windows application menu bar must use 36px (currently: ${titlebarHeightMatch[1]})`
+  "46px",
+  `DIFF-01A-01: official 26.1120 Windows toolbar height must use 46px (currently: ${titlebarHeightMatch[1]})`
 );
-console.log("PASS DIFF-01A-01: current Windows application menu bar declared as 36px; rendered verification remains separate");
+console.log("PASS DIFF-01A-01: official 26.1120 Windows toolbar height declared as 46px; rendered verification remains separate");
 
 // 2. DIFF-01A-02: Window controls CSS height and alignment rules
 assert.ok(

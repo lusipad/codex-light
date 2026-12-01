@@ -72,12 +72,15 @@ assert.ok(
     settingsSource.includes("应用偏好设置") &&
     settingsSource.includes("审查链接的打开位置") &&
     settingsSource.includes("遵循浏览器设置") &&
+    settingsSource.includes("将审查链接复制为") &&
     settingsSource.includes("审查说明") &&
+    settingsSource.includes("代码导航") &&
+    settingsSource.includes("启用代码导航") &&
+    settingsSource.includes("代码仓库") &&
+    settingsSource.includes("关联 GitHub 账户以配置代码仓库审查") &&
     providerSource.includes("代码审查服务提供商") &&
-    !settingsSource.includes("将审查链接复制为") &&
-    !settingsSource.includes("审查智能体") &&
-    !settingsSource.includes("代码导航"),
-  "CodeReviewSettings & ReviewProviderSettings match 26.1120 S23 UI/zh-CN copy and keep unconsumed conditional entries hidden"
+    !settingsSource.includes("审查智能体"),
+  "CodeReviewSettings & ReviewProviderSettings match 26.1120 S24 UI/zh-CN copy with honest disabled placeholders"
 );
 
 console.log("ALL CODE REVIEW VERIFICATIONS PASSED!");

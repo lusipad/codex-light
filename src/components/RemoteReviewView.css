@@ -1,7 +1,41 @@
-/* Remote Pull Request Review — 26.1120 clean flat canvas & 1px dividers */
+/* Remote Pull Request Review — 26.1120 clean flat canvas, onboarding & dual-theme 1px dividers */
 .remote-review-view {
+  --remote-review-surface: var(--bg-main, #181818);
+  --remote-review-emblem-bg: #212121;
+  --remote-review-emblem-border: rgba(255, 255, 255, 0.1);
+  --remote-review-emblem-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+  --remote-review-btn-secondary-bg: rgba(255, 255, 255, 0.06);
+  --remote-review-btn-secondary-border: rgba(255, 255, 255, 0.12);
+  --remote-review-btn-secondary-hover: rgba(255, 255, 255, 0.11);
+  background: var(--remote-review-surface);
   overflow-x: hidden;
   min-height: 0;
+}
+
+[data-theme="light"] .remote-review-view {
+  --remote-review-surface: #ffffff;
+  --remote-review-emblem-bg: #ffffff;
+  --remote-review-emblem-border: rgba(26, 28, 31, 0.1);
+  --remote-review-emblem-shadow: 0 6px 20px rgba(26, 28, 31, 0.08);
+  --remote-review-btn-secondary-bg: rgba(26, 28, 31, 0.045);
+  --remote-review-btn-secondary-border: rgba(26, 28, 31, 0.118);
+  --remote-review-btn-secondary-hover: rgba(26, 28, 31, 0.08);
+  --review-divider: rgba(26, 28, 31, 0.08);
+  --review-control-bg: rgba(255, 255, 255, 0.96);
+  --review-control-hover: rgba(26, 28, 31, 0.045);
+  --review-control-border: rgba(26, 28, 31, 0.118);
+  --review-input-bg: #ffffff;
+  --review-muted: rgba(26, 28, 31, 0.494);
+  --review-subtitle: rgba(26, 28, 31, 0.65);
+  --review-code-bg: rgba(26, 28, 31, 0.045);
+  color: #1a1c1f;
+}
+
+.remote-review-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  min-height: 32px;
 }
 
 .remote-review-view .review-header-left {
@@ -10,6 +44,115 @@
 
 .remote-review-view .review-back-btn {
   margin-top: 0;
+}
+
+/* Official 154846 centered onboarding */
+.remote-review-onboarding {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 20px;
+  max-width: 448px;
+  width: 100%;
+  margin: 32px auto 12px;
+  padding: 0 12px;
+}
+
+.remote-review-onboarding-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 64px;
+  height: 64px;
+  border-radius: 16px;
+  background: var(--remote-review-emblem-bg);
+  border: 1px solid var(--remote-review-emblem-border);
+  box-shadow: var(--remote-review-emblem-shadow);
+  color: var(--text-primary);
+  flex-shrink: 0;
+}
+
+.remote-review-onboarding-copy {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.remote-review-onboarding-title {
+  margin: 0;
+  font-size: calc(24px * var(--font-ui-scale, 1));
+  line-height: 28.8px;
+  font-weight: 500;
+  color: var(--text-primary);
+}
+
+.remote-review-onboarding-desc {
+  margin: 0;
+  font-size: calc(14px * var(--font-ui-scale, 1));
+  line-height: 22px;
+  color: var(--review-subtitle);
+  user-select: none;
+}
+
+.remote-review-onboarding-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  max-width: 248px;
+}
+
+.remote-review-provider-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  height: 36px;
+  padding: 0 18px;
+  border-radius: 9999px;
+  border: 1px solid transparent;
+  font: inherit;
+  font-size: calc(13.5px * var(--font-ui-scale, 1));
+  font-weight: 500;
+  line-height: 18px;
+  cursor: pointer;
+  transition: opacity 120ms ease, background-color 120ms ease, border-color 120ms ease;
+}
+
+.remote-review-provider-btn.is-primary {
+  background: var(--composer-action-bg, #ffffff);
+  color: var(--composer-action-fg, #0d0d0d);
+}
+
+.remote-review-provider-btn.is-secondary {
+  background: var(--remote-review-btn-secondary-bg);
+  border-color: var(--remote-review-btn-secondary-border);
+  color: var(--text-primary);
+}
+
+.remote-review-provider-btn:hover:not(:disabled) {
+  opacity: 0.9;
+}
+
+.remote-review-provider-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+/* Compact manual PR URL block below onboarding */
+.remote-review-manual-block {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-width: 560px;
+  width: 100%;
+  margin: 8px auto 0;
+  padding-top: 20px;
+  border-top: 1px solid var(--review-divider);
 }
 
 .remote-review-url-form {
@@ -21,38 +164,62 @@
   border-bottom: 1px solid var(--review-divider);
 }
 
+.remote-review-url-form.is-compact {
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+
 .remote-review-url-form .form-field {
-  flex: 1 1 280px;
+  flex: 1 1 240px;
   margin: 0;
   min-width: 0;
 }
 
 .remote-review-url-form .form-field > span {
-  font-size: calc(13px * var(--font-ui-scale, 1));
+  font-size: calc(12.5px * var(--font-ui-scale, 1));
   font-weight: 500;
-  color: var(--text-primary);
+  color: var(--review-subtitle);
 }
 
 .remote-review-url-form .form-field input[type="text"] {
-  height: 36px;
+  height: 32px;
   padding: 0 14px;
   border-radius: 9999px;
   background: var(--review-input-bg);
   border: 1px solid var(--review-control-border);
   color: var(--text-primary);
   font-size: calc(13px * var(--font-ui-scale, 1));
+  outline: none;
+  box-shadow: none;
+}
+
+.remote-review-url-form .form-field input[type="text"]:focus,
+.remote-review-url-form .form-field input[type="text"]:focus-visible {
+  border-color: var(--border-focus);
+  box-shadow: none;
+  outline: none;
 }
 
 .remote-review-url-form .primary-btn {
-  height: 36px;
+  height: 32px;
   border-radius: 9999px;
-  padding: 0 18px;
+  padding: 0 16px;
   flex-shrink: 0;
+  font-weight: 500;
 }
 
+.remote-review-url-hint {
+  margin: 0;
+  text-align: center;
+  font-size: calc(12.5px * var(--font-ui-scale, 1));
+  line-height: 18px;
+  color: var(--review-muted);
+}
+
+.remote-review-status,
 .remote-review-view > p[role="status"] {
   margin: 0;
-  padding: 64px 12px;
+  padding: 48px 12px;
   text-align: center;
   font-size: calc(14px * var(--font-ui-scale, 1));
   color: var(--review-muted);
@@ -156,4 +323,19 @@
   background: var(--review-control-bg);
   color: var(--text-primary);
   font-size: calc(13px * var(--font-ui-scale, 1));
+  outline: none;
+  box-shadow: none;
+}
+
+.remote-review-view .remote-review-comparison-header .form-field select:focus,
+.remote-review-view .remote-review-comparison-header .form-field select:focus-visible {
+  border-color: var(--border-focus);
+  box-shadow: none;
+  outline: none;
+}
+
+[data-theme="light"] .remote-review-diff {
+  background: rgba(26, 28, 31, 0.035);
+  border-color: rgba(26, 28, 31, 0.08);
+  color: #1a1c1f;
 }

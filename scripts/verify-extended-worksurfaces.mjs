@@ -43,13 +43,13 @@ const navSource = fs.readFileSync(
 
 assert.ok(navSource.includes('"projects"'), "NavigationRail must include projects");
 assert.ok(!navSource.includes('"worktrees"'), "NavigationRail must not expose retired standalone worktrees custom wheel");
-assert.ok(navSource.includes('"sites"'), "NavigationRail must include sites");
+assert.ok(!navSource.includes('"sites"'), "CW-05: NavigationRail Explore strips non-official sites custom wheel (still routed via App.tsx)");
 assert.ok(navSource.includes('"library"'), "NavigationRail must include library");
 assert.ok(navSource.includes('"images"'), "NavigationRail must include images");
 assert.ok(navSource.includes('"gpts"'), "NavigationRail must include gpts");
 assert.ok(
-  navSource.includes('"cloud-environments"'),
-  "NavigationRail must include cloud-environments"
+  !navSource.includes('"cloud-environments"'),
+  "CW-05: NavigationRail Explore strips non-official cloud-environments custom wheel (still routed via App.tsx)"
 );
 
 console.log("ALL EXTENDED WORKSURFACES (17-23) VERIFICATIONS PASSED!");

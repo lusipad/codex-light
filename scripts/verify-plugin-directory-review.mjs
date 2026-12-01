@@ -50,7 +50,7 @@ await check("deep-link response identity accepts local and raw remote identities
     try {
       assert.ok(view.nodes(view.tree).some(node => node.type === "PluginDirectoryDetail" && node.props.detail.summary.name === summary.name),
         `valid identity ${id} must render its confirmed metadata`);
-      assert.ok(view.nodes(view.tree).some(node => node.type === "button" && view.text(node) === "安装" && !node.props.disabled),
+      assert.ok(view.nodes(view.tree).some(node => node.type === "button" && view.text(node) === "安装插件" && !node.props.disabled),
         `valid identity ${id} retains its available installation action`);
     } finally { view.unmount(); }
   }
@@ -61,7 +61,7 @@ await check("deep-link rejects metadata belonging to a different plugin", async 
   try {
     assert.equal(view.nodes(view.tree).some(node => node.type === "PluginDirectoryDetail" && node.props.detail.summary.name === summary.name), false,
       "a mismatching response must not replace the requested plugin identity");
-    assert.equal(view.nodes(view.tree).some(node => node.type === "button" && view.text(node) === "安装" && !node.props.disabled), false,
+    assert.equal(view.nodes(view.tree).some(node => node.type === "button" && view.text(node) === "安装插件" && !node.props.disabled), false,
       "a mismatching response must not expose an enabled installation action");
     assert.match(view.text(view.tree), /无法加载插件/,
       "identity rejection remains visible and retryable rather than becoming a blank detail page");

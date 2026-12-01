@@ -720,7 +720,7 @@ export function ProfileSettings({
             )}
 
             {state.data && account?.type !== "chatgpt" && (
-              <section className="public-profile-card public-profile-empty-card">
+              <section className="public-profile-empty-card">
                 <div className="public-profile-empty-icon">
                   <PersonCircleIcon size={28} />
                 </div>
@@ -728,14 +728,16 @@ export function ProfileSettings({
                   <h2>{nonChatGptStatus.title}</h2>
                   <p>{nonChatGptStatus.description}</p>
                 </div>
-                <button
-                  type="button"
-                  className="secondary-btn public-profile-refresh"
-                  disabled={state.saving || state.loading}
-                  onClick={reload}
-                >
-                  重新读取
-                </button>
+                <div className="public-profile-empty-actions">
+                  <button
+                    type="button"
+                    className="secondary-btn"
+                    disabled
+                    title="使用 ChatGPT 账户登录后可编辑个人资料"
+                  >
+                    编辑个人资料
+                  </button>
+                </div>
               </section>
             )}
 

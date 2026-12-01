@@ -1,11 +1,20 @@
 import React, { useState, useRef, useEffect } from "react";
 import { PetSpeciesId, InstalledPetItem, PET_SPECIES_LIST } from "../types";
-import { SendArrowIcon, SettingsIcon, XIcon, SparklesIcon } from "./Icons";
+import { SendArrowIcon, XIcon, SparklesIcon } from "./Icons";
 import { PetSprite } from "./PetSprite";
 import { BuiltInPetAvatar, isBuiltInPetSpecies, type BuiltInPetState } from "./BuiltInPetAvatar";
+import "./MiniPetWidget.css";
 
 const MINI_PET_POSITION_KEY = "codex_mini_pet_position_v1";
 const DRAG_THRESHOLD_PX = 5;
+
+function MiniVoiceWaveIcon() {
+  return (
+    <svg width={14} height={14} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden="true">
+      <path d="M3 6.5v3M6 4.2v7.6M9.5 3v10M13 6v4" />
+    </svg>
+  );
+}
 
 export interface MiniPetPosition {
   left: number;
@@ -101,6 +110,7 @@ export const MiniPetWidget: React.FC<MiniPetWidgetProps> = ({
     standalone ? null : loadStoredMiniPetPosition()
   );
   const inputRef = useRef<HTMLInputElement>(null);
+  const avatarBtnRef = useRef<HTMLButtonElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const pending = useRef(false);
   const generation = useRef(0);
@@ -173,6 +183,17 @@ export const MiniPetWidget: React.FC<MiniPetWidgetProps> = ({
       ? clampMiniPetPosition(position, window.innerWidth, window.innerHeight, baseWidth, baseHeight)
       : null;
 
+  const collapseQuickChat = (restoreFocus: boolean) => {
+    setExpanded(false);
+    if (restoreFocus) {
+      if (typeof requestAnimationFrame === "function") {
+        requestAnimationFrame(() => avatarBtnRef.current?.focus({ preventScroll: true }));
+      } else {
+        avatarBtnRef.current?.focus({ preventScroll: true });
+      }
+    }
+  };
+
   const handleSend = async () => {
     const trimmed = promptText.trim();
     if (!trimmed || pending.current) return;
@@ -202,7 +223,7 @@ export const MiniPetWidget: React.FC<MiniPetWidgetProps> = ({
     } else if (e.key === "Escape") {
       e.preventDefault();
       e.stopPropagation();
-      setExpanded(false);
+      collapseQuickChat(true);
     }
   };
 
@@ -277,17 +298,18 @@ export const MiniPetWidget: React.FC<MiniPetWidgetProps> = ({
     setExpanded((prev) => !prev);
   };
 
+  // Exact Official 26.1120 zh-CN status labels (avatarOverlay.status*)
   const badgeLabel =
     effectiveState === "waiting"
       ? pendingApprovalCount > 1
-        ? `等待审批 (${pendingApprovalCount})`
-        : "等待审批"
+        ? `需要输入 (${pendingApprovalCount})`
+        : "需要输入"
       : effectiveState === "running"
-        ? "Working..."
+        ? "正在运行"
         : effectiveState === "waving"
-          ? "已完成"
+          ? "就绪"
           : effectiveState === "failed"
-            ? "执行失败"
+            ? "已拦截"
             : null;
 
   const capsuleAlignLeft =
@@ -303,6 +325,7 @@ export const MiniPetWidget: React.FC<MiniPetWidgetProps> = ({
         width: baseWidth,
       }
     : undefined;
+  const hasDraft = Boolean(promptText.trim());
 
   return (
     <div
@@ -313,10 +336,10 @@ export const MiniPetWidget: React.FC<MiniPetWidgetProps> = ({
       data-standalone={standalone ? "true" : "false"}
       style={containerStyle}
     >
-      {/* ── Quick Chat Capsule (_QuickChatMaterial_1emyd_2) ── */}
+      {/* ── Quick Chat Capsule (Official 29bd17e50f11.css 40px / r=20px dual-theme glass) ── */}
       {expanded && (
         <div className="codex-quick-chat-shell">
-          <div className="quick-chat-pill-bar" role="toolbar" aria-label="Mini 快捷操作">
+          <div className="quick-chat-pill-bar" role="toolbar" aria-label="快捷聊天操作">
             {onNewChat && (
               <button
                 id="mini-pet-new-chat"
@@ -324,7 +347,7 @@ export const MiniPetWidget: React.FC<MiniPetWidgetProps> = ({
                 className="quick-chat-pill-btn"
                 onClick={() => {
                   onNewChat();
-                  setExpanded(false);
+                  collapseQuickChat(false);
                 }}
               >
                 新聊天
@@ -335,9 +358,11 @@ export const MiniPetWidget: React.FC<MiniPetWidgetProps> = ({
                 id="mini-pet-open-settings"
                 type="button"
                 className="quick-chat-pill-btn"
+                title="迷你界面和智能伙伴设置"
+                aria-label="迷你界面和智能伙伴设置"
                 onClick={() => {
                   onOpenSettings("pets");
-                  setExpanded(false);
+                  collapseQuickChat(false);
                 }}
               >
                 设置
@@ -348,7 +373,7 @@ export const MiniPetWidget: React.FC<MiniPetWidgetProps> = ({
               type="button"
               className="quick-chat-pill-btn"
               onClick={() => {
-                setExpanded(false);
+                collapseQuickChat(false);
                 onClose();
               }}
             >
@@ -361,7 +386,7 @@ export const MiniPetWidget: React.FC<MiniPetWidgetProps> = ({
             data-testid="codex-quick-chat-capsule"
             data-avatar-overlay-material-variant="quick-chat"
           >
-            <div className="quick-chat-leading-icon" title={petName}>
+            <div className="quick-chat-leading-icon" title={petName} aria-hidden="true">
               <SparklesIcon size={15} />
             </div>
 
@@ -369,42 +394,44 @@ export const MiniPetWidget: React.FC<MiniPetWidgetProps> = ({
               ref={inputRef}
               type="text"
               className="quick-chat-input"
-              placeholder="Ask Codex anything..."
+              aria-label="随心输入"
+              placeholder="随心输入"
               value={promptText}
               onChange={(e) => setPromptText(e.target.value)}
               onKeyDown={handleKeyDown}
             />
 
             <div className="quick-chat-actions">
-              <button
-                type="button"
-                className={`quick-chat-send-btn ${promptText.trim() ? "ready" : "disabled"}`}
-                onClick={handleSend}
-                disabled={!promptText.trim() || sending}
-                title="Send message (Enter)"
-              >
-                <SendArrowIcon size={14} />
-              </button>
-
-              {onOpenSettings && (
+              {!hasDraft && (
                 <button
                   type="button"
-                  className="quick-chat-icon-btn"
-                  onClick={() => {
-                    onOpenSettings("pets");
-                    setExpanded(false);
-                  }}
-                  title="Mini & Pets settings"
+                  className="quick-chat-voice-btn"
+                  disabled
+                  aria-disabled="true"
+                  title="实时语音聊天暂不支持"
+                  aria-label="开始语音聊天（暂不支持）"
                 >
-                  <SettingsIcon size={14} />
+                  <MiniVoiceWaveIcon />
                 </button>
               )}
 
               <button
                 type="button"
+                className={`quick-chat-send-btn ${hasDraft ? "ready" : "disabled"}`}
+                onClick={handleSend}
+                disabled={!hasDraft || sending}
+                title="发送消息"
+                aria-label="发送消息"
+              >
+                <SendArrowIcon size={14} />
+              </button>
+
+              <button
+                type="button"
                 className="quick-chat-icon-btn"
-                onClick={() => setExpanded(false)}
-                title="Close Quick Chat (Esc)"
+                onClick={() => collapseQuickChat(true)}
+                title="收起快捷聊天 (Esc)"
+                aria-label="收起快捷聊天 (Esc)"
               >
                 <XIcon size={13} />
               </button>
@@ -432,12 +459,15 @@ export const MiniPetWidget: React.FC<MiniPetWidgetProps> = ({
 
         {/* The Sprite Character Button */}
         <button
+          ref={avatarBtnRef}
           type="button"
           className={`codex-avatar-button${!hasCustomSprite && isBuiltIn ? " is-builtin" : ""}`}
           data-testid="avatar-mascot-button"
+          aria-label={`${petName}快捷聊天`}
+          aria-expanded={expanded}
           onPointerDown={handleAvatarPointerDown}
           onClick={handleAvatarClick}
-          title={`${petName} · 点击打开快捷对话，按住拖动位置`}
+          title={`${petName} · 点击打开快捷聊天，按住拖动位置`}
           style={{ width: baseWidth }}
         >
           {hasCustomSprite ? (

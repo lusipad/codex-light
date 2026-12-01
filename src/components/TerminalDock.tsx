@@ -5,7 +5,7 @@ import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
 import type { DesktopOpenPreferences } from "./GeneralOpenPreferences";
-import { PlusIcon, TerminalIcon, TrashIcon, XIcon } from "./Icons";
+import { CheckIcon, EllipsisIcon, PlusIcon, TerminalIcon, TrashIcon, XIcon } from "./Icons";
 import { createTerminalOutput, type TerminalOutputData, type TerminalOutputExit, type TerminalSnapshot } from "../terminalOutput";
 import type { EnvironmentActionRunRequest } from "../environmentActions";
 import { copyTextToClipboard } from "../clipboard";
@@ -54,6 +54,7 @@ type TerminalDockPosition = "left" | "right" | "bottom";
 type TerminalDropPreview = { position: TerminalDockPosition | null };
 const terminalDockPositions = ["left", "right", "bottom"] as const;
 const terminalDockLabels = { left: "左侧终端", right: "右侧终端", bottom: "底部终端" };
+const terminalPlacementLabels: Record<TerminalDockPosition, string> = { left: "左侧", right: "右侧", bottom: "底部" };
 
 async function readTerminalLocation(): Promise<"bottom" | "right"> {
   const launcher = await invoke<unknown>("desktop_state_get", { key: BOTTOM_PANEL_LAUNCHER_KEY }).catch(() => null);
@@ -95,6 +96,9 @@ export const TerminalDock: React.FC<TerminalDockProps> = ({
   const [shellOptions, setShellOptions] = useState<{ id: string; label: string }[]>([]);
   const [fontSize, setFontSize] = useState<number>(12);
   const [actionsOpen, setActionsOpen] = useState<TerminalDockPosition | false>(false);
+  const [actionsMenuPos, setActionsMenuPos] = useState<{ top?: number; bottom?: number; left: number }>({ top: 0, left: 0 });
+  const [sessionErrors, setSessionErrors] = useState<Record<string, string>>({});
+  const [reloadEpochs, setReloadEpochs] = useState<Record<string, number>>({});
   const [hiddenDocks, setHiddenDocks] = useState<TerminalDockPosition[]>([]);
   const [panelFocusId, setPanelFocusId] = useState<string | null>(null);
   const handledPanelRequest = useRef<TerminalPanelRequest | null>(null);
@@ -393,7 +397,7 @@ export const TerminalDock: React.FC<TerminalDockProps> = ({
           else complete();
         },
         onExit() {
-          if (isCurrent()) term.writeln("\r\n\x1b[33m[进程已退出 Process exited]\x1b[0m");
+          if (isCurrent()) term.writeln("\r\n\x1b[33mShell 已退出\x1b[0m");
         },
       });
 
@@ -529,12 +533,24 @@ export const TerminalDock: React.FC<TerminalDockProps> = ({
           term.options.disableStdin = false;
           output.attach(info);
           finishAction();
+          if (typeof setSessionErrors === "function") {
+            setSessionErrors((prev) => {
+              if (!(activeTab.id in prev)) return prev;
+              const next = { ...prev };
+              delete next[activeTab.id];
+              return next;
+            });
+          }
           return hydration;
         })
         .catch((err) => {
           finishAction(String(err));
           if (xtermMapRef.current.get(activeTab.id)?.term === term) {
-            term.writeln(`\x1b[31m无法启动终端会话: ${String(err)}\x1b[0m`);
+            if (typeof setSessionErrors === "function") {
+              setSessionErrors((prev) => ({ ...prev, [activeTab.id]: String(err) }));
+            } else {
+              term.writeln(`\x1b[31m终端出错: ${String(err)}\x1b[0m`);
+            }
           }
           return false;
         });
@@ -595,7 +611,7 @@ export const TerminalDock: React.FC<TerminalDockProps> = ({
       return container ? [attachDockTerminal(group.selected, container)] : [];
     });
     return () => cleanups.forEach(cleanup => cleanup());
-  }, [open, selection, tabs, hiddenDocks, cwd, fontSize, selectedShell]);
+  }, [open, selection, tabs, hiddenDocks, cwd, fontSize, selectedShell, reloadEpochs]);
 
   useEffect(() => {
     if (!open || !pendingCommand || pendingCommand.id === lastExecutedCmdId.current) return;
@@ -649,11 +665,15 @@ export const TerminalDock: React.FC<TerminalDockProps> = ({
   const addNewTerminal = (dockPosition: TerminalDockPosition = "bottom") => {
     const idx = tabs.length + 1;
     const id = crypto.randomUUID();
-    const shellMeta =
-      shellOptions.find((s) => s.id === selectedShell) || { label: "终端" };
+    const trimmedCwd = (cwd || "").trim().replace(/[\\/]+$/, "");
+    const cwdParts = trimmedCwd && trimmedCwd !== "." ? trimmedCwd.split(/[\\/]/).filter(Boolean) : [];
+    const cwdBase = cwdParts[cwdParts.length - 1] ?? "";
+    const defaultTitle = cwdBase && !/^[a-z]:$/i.test(cwdBase)
+      ? (idx > 1 ? `${cwdBase} ${idx}` : cwdBase)
+      : `终端 ${idx}`;
     const next: SessionTab = {
       id,
-      title: `${shellMeta.label} ${idx}`,
+      title: defaultTitle,
       cwd: cwd || ".",
       shell: selectedShell,
       dockPosition,
@@ -709,11 +729,46 @@ export const TerminalDock: React.FC<TerminalDockProps> = ({
     setPanelFocusId(null);
   }, [open, panelFocusId]);
 
-  const interruptActiveTerminal = (sessionId = activeTabId) => {
-    invoke("terminal_write", {
-      sessionId,
-      data: "\x03",
-    }).catch(() => {});
+  const reloadTerminalSession = (sessionId: string) => {
+    setSessionErrors((prev) => {
+      if (!(sessionId in prev)) return prev;
+      const next = { ...prev };
+      delete next[sessionId];
+      return next;
+    });
+    const entry = xtermMapRef.current.get(sessionId);
+    if (entry) {
+      entry.releaseInput?.();
+      entry.cancelAction?.();
+      entry.output.dispose();
+      entry.cancelHydration();
+      entry.term.dispose();
+      entry.el.remove();
+      xtermMapRef.current.delete(sessionId);
+    }
+    setReloadEpochs((prev) => ({ ...prev, [sessionId]: (prev[sessionId] ?? 0) + 1 }));
+  };
+
+  const toggleActionsMenu = (event: React.MouseEvent<HTMLButtonElement>, dockPosition: TerminalDockPosition) => {
+    if (actionsOpen === dockPosition) {
+      setActionsOpen(false);
+      return;
+    }
+    const rect = event.currentTarget.getBoundingClientRect();
+    const menuWidth = 220;
+    const vw = typeof window !== "undefined" ? window.innerWidth : 1280;
+    const vh = typeof window !== "undefined" ? window.innerHeight : 860;
+    const left = Math.max(8, Math.min(rect.right - menuWidth, vw - menuWidth - 8));
+    const spaceBelow = vh - rect.bottom;
+    if (spaceBelow < 280 && rect.top > 220) {
+      setActionsMenuPos({ bottom: Math.max(8, vh - rect.top + 4), left });
+    } else {
+      setActionsMenuPos({ top: rect.bottom + 4, left });
+    }
+    setActionsOpen(dockPosition);
+    requestAnimationFrame(() => {
+      actionsPanelsRef.current.get(dockPosition)?.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus();
+    });
   };
 
   const moveActiveDock = (position: TerminalDockPosition, tabId = activeTabId) => {
@@ -848,6 +903,14 @@ export const TerminalDock: React.FC<TerminalDockProps> = ({
       const action = tabs.find(tab => tab.id === id)?.action;
       if (action) onActionResultRef.current?.(action.id, "终端标签页已关闭，操作未发送。");
     }
+    if (typeof setSessionErrors === "function") {
+      setSessionErrors((prev) => {
+        if (!(id in prev)) return prev;
+        const next = { ...prev };
+        delete next[id];
+        return next;
+      });
+    }
     const remaining = tabs.filter((t) => t.id !== id);
     if (remaining.length === 0) {
       onClose();
@@ -948,96 +1011,135 @@ export const TerminalDock: React.FC<TerminalDockProps> = ({
           </button>
         </div>
         <div className="terminal-dock-actions">
-          <button className="icon-btn" ref={node => {
-            if (node) actionsTriggersRef.current.set(dockPosition, node);
-            else actionsTriggersRef.current.delete(dockPosition);
-          }} aria-expanded={actionsVisible}
-            aria-controls={`terminal-session-actions-${dockPosition}`} aria-label="终端操作" title="终端操作"
-            onClick={() => setActionsOpen(value => value === dockPosition ? false : dockPosition)}>···</button>
-          <button className="icon-btn" onClick={() => hideDock(dockPosition)} title={`隐藏${terminalDockLabels[dockPosition]}`}
+          <button
+            type="button"
+            className="icon-btn"
+            ref={node => {
+              if (node) actionsTriggersRef.current.set(dockPosition, node);
+              else actionsTriggersRef.current.delete(dockPosition);
+            }}
+            aria-expanded={actionsVisible}
+            aria-haspopup="menu"
+            aria-controls={`terminal-actions-menu-${dockPosition}`}
+            aria-label="终端操作"
+            title="终端操作"
+            onClick={(event) => toggleActionsMenu(event, dockPosition)}
+          >
+            <EllipsisIcon size={14} />
+          </button>
+          <button type="button" className="icon-btn" onClick={() => hideDock(dockPosition)} title={`隐藏${terminalDockLabels[dockPosition]}`}
             aria-label={`隐藏${terminalDockLabels[dockPosition]}`}>
             <XIcon size={14} />
           </button>
         </div>
       </div>
-      {actionsVisible && <div className="terminal-session-actions" id={`terminal-session-actions-${dockPosition}`} role="group" aria-label="终端操作"
-        ref={node => {
-          if (node) actionsPanelsRef.current.set(dockPosition, node);
-          else actionsPanelsRef.current.delete(dockPosition);
-        }}
-        onKeyDown={event => {
-          if (event.key === "Escape" && !event.nativeEvent.isComposing && event.keyCode !== 229) {
-            event.preventDefault(); event.stopPropagation();
-            setActionsOpen(false); actionsTriggersRef.current.get(dockPosition)?.focus();
-          }
-        }}>
-          {hiddenGroups.map(group => (
-            <button type="button" className="secondary-btn compact" key={group.position} onClick={() => {
-              revealDock(group.position);
+      {actionsVisible && (
+        <div
+          className="terminal-actions-menu"
+          id={`terminal-actions-menu-${dockPosition}`}
+          role="menu"
+          aria-label="终端操作"
+          style={actionsMenuPos}
+          ref={node => {
+            if (node) actionsPanelsRef.current.set(dockPosition, node);
+            else actionsPanelsRef.current.delete(dockPosition);
+          }}
+          onKeyDown={event => {
+            if (event.key === "Escape" && !event.nativeEvent.isComposing && event.keyCode !== 229) {
+              event.preventDefault();
+              event.stopPropagation();
               setActionsOpen(false);
-              setActiveTabId(group.selected.id);
-              requestAnimationFrame(() => document.getElementById(`terminal-tab-${group.selected.id}`)?.focus());
-            }}>显示{terminalDockLabels[group.position]}</button>
+              actionsTriggersRef.current.get(dockPosition)?.focus();
+            }
+          }}
+        >
+          <div className="terminal-actions-section-label">停靠位置</div>
+          {terminalDockPositions.map(pos => (
+            <button
+              key={pos}
+              type="button"
+              role="menuitemradio"
+              aria-checked={dockPosition === pos}
+              className="terminal-actions-item"
+              onClick={() => {
+                moveActiveDock(pos, selected.id);
+                setActionsOpen(false);
+                requestAnimationFrame(() => document.getElementById(`terminal-tab-${selected.id}`)?.focus());
+              }}
+            >
+              <span>{terminalPlacementLabels[pos]}</span>
+              {dockPosition === pos && <CheckIcon size={13} />}
+            </button>
           ))}
-          <select className="terminal-shell-select" id={`terminal-placement-${dockPosition}`} value={dockPosition} aria-label="终端停靠位置"
-            onChange={event => {
-              const position = event.target.value as TerminalDockPosition;
-              moveActiveDock(position, selected.id);
-              setActionsOpen(position);
-              requestAnimationFrame(() => document.getElementById(`terminal-placement-${position}`)?.focus());
-            }}>
-            <option value="left">停靠左侧</option>
-            <option value="right">停靠右侧</option>
-            <option value="bottom">停靠底部</option>
-          </select>
-          <select
-            className="terminal-shell-select"
-            value={selectedShell}
-            onChange={(e) => setSelectedShell(e.target.value)}
-            title="选择新建终端的默认 Shell"
-          >
-            <option value="">使用通用设置默认 Shell</option>
-            {shellOptions.map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.label}
-              </option>
-            ))}
-          </select>
-          <span className="terminal-cwd-badge" title={selected.cwd}>
-            {selected.cwd}
-          </span>
+          {hiddenGroups.length > 0 && (
+            <>
+              <div className="terminal-actions-sep" role="separator" />
+              {hiddenGroups.map(group => (
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="terminal-actions-item"
+                  key={group.position}
+                  onClick={() => {
+                    revealDock(group.position);
+                    setActionsOpen(false);
+                    setActiveTabId(group.selected.id);
+                    requestAnimationFrame(() => document.getElementById(`terminal-tab-${group.selected.id}`)?.focus());
+                  }}
+                >
+                  <span>显示{terminalDockLabels[group.position]}</span>
+                </button>
+              ))}
+            </>
+          )}
+          <div className="terminal-actions-sep" role="separator" />
+          <div className="terminal-actions-section-label">Shell</div>
           <button
-            className="icon-btn"
-            onClick={() => setFontSize((f) => Math.max(8, f - 1))}
-            disabled={fontSize <= 8}
-            title="缩小终端字号"
+            type="button"
+            role="menuitemradio"
+            aria-checked={selectedShell === ""}
+            className="terminal-actions-item"
+            onClick={() => {
+              setSelectedShell("");
+              setActionsOpen(false);
+            }}
           >
-            A-
+            <span>使用默认 Shell</span>
+            {selectedShell === "" && <CheckIcon size={13} />}
           </button>
+          {shellOptions.map((s) => (
+            <button
+              key={s.id}
+              type="button"
+              role="menuitemradio"
+              aria-checked={selectedShell === s.id}
+              className="terminal-actions-item"
+              onClick={() => {
+                setSelectedShell(s.id);
+                setActionsOpen(false);
+              }}
+            >
+              <span>{s.label}</span>
+              {selectedShell === s.id && <CheckIcon size={13} />}
+            </button>
+          ))}
+          <div className="terminal-actions-sep" role="separator" />
           <button
-            className="icon-btn"
-            onClick={() => setFontSize((f) => Math.min(24, f + 1))}
-            disabled={fontSize >= 24}
-            title="放大终端字号"
+            type="button"
+            role="menuitem"
+            className="terminal-actions-item"
+            onClick={() => {
+              clearActiveTerminal(selected.id);
+              setActionsOpen(false);
+            }}
           >
-            A+
+            <span className="terminal-actions-item-leading">
+              <TrashIcon size={13} />
+              <span>清空屏幕</span>
+            </span>
           </button>
-          <button
-            className="icon-btn"
-            onClick={() => interruptActiveTerminal(selected.id)}
-            title="中断当前运行 (Ctrl+C)"
-            style={{ fontWeight: 600, fontSize: "calc(11px * var(--font-ui-scale, 1))" }}
-          >
-            ^C
-          </button>
-          <button
-            className="icon-btn"
-            onClick={() => clearActiveTerminal(selected.id)}
-            title="清空当前终端屏幕"
-          >
-            <TrashIcon size={13} />
-          </button>
-      </div>}
+        </div>
+      )}
       {commandError && selected.id === activeTabId && (
         <div role="status">
           {commandError}
@@ -1047,11 +1149,28 @@ export const TerminalDock: React.FC<TerminalDockProps> = ({
           }}>重试命令</button>}
         </div>
       )}
-      <div className="terminal-xterm-wrapper" ref={node => {
-        if (node) dockContainersRef.current.set(dockPosition, node);
-        else dockContainersRef.current.delete(dockPosition);
-      }} id={`terminal-panel-${dockPosition}`} onFocus={() => setActiveTabId(selected.id)}
-        data-codex-terminal role="tabpanel" aria-labelledby={`terminal-tab-${selected.id}`} />
+      <div className="terminal-viewport-host">
+        <div className="terminal-xterm-wrapper" ref={node => {
+          if (node) dockContainersRef.current.set(dockPosition, node);
+          else dockContainersRef.current.delete(dockPosition);
+        }} id={`terminal-panel-${dockPosition}`} onFocus={() => setActiveTabId(selected.id)}
+          data-codex-terminal role="tabpanel" aria-labelledby={`terminal-tab-${selected.id}`} />
+        {sessionErrors[selected.id] && (
+          <div className="terminal-error-state" role="alert" data-testid="terminal-error-state">
+            <div className="terminal-error-title">终端出错</div>
+            <div className="terminal-error-desc" title={sessionErrors[selected.id]}>
+              请尝试重新加载终端以继续
+            </div>
+            <button
+              type="button"
+              className="terminal-error-retry-btn"
+              onClick={() => reloadTerminalSession(selected.id)}
+            >
+              重新加载
+            </button>
+          </div>
+        )}
+      </div>
     </div>;
   };
 

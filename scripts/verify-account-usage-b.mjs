@@ -138,9 +138,8 @@ const textOf = node => typeof node === "string" || typeof node === "number" ? St
 let tree = renderUi();
 assert.equal(nodes(tree).filter(node => node.type === "progress").length, 2, "unknown core weekly must not draw 100% remaining");
 const initialText = textOf(tree);
-assert.ok(initialText.includes("跟踪你的使用情况并查看限额"));
-assert.ok(initialText.includes("当前套餐"));
-assert.ok(initialText.includes("ChatGPT Pro 200"));
+assert.ok(!initialText.includes("当前套餐"), "strips custom 当前套餐 card");
+assert.ok(!nodes(tree).some(node => node.type === "button" && textOf(node) === "刷新"), "strips custom top-right refresh pill");
 assert.ok(initialText.includes("套餐限额"));
 assert.ok(initialText.includes("Codex、Work、工作空间智能体和 ChatGPT for Excel 共享使用额度"));
 assert.ok(initialText.includes("GPT-5.3-Codex-Spark 使用限额"));
@@ -150,7 +149,9 @@ assert.ok(initialText.includes("当前余额"));
 assert.ok(!initialText.includes("other"));
 assert.ok(initialText.includes("剩余 100%"));
 assert.ok(!initialText.includes("ChatGPT 全部功能共用一个用量统计"), "unified meter notice stays hidden when false");
-for (const unbacked of ["购买即时重置", "查看套餐", "购买更多额度", "自动充值", "使用重置额度", "允许助手使用用量重置次数", "最近的套餐用量"]) {
+assert.ok(nodes(tree).some(node => node.type === "button" && textOf(node) === "购买更多额度" && node.props.disabled === true), "honestly greys out 购买更多额度");
+assert.ok(nodes(tree).some(node => node.type === "button" && textOf(node) === "升级套餐" && node.props.disabled === true), "honestly greys out 升级套餐");
+for (const unbacked of ["购买即时重置", "查看套餐", "自动充值", "使用重置额度", "允许助手使用用量重置次数", "最近的套餐用量"]) {
   assert.ok(!initialText.includes(unbacked), `must not render unbacked control: ${unbacked}`);
 }
 
@@ -192,7 +193,6 @@ tree = renderUi();
 const unifiedText = textOf(tree);
 assert.ok(unifiedText.includes("ChatGPT 全部功能共用一个用量统计"));
 assert.ok(unifiedText.includes("ChatGPT 和 Codex 的所有功能共用此额度。"));
-assert.ok(unifiedText.includes("ChatGPT Plus"));
 assert.ok(unifiedText.includes("无限额度"));
 assert.ok(nodes(tree).some(node => node.type === "progress" && node.props.className === "usage-limit-low"), "remaining <= 10 uses warning bar class");
 
@@ -210,7 +210,8 @@ assert.ok(textOf(tree).includes("用量限制暂不可用。"));
 uiData = null; uiLoading = true; uiError = null;
 tree = renderUi();
 assert.ok(textOf(tree).includes("正在加载使用情况设置…"));
-assert.equal(nodes(tree).some(node => node.type === "button" && node.props.disabled === true && textOf(node) === "刷新"), true);
+assert.equal(tree.props["aria-busy"], true);
+assert.equal(nodes(tree).some(node => node.type === "button" && textOf(node) === "刷新"), false);
 
 uiLoading = false; uiError = "使用情况读取失败，请重试。";
 tree = renderUi();

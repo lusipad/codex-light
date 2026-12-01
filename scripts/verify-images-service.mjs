@@ -8,7 +8,7 @@ const React = { createElement: (type, props, ...children) => ({ type, props: pro
  useState: initial => { const index = cursor++; if (!(index in hooks)) hooks[index] = initial; return [hooks[index], value => { hooks[index] = value; }]; },
  useRef: initial => { const index = cursor++; if (!(index in hooks)) hooks[index] = { current: initial }; return hooks[index]; }, useEffect() {} }; React.default = React;
 const load = path => { const exports = {}; vm.runInNewContext(compile(fs.readFileSync(path, "utf8")), { exports,
- require: name => { if (name === "react") return React; if (name === "../imageSave") return { saveGeneratedImageBytes() { assert.fail("render alone cannot save"); } }; if (name.endsWith(".css")) return {}; throw Error(`unexpected dependency ${name}`); },
+ require: name => { if (name === "react") return React; if (name === "../imageSave") return { saveGeneratedImageBytes() { assert.fail("render alone cannot save"); } }; if (name === "./ImageLightbox") return { ImageLightbox: () => null }; if (name.endsWith(".css")) return {}; throw Error(`unexpected dependency ${name}`); },
  setTimeout() { assert.fail("no delayed fake images"); }, localStorage: { getItem() { assert.fail("no fake local gallery"); }, setItem() { assert.fail("no fake local generation"); } } }); return exports; };
 const all = node => node && typeof node === "object" ? [node, ...(node.children ?? []).flatMap(all)] : [];
 // The Images route now has a real readonly service surface. Its actual JSX,

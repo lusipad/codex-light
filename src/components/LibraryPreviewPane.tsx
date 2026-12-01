@@ -1,5 +1,5 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Download, File, FileImage, FileVideo, X } from "lucide-react";
+import { Download, File, FileImage, FileVideo, Share2, Star, X } from "lucide-react";
 import { readLibraryFile, readLibraryFileContent, type LibraryAccess } from "../libraryClient";
 import { LIBRARY_PREVIEW_MAX_BYTES, libraryPreviewKind, type LibraryFile } from "../libraryPreview";
 import { serviceErrorMessage } from "../chatgptService";
@@ -191,6 +191,12 @@ export const LibraryPreviewPane: React.FC<{ request: LibraryPreviewRequest; onCl
         }
       }} />}
     <header className="library-preview-header"><span title={name}>{name}</span>
+      <button type="button" aria-label="添加到收藏夹" title="云端收藏夹同步服务暂不可用" disabled>
+        <Star size={16} aria-hidden="true" />
+      </button>
+      <button type="button" aria-label="分享" title="云端资料库分享链接服务暂不可用" disabled>
+        <Share2 size={16} aria-hidden="true" />
+      </button>
       {canDownload && <button type="button" aria-label="下载文件" title="下载文件" disabled={downloading}
         onClick={downloadFile}><Download size={18} aria-hidden="true" /></button>}
       <button type="button" aria-label="关闭预览" onClick={onClose}><X size={18} aria-hidden="true" /></button>

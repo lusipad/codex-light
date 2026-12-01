@@ -46,7 +46,7 @@
 
 .agent-configuration-banner-error {
   border: 0;
-  border-bottom: 1px solid var(--settings-divider, var(--border-subtle));
+  border-bottom: 1px solid var(--settings-divider, #2b2b2b);
   background: transparent;
   color: var(--accent-red, #dc2626);
 }
@@ -55,7 +55,7 @@
   justify-content: flex-start;
   align-items: flex-start;
   border: 0;
-  border-bottom: 1px solid var(--settings-divider, var(--border-subtle));
+  border-bottom: 1px solid var(--settings-divider, #2b2b2b);
   background: transparent;
   color: var(--settings-muted-text, var(--text-secondary));
 }
@@ -128,9 +128,9 @@
   min-height: var(--settings-control-height, 28px);
   max-width: 240px;
   padding: 0 12px;
-  border: 1px solid var(--settings-control-border, var(--border-default));
+  border: 1px solid var(--settings-control-border, rgba(255, 255, 255, 0.082));
   border-radius: var(--settings-control-radius, 10px);
-  background: var(--settings-control-bg, var(--bg-primary));
+  background: var(--settings-control-bg, rgba(255, 255, 255, 0.031));
   color: var(--settings-text-primary, var(--text-primary));
   font-size: calc(13px * var(--font-ui-scale, 1));
   box-sizing: border-box;
@@ -243,4 +243,55 @@
   .agent-configuration-menu .agent-configuration-trigger {
     max-width: 100%;
   }
+}
+
+/* Experimental features (Beta) section inside AgentSettings (CW-06) */
+.experimental-features-section {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+}
+
+.experimental-features-header {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  gap: 4px;
+  min-height: 46px;
+  padding: 0 0 8px;
+  border-bottom: 1px solid var(--settings-divider, #2b2b2b);
+}
+
+.experimental-features-header > h3 {
+  margin: 0;
+  font-size: calc(14px * var(--font-ui-scale, 1));
+  line-height: 21px;
+  font-weight: 500;
+  color: var(--settings-text-primary, var(--text-primary));
+}
+
+.experimental-features-restart-note {
+  margin: 0;
+  font-size: calc(13px * var(--font-ui-scale, 1));
+  font-weight: 500;
+  line-height: 18px;
+  color: var(--accent-red, #ef4444);
+}
+
+[data-theme="light"] .experimental-features-restart-note {
+  color: #ba2623;
+}
+
+.experimental-features-status-row {
+  min-height: 52px;
+}
+
+.experimental-features-error-row .settings-general-copy {
+  color: var(--accent-red, #ef4444);
+  font-size: calc(13px * var(--font-ui-scale, 1));
+  font-weight: 400;
+}
+
+[data-theme="light"] .experimental-features-error-row .settings-general-copy {
+  color: #ba2623;
 }

@@ -56,7 +56,6 @@ export function AccountDetails({ accountIdentity, connectionIdentity, accountEma
     <div className="account-settings-row"><span>用户名</span><button ref={usernameButton} type="button" className="account-details-value" disabled={data?.profile?.canEditUsername !== true || state.busy} onClick={() => state.open("username")}>{username ? `@${username}` : data?.profile ? "添加" : "未取得"}</button></div>
     {data?.errors.profile && <p role="alert">{data.errors.profile}</p>}
     <div className="account-settings-row"><span>电子邮箱</span><span className="account-settings-value">{data?.me?.email ?? accountEmail ?? "未取得"}</span></div>
-    <button type="button" className="secondary-btn account-details-refresh" disabled={state.loading || state.busy} onClick={state.requestReload}>重新读取</button>
     <dialog ref={dialog} className="codex-modal-dialog account-details-dialog"
       onCancel={event => { event.preventDefault(); state.requestClose(); }}
       onKeyDown={event => {

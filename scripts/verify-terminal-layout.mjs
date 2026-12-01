@@ -17,7 +17,7 @@ const ast = ts.createSourceFile(
 
 let hasDockHeightState = false;
 let hasResizerElement = false;
-let hasInterruptTerminal = false;
+let hasActionsMenuElement = false;
 let hasCloseSessionInvocation = false;
 
 function visit(node) {
@@ -27,12 +27,6 @@ function visit(node) {
     if (name === "dockHeight" || name.includes("dockHeight")) {
       hasDockHeightState = true;
     }
-    if (name === "interruptActiveTerminal" || name.includes("interrupt")) {
-      const fnText = node.initializer?.getText(ast) || "";
-      if (fnText.includes('"\\x03"') || fnText.includes("'\\x03'")) {
-        hasInterruptTerminal = true;
-      }
-    }
   }
 
   // 检查 JSX 元素
@@ -40,6 +34,9 @@ function visit(node) {
     const text = node.getText(ast);
     if (text.includes("terminal-dock-resizer")) {
       hasResizerElement = true;
+    }
+    if (text.includes("terminal-actions-menu")) {
+      hasActionsMenuElement = true;
     }
   }
 
@@ -85,8 +82,14 @@ assert.ok(
   "TerminalDock.tsx must maintain dockHeight state and render terminal-dock-resizer handle"
 );
 assert.ok(
-  hasInterruptTerminal,
-  "TerminalDock.tsx must provide an interruptActiveTerminal action sending \\x03"
+  hasActionsMenuElement,
+  "TerminalDock.tsx must render the official floating .terminal-actions-menu action menu"
+);
+assert.ok(
+  !dockSource.includes("interruptActiveTerminal") &&
+    !dockSource.includes("缩小终端字号") &&
+    !dockSource.includes("放大终端字号"),
+  "TerminalDock.tsx must not retain invented ^C or A-/A+ toolbar buttons stripped in T1-CW-06"
 );
 assert.ok(
   hasResizerStyle,

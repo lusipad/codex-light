@@ -37,7 +37,7 @@ if (nativeFixtureIndex >= 0) {
   console.log("PASS actual Rust service fixture output is accepted by the production TypeScript parser");
 }
 
-function component(file, name, dependencies, initialProps, sourceOverride) {
+function component(file, name, dependencies, initialProps, sourceOverride, expandFunctions = false) {
   let slots = [], cursor = 0, pending = [], props = initialProps, tree;
   const react = {
     createElement: (type, props, ...children) => ({ type, props: props || {}, children: children.flat(Infinity) }), Fragment: "fragment", memo: fn => fn,
@@ -49,9 +49,24 @@ function component(file, name, dependencies, initialProps, sourceOverride) {
       pending.push(() => { old?.stop?.(); slots[i] = { deps, stop: fn() }; }); },
   };
   const exports = {};
+  const noopDoc = { addEventListener() {}, removeEventListener() {}, body: null };
+  const noopWin = { addEventListener() {}, removeEventListener() {}, setTimeout, clearTimeout };
   vm.runInNewContext(transpile(sourceOverride ?? fs.readFileSync(file, "utf8")), { exports, AbortController, URL, setTimeout, clearTimeout,
+    document: noopDoc, window: noopWin,
     require: key => key === "react" ? react : key.endsWith(".css") ? {} : dependencies(key, react) });
-  const render = next => { if (next) props = { ...props, ...next }; cursor = 0; tree = exports[name](props); return tree; };
+  const expand = node => {
+    if (!node || typeof node !== "object") return node;
+    if (Array.isArray(node)) return node.map(expand);
+    if (typeof node.type === "function") {
+      const prevSlots = slots, prevCursor = cursor, prevPending = pending;
+      slots = []; cursor = 0; pending = [];
+      const rendered = node.type({ ...node.props, children: node.children });
+      slots = prevSlots; cursor = prevCursor; pending = prevPending;
+      return expand(rendered);
+    }
+    return { ...node, children: (node.children || []).flat(Infinity).map(expand) };
+  };
+  const render = next => { if (next) props = { ...props, ...next }; cursor = 0; tree = exports[name](props); if (expandFunctions) tree = expand(tree); return tree; };
   const effects = () => { const queue = pending; pending = []; queue.forEach(fn => fn()); };
   const walk = node => !node || typeof node !== "object" ? [] : [node, ...node.children.flatMap(walk)];
   const content = node => node == null || typeof node === "boolean" ? "" : typeof node === "object" ? node.children.map(content).join(" ") : String(node);
@@ -170,18 +185,31 @@ h.unmount(); pendingComparison.resolve(pinned()); await flush(); h.render(); ass
 console.log("PASS pinned comparison: merge-base/head identity, root disabled, refresh failure keeps snapshot, commit binding and scope/late-response isolation");
 
 // A remote description must not open local paths, run code or load local images, including nested Markdown.
+const markdownParserExports = {};
+vm.runInNewContext(transpile(fs.readFileSync("src/markdownParser.ts", "utf8")), { exports: markdownParserExports });
+const markdownDeps = key => {
+  if (key === "../markdownParser") return markdownParserExports;
+  if (key === "react-dom") return { createPortal: node => node };
+  if (key === "lucide-react") return new Proxy({}, { get: (_, name) => String(name) });
+  if (key === "../clipboard") return { copyTextToClipboard: async () => true, copyRichToClipboard: async () => true };
+  if (key === "../codeSyntaxHighlight") return { highlightCodeLines: code => String(code || "").split("\n").map(text => [{ text, kind: "plain" }]) };
+  if (key === "../markdownCopy") return { handleMarkdownCopyEvent() {} };
+  if (key === "../texToMathMl") return { compileTexToMathMl: () => "" };
+  if (key === "./ImageLightbox") return { ImageLightbox: () => null };
+  return {};
+};
 let localActions = 0;
 const markdownProps = { content: "[local](file:///C:/secret) ![local](file:///C:/secret.png) **[unsafe](javascript:alert)**\n\n| A |\n| --- |\n| [file](file:///C:/secret) |\n\n```bash\necho untrusted\n```",
   remoteContent: true, onOpenFile: () => localActions++, onRunCommand: () => localActions++ };
-h = component("src/components/MarkdownView.tsx", "MarkdownView", () => ({}), markdownProps); await h.start();
+h = component("src/components/MarkdownView.tsx", "MarkdownView", markdownDeps, markdownProps, undefined, true); await h.start();
 assert.equal(h.nodes().some(node => node.type === "img"), false);
 assert.equal(h.nodes().some(node => node.type === "a"), false);
 assert.equal(h.nodes().some(node => node.type === "button" && /运行/.test(h.text(node))), false);
 assert.equal(localActions, 0); h.unmount();
-h = component("src/components/MarkdownView.tsx", "MarkdownView", () => ({}), {
-  content: "[web](https://github.com/o/r) ![web](https://example.test/image.png)", remoteContent: true }); await h.start();
+h = component("src/components/MarkdownView.tsx", "MarkdownView", markdownDeps, {
+  content: "[web](https://github.com/o/r) ![web](https://example.test/image.png)", remoteContent: true }, undefined, true); await h.start();
 assert.equal(h.nodes().filter(node => node.type === "a").length, 1); assert.equal(h.nodes().filter(node => node.type === "img").length, 1); h.unmount();
-h = component("src/components/MarkdownView.tsx", "MarkdownView", () => ({}), { content: "[local](src/App.tsx#L10)", onOpenFile: () => localActions++ }); await h.start();
+h = component("src/components/MarkdownView.tsx", "MarkdownView", markdownDeps, { content: "[local](src/App.tsx#L10)", onOpenFile: () => localActions++ }, undefined, true); await h.start();
 assert.ok(h.nodes().some(node => node.type === "button" && node.props.className === "inline-file-link"), "ordinary local message file link action remains available"); h.unmount();
 
 // The old PR details dialog must not bypass the unavailable exact-remote-review guard.

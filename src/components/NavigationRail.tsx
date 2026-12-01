@@ -1,15 +1,12 @@
 import React, { useId, useRef, useState } from "react";
 import {
   FolderIcon,
-  BellIcon,
   SettingsIcon,
   SparklesIcon,
-  ArchiveIcon,
   EllipsisIcon,
   ClockIcon,
   GlobeIcon,
   ImageIcon,
-  CloudIcon,
   BookOpenIcon,
   GptIcon,
   ChevronRightIcon,
@@ -20,7 +17,7 @@ import type { AccountReadResult } from "../config";
 import "./NavigationRail.css";
 
 const KNOWN_RAIL_PLAN_LABELS: Record<string, string> = {
-  free: "Free",
+  free: "免费版",
   plus: "Plus",
   prolite: "Pro 100",
   pro: "Pro",
@@ -34,6 +31,10 @@ const KNOWN_RAIL_PLAN_LABELS: Record<string, string> = {
   edu_plus: "Edu Plus",
   edu_pro: "Edu Pro",
 };
+
+const PRIVACY_CENTER_URL = "https://chatgpt.com/privacy-center";
+const MAX_PINNED_EXPLORE_ITEMS = 6;
+const CONSUMER_CLOUD_ONLY_REASON = "仅在 ChatGPT 云端可用";
 
 function formatRailPlanLabel(planType: string | null | undefined): string | null {
   const normalized = planType?.trim();
@@ -56,6 +57,70 @@ function RailLogoutIcon() {
       <path d="M6.2 2.8H4.2A1.4 1.4 0 0 0 2.8 4.2v7.6a1.4 1.4 0 0 0 1.4 1.4h2" />
       <path d="M10.2 5.2 13 8l-2.8 2.8" />
       <path d="M13 8H6.5" />
+    </svg>
+  );
+}
+
+function RailFinanceIcon({ size = 16 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <circle cx="8" cy="8" r="5.8" />
+      <path d="M8 4.5v7" />
+      <path d="M9.8 6.1c0-.8-.8-1.3-1.8-1.3s-1.7.5-1.7 1.3c0 1.6 3.5 1.1 3.5 2.7 0 .9-.8 1.4-1.8 1.4s-1.8-.5-1.8-1.3" />
+    </svg>
+  );
+}
+
+function RailMapsIcon({ size = 16 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M8 14s4.3-3.7 4.3-7.4A4.3 4.3 0 1 0 3.7 6.6C3.7 10.3 8 14 8 14Z" />
+      <circle cx="8" cy="6.5" r="1.5" />
+    </svg>
+  );
+}
+
+function RailShoppingIcon({ size = 16 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M3.2 5.4h9.6l-.8 7.5a1.2 1.2 0 0 1-1.2 1.1H5.2a1.2 1.2 0 0 1-1.2-1.1l-.8-7.5Z" />
+      <path d="M5.7 5.4V4.5a2.3 2.3 0 1 1 4.6 0v.9" />
+    </svg>
+  );
+}
+
+function RailLearningIcon({ size = 16 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M1.8 6.3 8 3.2l6.2 3.1L8 9.4 1.8 6.3Z" />
+      <path d="M4.2 7.6v3.1c0 1.1 1.7 2 3.8 2s3.8-.9 3.8-2V7.6" />
+      <path d="M14.2 6.3v3.5" />
+    </svg>
+  );
+}
+
+function RailChangelogIcon() {
+  return (
+    <svg width={16} height={16} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <circle cx="8" cy="8" r="3.5" />
+    </svg>
+  );
+}
+
+function RailKeyboardIcon() {
+  return (
+    <svg width={16} height={16} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <rect x="2" y="3.8" width="12" height="8.4" rx="1.6" />
+      <path d="M4.6 6.8h.8M7.6 6.8h.8M10.6 6.8h.8M5.2 9.4h5.6" />
+    </svg>
+  );
+}
+
+function RailPrivacyIcon() {
+  return (
+    <svg width={16} height={16} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M8 2.2 12.8 4v3.7c0 3-2 5.2-4.8 6.1-2.8-.9-4.8-3.1-4.8-6.1V4L8 2.2Z" />
+      <path d="M6.2 8.1 7.5 9.4l2.5-2.6" />
     </svg>
   );
 }
@@ -128,39 +193,42 @@ function RailCodeReviewIcon({ size = 20 }: { size?: number }) {
 }
 
 type ExploreItemId =
-  | "review"
   | "projects"
-  | "sites"
   | "images"
+  | "finance"
+  | "maps"
+  | "shopping"
   | "gpts"
-  | "cloud-environments"
-  | "inbox"
-  | "archive";
+  | "learning"
+  | "review";
+
+type PinnableExploreItemId = "projects" | "images" | "gpts" | "review";
 
 const EXPLORE_PIN_STORAGE_KEY = "codex_nav_rail_pinned_explore_v1";
-const DEFAULT_PINNED_EXPLORE_IDS: ExploreItemId[] = ["review"];
-const VALID_EXPLORE_IDS = new Set<ExploreItemId>([
-  "review",
+const DEFAULT_PINNED_EXPLORE_IDS: PinnableExploreItemId[] = ["review"];
+const PINNABLE_EXPLORE_IDS = new Set<PinnableExploreItemId>([
   "projects",
-  "sites",
   "images",
   "gpts",
-  "cloud-environments",
-  "inbox",
-  "archive",
+  "review",
 ]);
 
-function readPinnedExploreIds(): ExploreItemId[] {
+function readPinnedExploreIds(): PinnableExploreItemId[] {
   try {
     if (typeof localStorage === "undefined") return [...DEFAULT_PINNED_EXPLORE_IDS];
     const raw = localStorage.getItem(EXPLORE_PIN_STORAGE_KEY);
     if (raw === null) return [...DEFAULT_PINNED_EXPLORE_IDS];
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [...DEFAULT_PINNED_EXPLORE_IDS];
-    const unique: ExploreItemId[] = [];
+    const unique: PinnableExploreItemId[] = [];
     for (const entry of parsed) {
-      if (typeof entry === "string" && VALID_EXPLORE_IDS.has(entry as ExploreItemId) && !unique.includes(entry as ExploreItemId)) {
-        unique.push(entry as ExploreItemId);
+      if (
+        typeof entry === "string" &&
+        PINNABLE_EXPLORE_IDS.has(entry as PinnableExploreItemId) &&
+        !unique.includes(entry as PinnableExploreItemId)
+      ) {
+        unique.push(entry as PinnableExploreItemId);
+        if (unique.length >= MAX_PINNED_EXPLORE_ITEMS) break;
       }
     }
     return unique;
@@ -205,14 +273,18 @@ export const NavigationRail: React.FC<NavigationRailProps> = ({
   const keyboardOpenRef = useRef(false);
   const helpRef = useRef<HTMLDivElement>(null);
   const helpTriggerRef = useRef<HTMLButtonElement>(null);
+  const logoutCancelRef = useRef<HTMLButtonElement | null>(null);
+  const logoutConfirmRef = useRef<HTMLButtonElement | null>(null);
+  const logoutFocusPendingRef = useRef(false);
   const [helpOpen, setHelpOpen] = useState(false);
   const [helpPosition, setHelpPosition] = useState({ left: 0, bottom: 8 });
   const [openMenu, setOpenMenu] = useState<string | null>(null);
-  const initialPinnedRef = useRef<ExploreItemId[] | null>(null);
+  const [logoutConfirmOpen, setLogoutConfirmOpen] = useState(false);
+  const initialPinnedRef = useRef<PinnableExploreItemId[] | null>(null);
   if (initialPinnedRef.current === null) {
     initialPinnedRef.current = readPinnedExploreIds();
   }
-  const [pinnedExploreIds, setPinnedExploreIds] = useState<ExploreItemId[]>(initialPinnedRef.current);
+  const [pinnedExploreIds, setPinnedExploreIds] = useState<PinnableExploreItemId[]>(initialPinnedRef.current);
   const [menuPosition, setMenuPosition] = useState<{
     left: number;
     top?: number;
@@ -232,9 +304,13 @@ export const NavigationRail: React.FC<NavigationRailProps> = ({
     : null;
   const planLabel = account?.type === "chatgpt" ? formatRailPlanLabel(account.planType) : null;
 
-  const togglePinExploreItem = (id: ExploreItemId) => {
+  const togglePinExploreItem = (id: PinnableExploreItemId) => {
     setPinnedExploreIds((previous) => {
-      const next = previous.includes(id)
+      const alreadyPinned = previous.includes(id);
+      if (!alreadyPinned && previous.length >= MAX_PINNED_EXPLORE_ITEMS) {
+        return previous;
+      }
+      const next = alreadyPinned
         ? previous.filter((entry) => entry !== id)
         : [...previous, id];
       try {
@@ -254,8 +330,8 @@ export const NavigationRail: React.FC<NavigationRailProps> = ({
     const viewportHeight = typeof window !== "undefined" && Number.isFinite(window.innerHeight) ? window.innerHeight : 900;
     const viewportWidth = typeof window !== "undefined" && Number.isFinite(window.innerWidth) ? window.innerWidth : 1280;
     const measured = typeof popover?.getBoundingClientRect === "function" ? popover.getBoundingClientRect() : null;
-    const menuWidth = measured && measured.width > 0 ? measured.width : 242;
-    const menuHeight = measured && measured.height > 0 ? measured.height : (profile ? 220 : 340);
+    const menuWidth = measured && measured.width > 0 ? measured.width : 246;
+    const menuHeight = measured && measured.height > 0 ? measured.height : (profile ? 236 : 332);
     const left = Math.max(margin, Math.min(rect.right + 8, viewportWidth - menuWidth - margin));
     if (profile) {
       const maxBottom = Math.max(margin, viewportHeight - Math.min(menuHeight, viewportHeight - margin * 2) - margin);
@@ -286,7 +362,7 @@ export const NavigationRail: React.FC<NavigationRailProps> = ({
     const target = event.currentTarget.getAttribute("popovertarget");
     const popover = target ? document.getElementById(target) : null;
     if (popover?.matches(":popover-open")) {
-      popover.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus();
+      popover.querySelector<HTMLButtonElement>('button[role="menuitem"]:not(:disabled), button:not(:disabled)')?.focus();
     } else {
       popover?.showPopover();
     }
@@ -314,7 +390,7 @@ export const NavigationRail: React.FC<NavigationRailProps> = ({
       bottom: Math.max(8, Math.min(window.innerHeight - rect.bottom, window.innerHeight - menu.height - 8)),
     });
     setHelpOpen(true);
-    if (keyboard) popover.querySelector<HTMLButtonElement>("button")?.focus();
+    if (keyboard) popover.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus();
   };
 
   const closeHelp = (returnFocus: boolean) => {
@@ -334,6 +410,18 @@ export const NavigationRail: React.FC<NavigationRailProps> = ({
     // Preserve a visible return target before opening a modal or leaving the app.
     triggerRefs.current.profile?.focus({ preventScroll: true });
     onCommand(command);
+  };
+
+  const openPrivacyCenter = () => {
+    closeHelp(false);
+    const profilePopover = document.getElementById(`${instanceId}-profile`);
+    if (profilePopover?.matches?.(":popover-open")) {
+      profilePopover.hidePopover?.();
+    }
+    triggerRefs.current.profile?.focus({ preventScroll: true });
+    if (typeof window !== "undefined" && typeof window.open === "function") {
+      window.open(PRIVACY_CENTER_URL, "_blank", "noopener,noreferrer");
+    }
   };
 
   const handleHelpKeys = (event: React.KeyboardEvent<HTMLElement>) => {
@@ -362,6 +450,21 @@ export const NavigationRail: React.FC<NavigationRailProps> = ({
       openHelp(helpTriggerRef.current, true);
       return;
     }
+    if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
+      const activeEl = document.activeElement as HTMLElement | null;
+      const row = activeEl?.closest?.(".nav-rail-explore-row");
+      if (row) {
+        const targetSelector = event.key === "ArrowRight"
+          ? ".nav-rail-pin-btn:not(:disabled)"
+          : 'button[role="menuitem"]:not(:disabled)';
+        const sibling = row.querySelector<HTMLButtonElement>(targetSelector);
+        if (sibling && sibling !== activeEl) {
+          event.preventDefault();
+          sibling.focus();
+          return;
+        }
+      }
+    }
     if (event.key === "Escape") {
       event.preventDefault();
       event.stopPropagation();
@@ -385,7 +488,15 @@ export const NavigationRail: React.FC<NavigationRailProps> = ({
     );
     if (!buttons.length) return;
     event.preventDefault();
-    const current = buttons.indexOf(document.activeElement as HTMLButtonElement);
+    const activeEl = document.activeElement as HTMLElement | null;
+    let current = buttons.indexOf(activeEl as HTMLButtonElement);
+    if (current < 0) {
+      const row = activeEl?.closest?.(".nav-rail-explore-row");
+      if (row?.classList?.contains?.("nav-rail-explore-row")) {
+        const activeRowMenuItem = row.querySelector<HTMLButtonElement>('button[role="menuitem"]:not(:disabled)');
+        if (activeRowMenuItem) current = buttons.indexOf(activeRowMenuItem);
+      }
+    }
     const next = event.key === "Home"
       ? 0
       : event.key === "End"
@@ -419,6 +530,14 @@ export const NavigationRail: React.FC<NavigationRailProps> = ({
     keyboardOpenRef.current = false;
   };
 
+  const closeLogoutConfirm = (returnFocus: boolean) => {
+    setLogoutConfirmOpen(false);
+    logoutFocusPendingRef.current = false;
+    if (returnFocus) {
+      triggerRefs.current.profile?.focus({ preventScroll: true });
+    }
+  };
+
   const routeButton = (
     route: MainViewRoute,
     title: string,
@@ -443,23 +562,19 @@ export const NavigationRail: React.FC<NavigationRailProps> = ({
     </button>
   );
 
+  // Exact Official 26.1120.6357.0 Explore order (163341.a0e14d03d9.js):
+  // 项目 -> 图像 -> 财务 -> 地图 -> 购物(新功能) -> GPT -> 学习 -> 代码审查(默认置顶)
   const exploreItems: Array<{
     id: ExploreItemId;
-    route: MainViewRoute;
+    route?: MainViewRoute;
     label: string;
     menuIcon: React.ReactNode;
-    railIcon: React.ReactNode;
-    badge?: number;
+    railIcon?: React.ReactNode;
+    pillBadge?: string;
+    disabled?: boolean;
+    disabledReason?: string;
     matchesRoute: (route: MainViewRoute) => boolean;
   }> = [
-    {
-      id: "review",
-      route: "code-review",
-      label: "代码审查",
-      menuIcon: <RailCodeReviewIcon size={16} />,
-      railIcon: <RailCodeReviewIcon size={20} />,
-      matchesRoute: (route) => route === "code-review" || route === "review",
-    },
     {
       id: "projects",
       route: "projects",
@@ -469,73 +584,82 @@ export const NavigationRail: React.FC<NavigationRailProps> = ({
       matchesRoute: (route) => route === "projects",
     },
     {
-      id: "sites",
-      route: "sites",
-      label: "Sites 托管",
-      menuIcon: <GlobeIcon size={16} />,
-      railIcon: <GlobeIcon size={18} />,
-      matchesRoute: (route) => route === "sites",
-    },
-    {
       id: "images",
       route: "images",
-      label: "图像中心",
+      label: "图像",
       menuIcon: <ImageIcon size={16} />,
       railIcon: <ImageIcon size={18} />,
       matchesRoute: (route) => route === "images",
     },
     {
+      id: "finance",
+      label: "财务",
+      menuIcon: <RailFinanceIcon size={16} />,
+      disabled: true,
+      disabledReason: CONSUMER_CLOUD_ONLY_REASON,
+      matchesRoute: () => false,
+    },
+    {
+      id: "maps",
+      label: "地图",
+      menuIcon: <RailMapsIcon size={16} />,
+      disabled: true,
+      disabledReason: CONSUMER_CLOUD_ONLY_REASON,
+      matchesRoute: () => false,
+    },
+    {
+      id: "shopping",
+      label: "购物",
+      pillBadge: "新功能",
+      menuIcon: <RailShoppingIcon size={16} />,
+      disabled: true,
+      disabledReason: CONSUMER_CLOUD_ONLY_REASON,
+      matchesRoute: () => false,
+    },
+    {
       id: "gpts",
       route: "gpts",
-      label: "GPTs 探索与迁移",
+      label: "GPT",
       menuIcon: <GptIcon size={16} />,
       railIcon: <GptIcon size={18} />,
       matchesRoute: (route) => route === "gpts",
     },
     {
-      id: "cloud-environments",
-      route: "cloud-environments",
-      label: "云开发环境",
-      menuIcon: <CloudIcon size={16} />,
-      railIcon: <CloudIcon size={18} />,
-      matchesRoute: (route) => route === "cloud-environments" || route === "cloud-create",
+      id: "learning",
+      label: "学习",
+      menuIcon: <RailLearningIcon size={16} />,
+      disabled: true,
+      disabledReason: CONSUMER_CLOUD_ONLY_REASON,
+      matchesRoute: () => false,
     },
     {
-      id: "inbox",
-      route: "inbox",
-      label: "收件箱",
-      menuIcon: <BellIcon size={16} />,
-      railIcon: <BellIcon size={18} />,
-      badge: unreadInboxCount,
-      matchesRoute: (route) => route === "inbox",
-    },
-    {
-      id: "archive",
-      route: "archive",
-      label: "已归档的聊天",
-      menuIcon: <ArchiveIcon size={16} />,
-      railIcon: <ArchiveIcon size={18} />,
-      matchesRoute: (route) => route === "archive",
+      id: "review",
+      route: "code-review",
+      label: "代码审查",
+      menuIcon: <RailCodeReviewIcon size={16} />,
+      railIcon: <RailCodeReviewIcon size={20} />,
+      matchesRoute: (route) => route === "code-review" || route === "review",
     },
   ];
 
   const pinnedExploreItems = pinnedExploreIds
-    .map((id) => exploreItems.find((item) => item.id === id))
-    .filter((item): item is NonNullable<typeof item> => Boolean(item));
+    .map((id) => exploreItems.find((item) => item.id === id && !item.disabled && item.route && item.railIcon))
+    .filter((item): item is NonNullable<typeof item> & { route: MainViewRoute; railIcon: React.ReactNode } => Boolean(item));
   const homeActive = activeRoute === "home"
     || activeRoute === "thread"
     || activeRoute === "chatgpt-thread"
     || activeRoute === "cloud-draft"
     || activeRoute === "cloud-new-chat";
   const exploreActive = exploreItems.some(
-    (item) => !pinnedExploreIds.includes(item.id) && item.matchesRoute(activeRoute)
+    (item) => !item.disabled && !pinnedExploreIds.includes(item.id as PinnableExploreItemId) && item.matchesRoute(activeRoute)
   );
+  const pinLimitReached = pinnedExploreIds.length >= MAX_PINNED_EXPLORE_ITEMS;
 
   return (
     <nav className="codex-nav-rail" aria-label="应用导航">
       <div className="nav-rail-top">
         {routeButton("home", "首页", <RailHomeIcon filled={homeActive} />, homeActive, unreadInboxCount > 0)}
-        {routeButton("library", "Space", <RailSpaceIcon />, activeRoute === "library" || activeRoute === "library-file")}
+        {routeButton("library", "资料空间", <RailSpaceIcon />, activeRoute === "library" || activeRoute === "library-file")}
         {routeButton("scheduled", "定时任务", <RailScheduledIcon />)}
         {routeButton("plugins", "插件", <RailPluginsIcon />, activeRoute === "plugins" || activeRoute === "skills")}
         <button
@@ -564,7 +688,7 @@ export const NavigationRail: React.FC<NavigationRailProps> = ({
             item.label,
             item.railIcon,
             item.matchesRoute(activeRoute),
-            item.id === "inbox" && unreadInboxCount > 0,
+            false,
             `pinned-${item.id}`
           )
         )}
@@ -579,7 +703,7 @@ export const NavigationRail: React.FC<NavigationRailProps> = ({
           aria-haspopup="menu"
           aria-expanded={openMenu === "profile"}
           title="打开个人资料菜单"
-          data-tooltip="个人资料与设置"
+          data-tooltip="打开个人资料菜单"
           data-tooltip-placement="right"
           onClick={(event) => positionMenu(event, true)}
           onPointerDown={() => { keyboardOpenRef.current = false; }}
@@ -592,46 +716,68 @@ export const NavigationRail: React.FC<NavigationRailProps> = ({
 
       <div
         id={`${instanceId}-more`}
-        className="nav-rail-popover"
+        className="nav-rail-popover nav-rail-explore-popover"
         role="menu"
-        aria-label="更多功能"
+        aria-label="探索"
         style={menuPosition}
         onKeyDown={handleMenuKeys}
         onToggle={(event) => handleToggle(event, "more")}
         {...({ popover: "auto" } as any)}
       >
         {exploreItems.map((item) => {
-          const itemActive = item.matchesRoute(activeRoute);
-          const isPinned = pinnedExploreIds.includes(item.id);
+          const itemActive = !item.disabled && item.matchesRoute(activeRoute);
+          const isPinnable = !item.disabled && PINNABLE_EXPLORE_IDS.has(item.id as PinnableExploreItemId);
+          const isPinned = isPinnable && pinnedExploreIds.includes(item.id as PinnableExploreItemId);
+          const pinDisabled = !isPinned && pinLimitReached;
+          const pinLabel = isPinned
+            ? "从侧边栏取消置顶"
+            : pinDisabled
+              ? `最多允许置顶 ${MAX_PINNED_EXPLORE_ITEMS} 个导航项`
+              : "固定到侧边栏";
           return (
-            <div key={item.id} className="nav-rail-explore-row">
+            <div
+              key={item.id}
+              className={`nav-rail-explore-row${itemActive ? " is-active" : ""}${item.disabled ? " is-disabled" : ""}`}
+              title={item.disabled ? item.disabledReason : undefined}
+            >
               <button
                 type="button"
                 role="menuitem"
-                className={`nav-rail-menu-item${itemActive ? " active" : ""}`}
+                disabled={item.disabled}
+                aria-disabled={item.disabled ? "true" : undefined}
+                title={item.disabled ? item.disabledReason : undefined}
+                className={`nav-rail-menu-item${itemActive ? " active" : ""}${item.disabled ? " is-disabled" : ""}`}
                 aria-current={itemActive ? "page" : undefined}
                 onClick={(event) => {
+                  if (item.disabled || !item.route) return;
                   closePopover(event.currentTarget);
                   onNavigate(item.route);
                 }}
               >
                 {item.menuIcon}
                 <span>{item.label}</span>
-                {!!item.badge && <span className="nav-rail-menu-badge">{item.badge}</span>}
+                {item.pillBadge && (
+                  <span className="nav-rail-new-pill">{item.pillBadge}</span>
+                )}
               </button>
-              <button
-                type="button"
-                className={`nav-rail-pin-btn${isPinned ? " pinned" : ""}`}
-                aria-label={isPinned ? `取消固定 ${item.label}` : `固定 ${item.label} 到导航栏`}
-                aria-pressed={isPinned}
-                title={isPinned ? `取消固定 ${item.label}` : `固定 ${item.label} 到导航栏`}
-                onClick={(event) => {
-                  event.stopPropagation();
-                  togglePinExploreItem(item.id);
-                }}
-              >
-                <PinIcon size={13} />
-              </button>
+              {isPinnable && (
+                <button
+                  type="button"
+                  disabled={pinDisabled}
+                  className={`nav-rail-pin-btn${isPinned ? " pinned" : ""}`}
+                  aria-label={pinLabel}
+                  aria-pressed={isPinned}
+                  title={pinLabel}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    if (!pinDisabled) {
+                      togglePinExploreItem(item.id as PinnableExploreItemId);
+                    }
+                  }}
+                >
+                  <PinIcon size={13} filled={isPinned} />
+                </button>
+              )}
             </div>
           );
         })}
@@ -665,8 +811,8 @@ export const NavigationRail: React.FC<NavigationRailProps> = ({
         {onTogglePet && (
           <button type="button" role="menuitem" className="nav-rail-menu-item" onClick={(event) => { closePopover(event.currentTarget); onTogglePet(); }}>
             <SparklesIcon size={16} />
-            <span>{petVisible ? "隐藏 Mini" : "显示 Mini"}</span>
-            {petToggleShortcut && <kbd>{petToggleShortcut}</kbd>}
+            <span>{petVisible ? "隐藏智能伙伴" : "显示智能伙伴"}</span>
+            {!petVisible && petToggleShortcut && <kbd>{petToggleShortcut}</kbd>}
           </button>
         )}
         {onOpenPersonalization && (
@@ -697,7 +843,16 @@ export const NavigationRail: React.FC<NavigationRailProps> = ({
           <ChevronRightIcon size={13} />
         </button>
         {account && onLogout && (
-          <button type="button" role="menuitem" className="nav-rail-menu-item danger" onClick={(event) => { closePopover(event.currentTarget); onLogout(); }}>
+          <button
+            type="button"
+            role="menuitem"
+            className="nav-rail-menu-item danger"
+            onClick={(event) => {
+              closePopover(event.currentTarget);
+              logoutFocusPendingRef.current = true;
+              setLogoutConfirmOpen(true);
+            }}
+          >
             <RailLogoutIcon />
             <span>退出登录</span>
           </button>
@@ -719,15 +874,93 @@ export const NavigationRail: React.FC<NavigationRailProps> = ({
           <button type="button" role="menuitem" className="nav-rail-menu-item" onClick={() => selectHelp("changelog")}>
             <SparklesIcon size={16} /><span>新功能</span>
           </button>
+          <button type="button" role="menuitem" className="nav-rail-menu-item" onClick={() => selectHelp("changelog")}>
+            <RailChangelogIcon /><span>完整更新日志</span>
+          </button>
           <div role="separator" className="nav-rail-menu-separator" />
           <button type="button" role="menuitem" className="nav-rail-menu-item" onClick={() => selectHelp("show-keyboard-shortcuts")}>
-            <span>键盘快捷键</span><kbd>Ctrl+/</kbd>
+            <RailKeyboardIcon /><span>键盘快捷键</span><kbd>Ctrl+/</kbd>
           </button>
           <button type="button" role="menuitem" className="nav-rail-menu-item" onClick={() => selectHelp("user-guide")}>
             <BookOpenIcon size={16} /><span>用户指南</span>
           </button>
+          <button type="button" role="menuitem" className="nav-rail-menu-item" onClick={openPrivacyCenter}>
+            <RailPrivacyIcon /><span>隐私中心</span>
+          </button>
         </div>
       </div>
+
+      {logoutConfirmOpen && (
+        <div
+          className="nav-rail-confirm-backdrop"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) closeLogoutConfirm(true);
+          }}
+          onKeyDown={(event) => {
+            if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+            event.stopPropagation();
+            if (event.key === "Escape") {
+              event.preventDefault();
+              closeLogoutConfirm(true);
+              return;
+            }
+            if (event.key === "Tab") {
+              const first = logoutCancelRef.current;
+              const last = logoutConfirmRef.current;
+              if (first && last) {
+                event.preventDefault();
+                (document.activeElement === first ? last : first).focus();
+              }
+            }
+          }}
+        >
+          <section
+            className="nav-rail-confirm-dialog"
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby={`${instanceId}-logout-title`}
+            aria-describedby={`${instanceId}-logout-desc`}
+          >
+            <h2 id={`${instanceId}-logout-title`} className="nav-rail-confirm-title">
+              退出登录？
+            </h2>
+            <p id={`${instanceId}-logout-desc`} className="nav-rail-confirm-desc">
+              你需要重新登录才能继续使用 Codex
+            </p>
+            <div className="nav-rail-confirm-actions">
+              <button
+                ref={(node) => {
+                  logoutCancelRef.current = node;
+                  if (node && logoutFocusPendingRef.current) {
+                    logoutFocusPendingRef.current = false;
+                    if (typeof requestAnimationFrame === "function") {
+                      requestAnimationFrame(() => node.focus());
+                    } else {
+                      node.focus();
+                    }
+                  }
+                }}
+                type="button"
+                className="nav-rail-confirm-btn nav-rail-confirm-cancel"
+                onClick={() => closeLogoutConfirm(true)}
+              >
+                取消
+              </button>
+              <button
+                ref={logoutConfirmRef}
+                type="button"
+                className="nav-rail-confirm-btn nav-rail-confirm-danger"
+                onClick={() => {
+                  closeLogoutConfirm(false);
+                  onLogout?.();
+                }}
+              >
+                退出登录
+              </button>
+            </div>
+          </section>
+        </div>
+      )}
     </nav>
   );
 };

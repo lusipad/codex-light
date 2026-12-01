@@ -354,8 +354,7 @@ export const AppearanceSettings: React.FC<{ state: AppearanceState; onNotify?: (
   };
   const controlsState = resetting ? { ...state, busy: true } : state;
   return <div className="appearance-settings">
-    <p className="appearance-page-overview">选择应用中显示的颜色和字体</p>
-    <div className="card-section">
+    <section className="settings-flat-section">
       <h3>视觉风格</h3>
       <div className="appearance-mode-card"><div className="appearance-mode-row"><div className="appearance-mode-copy"><span>颜色模式</span><p className="appearance-row-desc">使用浅色或深色模式，或跟随系统设置</p></div><fieldset disabled={state.busy || resetting} className="appearance-mode-options" role="radiogroup" aria-label="颜色模式">
         <legend className="appearance-sr-only">颜色模式</legend>
@@ -367,8 +366,8 @@ export const AppearanceSettings: React.FC<{ state: AppearanceState; onNotify?: (
       <div className="appearance-variant-cards">
         {variants.map(variant => <ThemeCard key={variant} state={controlsState} variant={variant} showTitle={separateModes} editRevision={themeRevisions.current[variant]} onNotify={onNotify} />)}
       </div>
-    </div>
-    <div className="card-section">
+    </section>
+    <section className="settings-flat-section">
       <div className="appearance-theme-heading appearance-advanced-heading"><h3><button type="button" className="appearance-advanced-toggle" aria-expanded={advanced}
         aria-controls="appearance-advanced" onClick={() => setAdvanced(value => !value)}>高级
           <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"
@@ -397,15 +396,18 @@ export const AppearanceSettings: React.FC<{ state: AppearanceState; onNotify?: (
           <div className="appearance-setting-row">
             <div><label htmlFor="appearance-separate">分别设置浅色和深色模式</label>
               <p id="appearance-separate-description">分别选择各自的主题、颜色和字体</p></div>
-            <input type="checkbox" role="switch" id="appearance-separate" checked={separateModes} disabled={controlsState.busy}
-              aria-describedby="appearance-separate-description" onChange={event => setSeparateModes(event.target.checked)} />
+            <label className="switch-control">
+              <input type="checkbox" role="switch" id="appearance-separate" checked={separateModes} disabled={controlsState.busy}
+                aria-describedby="appearance-separate-description" onChange={event => setSeparateModes(event.target.checked)} />
+              <span className="switch-slider" aria-hidden="true" />
+            </label>
           </div>
         </div>
         <div className="appearance-variant-cards">
           {variants.map(variant => <ThemeCard key={variant} state={controlsState} variant={variant} advanced showTitle={separateModes} editRevision={themeRevisions.current[variant]} />)}
         </div>
       </div>}
-    </div>
+    </section>
     {resetError && <div role="alert">部分外观设置无法重置。请重试。</div>}
     {state.error && <div role="alert">{state.error}<button type="button" disabled={state.busy || resetting} onClick={state.reload}>重新读取</button></div>}
   </div>;

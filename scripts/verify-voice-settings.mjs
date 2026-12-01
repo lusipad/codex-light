@@ -347,20 +347,26 @@ const byId = (id) => allNodes.find((n) => n.props?.id === id);
 
 assert.ok(byId("voice-microphone"), "renders microphone select");
 assert.ok(byId("voice-language"), "renders language select");
-assert.ok(byId("voice-dictation-engine"), "renders dictation engine select");
-assert.ok(byId("voice-whisper-cli-path"), "renders whisper CLI path input");
-assert.ok(byId("voice-whisper-model-path"), "renders whisper model path input");
-assert.ok(byId("voice-whisper-verify"), "renders whisper verify button");
+assert.equal(byId("voice-refresh-capabilities"), undefined, "strips non-official mic refresh button");
+assert.equal(byId("voice-dictation-engine"), undefined, "strips custom dictation engine wheel");
+assert.equal(byId("voice-whisper-cli-path"), undefined, "strips custom whisper CLI path input");
+assert.equal(byId("voice-whisper-model-path"), undefined, "strips custom whisper model path input");
+assert.equal(byId("voice-whisper-verify"), undefined, "strips custom whisper verify button");
+assert.equal(byId("voice-realtime-check"), undefined, "strips custom OPENAI_API_KEY Realtime probe button");
+assert.ok(byId("voice-chat-voice")?.props?.disabled === true, "honestly greys out voice chat voice selector");
+assert.ok(byId("voice-live-transcript")?.props?.disabled === true, "honestly greys out live transcript switch");
 assert.ok(byId("voice-play-sounds"), "renders play sounds switch");
-assert.ok(byId("voice-realtime-status"), "renders honest realtime status");
-assert.ok(byId("voice-realtime-check"), "renders realtime retry/check button");
+assert.equal(byId("voice-play-sounds").props.disabled, false, "play sounds switch stays interactive");
+assert.ok(byId("voice-duck-other-apps")?.props?.disabled === true, "honestly greys out duck-other-apps switch");
+assert.ok(byId("voice-global-dictation")?.props?.disabled === true, "honestly greys out global dictation");
+assert.ok(byId("voice-dictation-dictionary")?.props?.disabled === true, "honestly greys out dictation dictionary");
 assert.ok(byId("voice-history-clear"), "renders recent recordings clear button");
 
-// Verify honest Realtime gate (only 1 switch in page: #voice-play-sounds, NEVER a fake voice-chat switch!)
-const switches = allNodes.filter((n) => n.props?.role === "switch");
-assert.equal(switches.length, 1);
-assert.equal(switches[0].props.id, "voice-play-sounds");
-assert.match(JSON.stringify(byId("voice-realtime-status")), /OPENAI_API_KEY/);
+// Only #voice-play-sounds is an enabled switch; unsupported voice/dictation switches are honestly disabled
+const enabledSwitches = allNodes.filter((n) => n.props?.role === "switch" && !n.props?.disabled);
+assert.equal(enabledSwitches.length, 1);
+assert.equal(enabledSwitches[0].props.id, "voice-play-sounds");
+assert.doesNotMatch(JSON.stringify(byId("voice-history-list")), /whisper\.cpp|Web Speech/);
 
 // Verify microphone options include system-default + real WinMM device
 assert.equal(byId("voice-microphone").props.options.length, 2);
@@ -376,4 +382,4 @@ assert.equal(persisted.get("voice-language"), "zh-CN");
 assert.equal(persisted.get("voice-play-sounds"), false);
 assert.deepEqual(Array.from(persisted.get("voice-recent-recordings")), []);
 
-console.log("PASS VS05 VoiceSettings: real microphones, 3-track engine, Whisper verify, play-sounds switch, recent recordings & honest OPENAI_API_KEY Realtime gate verified");
+console.log("PASS VS05 VoiceSettings: Official 506449 layout, real microphones, play-sounds switch, recent recordings & honest disabled voice/dictation rows verified");

@@ -147,7 +147,8 @@ const renderUi = (override = {}) => component.ImportSettings({ cwd: "repo", stat
 let tree = renderUi();
 const nodes = node => node && typeof node === "object" ? [node, ...node.children.flatMap(nodes)] : [];
 const text = node => node && typeof node === "object" ? node.children.map(text).join(" ") : typeof node === "string" || typeof node === "number" ? String(node) : "";
-assert.match(text(tree), /将其他 AI 应用的设置、项目和聊天导入 Codex/);
+assert.doesNotMatch(text(tree), /将其他 AI 应用的设置、项目和聊天导入 Codex/, "subtitle moved to shared SettingsView header");
+assert.match(fs.readFileSync("src/components/SettingsView.tsx", "utf8"), /将其他 AI 应用的设置、项目和聊天导入 Codex/);
 assert.match(text(tree), /Cursor\s*·\s*说明/);
 assert.doesNotMatch(text(tree), /保持导入同步|Claude Cowork/);
 nodes(tree).find(node => node.type === "button" && text(node).startsWith("导入所选")).props.onClick();

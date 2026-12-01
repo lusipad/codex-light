@@ -4,7 +4,6 @@ import { PetsSettings } from "./PetsSettings";
 import type { PetPreferencesState } from "../petPreferences";
 import { ComputerUseSettings, AppshotsSettings, BrowserUseSettings } from "./ControlCapabilitySettings";
 import { VoiceSettings } from "./VoiceSettings";
-import { ExperimentalFeatures } from "./ExperimentalFeatures";
 import { ArchiveView, type ArchiveViewProps } from "./ArchiveView";
 import { useArchivedCloudTasks } from "../archiveCloudTasks";
 import { useArchivedDurableChats } from "../archiveDurableChats";
@@ -21,6 +20,7 @@ import type { EnvironmentActionRunRequest } from "../environmentActions";
 import { GitSettings } from "./GitSettings";
 import type { GitPreferencesState } from "../gitPreferences";
 import { HooksSettings } from "./HooksSettings";
+import { GatewaysSettings } from "./GatewaysSettings";
 import type { HookSourceSelection } from "../hooksSettingsModel";
 import type { PluginDetail } from "../plugins";
 import { SkillsMcpView, type PluginDirectoryNavigation } from "./SkillsMcpView";
@@ -114,7 +114,7 @@ const SETTINGS_NAV_GROUPS: Array<{
       { slug: "voice", label: "语音", keywords: "voice dictation microphone 语音 听写" },
       { slug: "agent", label: "配置", keywords: "agent model provider reasoning approval sandbox verbosity web_search instructions 模型 推理 审批 沙盒 指令" },
       { slug: "personalization", label: "个性化", keywords: "personalization tone instructions 个性化" },
-      { slug: "pets", label: "虚拟宠物", keywords: "pets companion mini widget 宠物 智能伙伴" },
+      { slug: "pets", label: "迷你界面和智能伙伴", keywords: "pets companion mini widget 宠物 智能伙伴 迷你界面" },
       { slug: "keyboard-shortcuts", label: "键盘快捷键", keywords: "shortcuts keybindings hotkeys 快捷键" },
     ],
   },
@@ -123,7 +123,7 @@ const SETTINGS_NAV_GROUPS: Array<{
     items: [
       { slug: "import", label: "导入", keywords: "import cursor vscode windsurf claude 导入" },
       { slug: "archived-chats", label: "已归档的聊天", keywords: "archived chats history restore 归档" },
-      { slug: "storage", label: "存储空间", keywords: "storage disk cache worktree 存储 存储空间 磁盘" },
+      { slug: "storage", label: "设备存储", keywords: "storage device disk cache worktree 存储 存储空间 设备存储 磁盘" },
     ],
   },
   {
@@ -139,6 +139,7 @@ const SETTINGS_NAV_GROUPS: Array<{
     groupTitle: "编码",
     items: [
       { slug: "hooks-settings", label: "钩子", keywords: "hooks hooks.json preToolUse postToolUse stop 运行 实时 生命周期 挂钩" },
+      { slug: "gateways", label: "模型提供商", keywords: "gateways providers models openai api base url 模型 提供商 网关" },
       { slug: "connections", label: "连接", keywords: "connections remote ssh wsl remote control keep awake 连接 远程 设备 电脑 唤醒" },
       { slug: "cloud-settings", label: "云端偏好设置", keywords: "cloud preferences environments diff branch 云端" },
       { slug: "codex-cloud", label: "Codex 云端", keywords: "cloud environments personal vault 云端 环境 保险库" },
@@ -261,7 +262,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   projectRootLabels,
 }) => {
   const [activeSection, commitActiveSection] =
-    useState<SettingsSectionSlug>(initialSection === "providers-models" ? "agent" : initialSection === "experimental" ? "general-settings" : initialSection === "mcp-settings" ? "plugins-settings" : initialSection);
+    useState<SettingsSectionSlug>(
+      initialSection === "providers-models"
+        ? "gateways"
+        : initialSection === "experimental"
+          ? "agent"
+          : initialSection === "mcp-settings" || initialSection === "skills-settings"
+            ? "plugins-settings"
+            : initialSection
+    );
   const searchInputRef = useRef<HTMLInputElement>(null);
   const navGroupsRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
@@ -350,8 +359,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const [pendingHooksSelection, setPendingHooksSelection] = useState<HookSourceSelection | null>(null);
   const [pendingPluginDetailId, setPendingPluginDetailId] = useState<string | null>(null);
-  const [pendingPluginTab, setPendingPluginTab] = useState<"mcp" | null>(() =>
-    initialSection === "mcp-settings" ? "mcp" : null
+  const [pendingPluginTab, setPendingPluginTab] = useState<"mcp" | "skills" | null>(() =>
+    initialSection === "mcp-settings" ? "mcp" : initialSection === "skills-settings" ? "skills" : null
   );
   const [profileAvatarErrorUrl, setProfileAvatarErrorUrl] = useState<string | null>(null);
   const [profileAvatarLoadedUrl, setProfileAvatarLoadedUrl] = useState<string | null>(null);
@@ -386,11 +395,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     setPendingPluginDetailId(pluginId);
     setActiveSection("plugins-settings");
   }, [setActiveSection]);
-  const handleOpenMcpSettings = useCallback(() => {
+  const handleOpenPluginTabSettings = useCallback((tab: "mcp" | "skills") => {
+    const queryTab = tab === "mcp" ? "mcps" : "skills";
     const apply = () => {
-      setPendingPluginTab("mcp");
+      setPendingPluginTab(tab);
       if (typeof window !== "undefined" && window.history?.replaceState) {
-        window.history.replaceState(window.history.state, "", "/settings/plugins-settings?tab=mcps");
+        window.history.replaceState(window.history.state, "", `/settings/plugins-settings?tab=${queryTab}`);
         if (typeof window.dispatchEvent === "function") {
           const event = typeof PopStateEvent === "function"
             ? new PopStateEvent("popstate", { state: window.history.state })
@@ -408,6 +418,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     if (activeSectionRef.current !== "plugins-settings" && personalizationNavigationGuardRef.current?.(apply) === false) return;
     apply();
   }, []);
+  const handleOpenMcpSettings = useCallback(() => handleOpenPluginTabSettings("mcp"), [handleOpenPluginTabSettings]);
+  const handleOpenSkillsSettings = useCallback(() => handleOpenPluginTabSettings("skills"), [handleOpenPluginTabSettings]);
   const resolvedProjectRootLabels = useMemo(() => {
     const labels: Record<string, string> = {};
     if (environmentProjects) {
@@ -429,7 +441,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       window.history.replaceState(
         window.history.state,
         "",
-        pendingPluginTab === "mcp" ? "/settings/plugins-settings?tab=mcps" : "/settings/plugins-settings"
+        pendingPluginTab === "mcp"
+          ? "/settings/plugins-settings?tab=mcps"
+          : pendingPluginTab === "skills"
+            ? "/settings/plugins-settings?tab=skills"
+            : "/settings/plugins-settings"
       );
     }
   }, [activeSection, pendingPluginTab]);
@@ -438,10 +454,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       handleOpenMcpSettings();
       return;
     }
-    if (initialSection) {
-      setActiveSection(initialSection === "providers-models" ? "agent" : initialSection === "experimental" ? "general-settings" : initialSection);
+    if (initialSection === "skills-settings") {
+      handleOpenSkillsSettings();
+      return;
     }
-  }, [initialSection, handleOpenMcpSettings, setActiveSection]);
+    if (initialSection) {
+      setActiveSection(initialSection === "providers-models" ? "gateways" : initialSection === "experimental" ? "agent" : initialSection);
+    }
+  }, [initialSection, handleOpenMcpSettings, handleOpenSkillsSettings, setActiveSection]);
 
   const appLanguageValue = appLanguage?.localeOverride ?? "auto";
   const appLanguageOptions = useMemo(() => {
@@ -493,7 +513,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       {/* Settings navigation uses the official 26.1120 6-group hierarchy for existing routes. */}
       <aside className="settings-left-nav" aria-label="设置">
         <SidebarResizeHandle contextual onError={onNotify} />
-        <h2 className="settings-nav-title">设置</h2>
+        <h1 className="settings-nav-title">设置</h1>
         <div className="settings-search-box">
           <Search size={14} aria-hidden="true" />
           <input
@@ -620,12 +640,28 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         {activeSection !== "codex-cloud" && activeSection !== "plugins-settings" && activeSection !== "appshots" && activeSection !== "keyboard-shortcuts" && activeSection !== "profile" && activeSection !== "connections" && <div className="panel-page-header">
           <div>
             <h1>
-              {activeSection === "storage" ? "存储空间" : SETTINGS_NAV_GROUPS.flatMap((g) => g.items).find(
+              {SETTINGS_NAV_GROUPS.flatMap((g) => g.items).find(
                 (i) => i.slug === activeSection
               )?.label || "设置"}
             </h1>
+            {activeSection === "account" && <p className="card-subtitle-desc">查看你的账户详情</p>}
+            {activeSection === "usage" && <p className="card-subtitle-desc">跟踪你的使用情况并查看限额</p>}
             {activeSection === "general-settings" && <p className="card-subtitle-desc">设置应用语言和其他偏好</p>}
+            {activeSection === "appearance" && <p className="card-subtitle-desc">选择应用中显示的颜色和字体</p>}
             {activeSection === "notifications" && <p className="card-subtitle-desc">选择要接收的通知及接收方式</p>}
+            {activeSection === "voice" && <p className="card-subtitle-desc">设置语音聊天和听写</p>}
+            {activeSection === "personalization" && <p className="card-subtitle-desc">选择助手要记住的内容及其回复方式</p>}
+            {activeSection === "pets" && <p className="card-subtitle-desc">选择一个智能伙伴，在应用中陪伴你</p>}
+            {activeSection === "import" && <p className="card-subtitle-desc">将其他 AI 应用的设置、项目和聊天导入 Codex</p>}
+            {activeSection === "archived-chats" && <p className="card-subtitle-desc">查找已归档的聊天，并恢复你想继续使用的聊天</p>}
+            {activeSection === "storage" && <p className="card-subtitle-desc">查看此电脑的存储空间占用情况并管理本地文件</p>}
+            {activeSection === "computer-use" && <p className="card-subtitle-desc">管理 ChatGPT 如何使用你电脑上的其他应用程序</p>}
+            {activeSection === "browser-use" && <p className="card-subtitle-desc">管理你的 Browser Use 偏好设置和网站访问权限。</p>}
+            {activeSection === "gateways" && <p className="card-subtitle-desc">将 ChatGPT 连接到模型提供商或网关。</p>}
+            {activeSection === "cloud-settings" && <p className="card-subtitle-desc">为在云端运行的任务设置默认值</p>}
+            {activeSection === "code-review" && <p className="card-subtitle-desc">选择 Codex 如何审查你的代码仓库中的变更</p>}
+            {activeSection === "git-settings" && <p className="card-subtitle-desc">选择应用与你的 Git 代码仓库的交互方式</p>}
+            {activeSection === "local-environments" && <p className="card-subtitle-desc">本地环境用于指导 ChatGPT 如何为项目设置工作树。</p>}
             {activeSection === "worktrees" && <p className="card-subtitle-desc">管理项目的独立工作副本</p>}
             {activeSection === "agent" && <p className="card-subtitle-desc">
               配置新聊天的权限、网页访问和智能体回复{" "}
@@ -656,7 +692,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <div className="settings-general-row">
                   <div className="settings-general-copy">
                     <label htmlFor="general-app-language">应用语言</label>
-                    <p id="general-app-language-description">选择菜单和控件的显示语言（偏好会持久保存并同步；当前桌面界面文案为简体中文）</p>
+                    <p id="general-app-language-description">选择菜单和控件的显示语言</p>
                     {appLanguage?.error && <p role="alert">{appLanguage.error}</p>}
                   </div>
                   <div className="settings-general-control">
@@ -725,14 +761,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <div className="settings-general-card">
                 <div className="settings-general-row">
                   <div className="settings-general-copy">
-                    <label htmlFor="show-context-window-usage">显示上下文窗口使用情况</label>
+                    <label htmlFor="show-context-window-usage">显示上下文使用情况</label>
+                    <p id="show-context-window-usage-description">查看当前聊天距离上下文上限还有多少空间</p>
                     {contextUsage.error && <p role="alert">{contextUsage.error}</p>}
                   </div>
                   <div className="settings-general-control">
                     <div className="bottom-panel-launcher-setting">
                       <label className="switch-control">
                         <input id="show-context-window-usage" type="checkbox" role="switch" checked={contextUsage.visible}
-                          aria-label="在编辑器中显示上下文窗口使用情况" disabled={contextUsage.saving}
+                          aria-label="在编辑器中显示上下文使用情况" aria-describedby="show-context-window-usage-description" disabled={contextUsage.saving}
                           onChange={event => contextUsage.onChange(event.target.checked)} />
                         <span className="switch-slider" aria-hidden="true" />
                       </label>
@@ -775,7 +812,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 </div>
               </div>
             </section>
-            <ExperimentalFeatures connected={appServerStatus.connected} />
           </div>
         )}
 
@@ -787,7 +823,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
         {/* Local config compatibility surface; Work preferences require their own account API. */}
         {activeSection === "agent" && (
-          <AgentSettings cwd={activeWorkspaceRoot || undefined} accountIdentity={accountIdentity} onConfigUpdated={onConfigUpdated} />
+          <AgentSettings
+            cwd={activeWorkspaceRoot || undefined}
+            accountIdentity={accountIdentity}
+            connected={appServerStatus.connected}
+            onConfigUpdated={onConfigUpdated}
+          />
         )}
 
         {activeSection === "pets" && (
@@ -805,6 +846,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             scope={JSON.stringify([connectionIdentity, accountIdentity])}
             onOpenLibrary={onOpenLibraryStorage}
             onOpenWorktreesSettings={() => setActiveSection("worktrees")}
+            onOpenArchivedChats={() => setActiveSection("archived-chats")}
           />
         )}
 
@@ -863,6 +905,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   handleOpenHooksSettings(hookSelection ?? null);
                 } else if (section === "mcp-settings") {
                   handleOpenMcpSettings();
+                } else if (section === "skills-settings") {
+                  handleOpenSkillsSettings();
                 } else {
                   setActiveSection(section);
                 }
@@ -891,6 +935,17 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             projectRootLabels={resolvedProjectRootLabels}
             onOpenPluginDetail={handleOpenPluginDetailFromHooks}
             onOpenImportSettings={() => setActiveSection("import")}
+            onNotify={onNotify}
+          />
+        )}
+
+        {/* ── SECTION: GATEWAYS (模型提供商 · Official 433468) ── */}
+        {activeSection === "gateways" && (
+          <GatewaysSettings
+            cwd={activeWorkspaceRoot || undefined}
+            connected={appServerStatus.connected}
+            onConfigUpdated={onConfigUpdated}
+            onRestartAppServer={() => onRestartAppServer()}
             onNotify={onNotify}
           />
         )}

@@ -60,7 +60,7 @@
   top: -38px;
   z-index: 5;
   padding: 4px 0 16px;
-  background: var(--settings-canvas-bg, var(--bg-primary));
+  background: var(--settings-canvas-bg, #181818);
 }
 
 .keyboard-settings-search-box {
@@ -124,8 +124,8 @@
 }
 
 .keyboard-settings-keystroke-toggle[aria-pressed="true"] {
-  background: var(--bg-pill-active, var(--bg-active));
-  color: var(--text-primary);
+  background: var(--settings-nav-active-bg, #272727);
+  color: var(--settings-text-primary, var(--text-primary));
 }
 
 .keyboard-settings-search-action:disabled {
@@ -485,6 +485,40 @@
 .keyboard-danger-btn:disabled {
   opacity: 0.5;
   cursor: not-allowed;
+}
+
+.keyboard-confirm-dialog .primary-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 32px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--settings-primary-btn-bg, #ffffff);
+  color: var(--settings-primary-btn-fg, #0d0d0d);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.keyboard-confirm-dialog .primary-btn:not(:disabled):hover {
+  background: var(--settings-primary-btn-hover-bg, rgba(255, 255, 255, 0.88));
+}
+
+[data-theme="light"] .keyboard-confirm-dialog .primary-btn {
+  background: var(--settings-primary-btn-bg, #0d0d0d);
+  color: var(--settings-primary-btn-fg, #ffffff);
+}
+
+[data-theme="light"] .keyboard-confirm-dialog .primary-btn:not(:disabled):hover {
+  background: var(--settings-primary-btn-hover-bg, rgba(13, 13, 13, 0.86));
+}
+
+.keyboard-confirm-dialog .primary-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
 }
 
 @container keyboard-settings (max-width: 560px) {

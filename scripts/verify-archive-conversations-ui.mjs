@@ -79,7 +79,7 @@ props.cloudArchive = taskState; tree = render();
 const row = nodes(tree, cls("archive-conversation-row"))[0];
 assert.equal(nodes(row, n => n.type === "a").length, 0, "CV03: absent internal ChatGPT page cannot be replaced with browser/local thread navigation");
 for(const button of nodes(row, n => n.type === "button")) { assert.equal(button.props.disabled, true, "CV: untrusted reader cannot enable writes"); button.props.onClick(); }
-assert.ok(text(tree).includes("ChatGPT 会话页面")); assert.ok(!text(tree).includes("ChatGPT 会话归档尚未接入"));
+assert.equal(nodes(row, cls("archive-row-title"))[0]?.props?.title, "应用内 ChatGPT 会话页面尚未实现"); assert.ok(!text(tree).includes("ChatGPT 会话归档尚未接入"));
 props.conversationArchive = { ...props.conversationArchive, items: props.conversationArchive.items.map(item => item.id === "a" ? { ...item, updatedAt: 50 } : item) }; tree = render();
 assert.deepEqual(keys(tree), ["cloud-task:a", "chatgpt-conversation:a", "local:a"], "CV04: changed source array invalidates memo without filter/sort toggles");
 const more = nodes(tree, n => n.type === "button" && text(n) === "加载更多 ChatGPT 会话")[0]; more.props.onClick(); assert.equal(conversationMore, 1); assert.equal(taskMore, 0, "CV05: offset paging independent from cursor paging");
@@ -96,7 +96,7 @@ props.cloudArchive = { ...props.cloudArchive, items: [], nextCursor: null }; tre
 assert.equal(nodes(tree, cls("archive-empty")).length, 0, "CV06: denied conversation source must not become an empty read success");
 assert.equal(nodes(tree, n => n.type === "footer").length, 0);
 assert.deepEqual(writes, [], "CV07: three-source projection and read-only controls never invoke local writes");
-props.surface = "global"; tree = render(); assert.equal(nodes(tree, cls("archive-conversation-row")).length, 0); assert.equal(filter(tree), undefined);
+props.surface = "global"; tree = render(); assert.equal(nodes(tree, cls("archive-conversation-row")).length, 0); assert.equal(filter(tree)?.props?.cloudDisabled, true);
 console.log("PASS CV01–CV07: actual three-source projection, exact gizmo identity, independent source failures/paging, no navigation or mutations, legacy isolation");
 
 assert.deepEqual(cloudWrites, [], "Untrusted reader direct handlers never call cloud writes");

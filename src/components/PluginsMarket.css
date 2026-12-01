@@ -62,12 +62,12 @@
   white-space: normal;
 }
 .pm-management-page > .panel-page-header .secondary-btn {
-  height: var(--settings-control-height, 28px);
-  min-height: var(--settings-control-height, 28px);
-  padding: 0 10px;
-  border: 1px solid var(--settings-control-border, var(--border-default));
-  border-radius: var(--settings-control-radius, 10px);
-  background: var(--settings-control-bg, var(--bg-primary));
+  height: 32px;
+  min-height: 32px;
+  padding: 0 14px;
+  border: 1px solid transparent;
+  border-radius: 9999px;
+  background: var(--settings-pill-btn-bg, var(--bg-pill));
   color: var(--settings-text-primary, var(--text-primary));
   font-size: calc(13px * var(--font-ui-scale, 1));
   font-weight: 430;
@@ -75,8 +75,8 @@
   white-space: nowrap;
 }
 .pm-management-page > .panel-page-header .secondary-btn:hover {
-  background: var(--settings-control-hover-bg, var(--bg-hover));
-  border-color: var(--settings-control-border, var(--border-default));
+  background: var(--settings-pill-btn-hover-bg, var(--bg-pill-hover));
+  border-color: transparent;
 }
 .pm-managed-plugin-list {
   display: flex;
@@ -222,8 +222,26 @@
   line-height: 21px;
   color: var(--settings-text-primary, var(--text-primary));
 }
+.pm-management-page .pm-market-group {
+  padding: 0;
+  gap: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+.pm-management-page .pm-market-header {
+  min-height: 46px;
+  padding: 0 0 6px;
+  border-bottom: 1px solid var(--settings-divider, var(--border-subtle));
+}
+.pm-management-page .pm-market-header strong {
+  color: var(--settings-text-primary, var(--text-primary));
+}
 .pm-management-page .pm-state-panel,
+.pm-management-page .pm-state-panel.pm-state-warn,
+.pm-management-page .pm-state-panel.pm-state-error,
 .pm-management-page .pm-result-panel,
+.pm-management-page .pm-result-panel.pm-result-warn,
 .pm-management-page .pm-form-card {
   padding: 14px 0;
   border: 0;
@@ -231,13 +249,40 @@
   border-radius: 0;
   background: transparent;
 }
+[data-theme="light"] .pm-management-page .pm-state-panel.pm-state-warn,
+[data-theme="light"] .pm-management-page .pm-state-panel.pm-state-error,
+[data-theme="light"] .pm-management-page .pm-result-panel,
+[data-theme="light"] .pm-management-page .pm-result-panel.pm-result-warn {
+  border: 0;
+  border-bottom: 1px solid var(--settings-divider, var(--border-subtle));
+  border-radius: 0;
+  background: transparent;
+}
+.pm-management-page .pm-detail-panel {
+  margin-top: 10px;
+  padding: 12px 0 0;
+  border: 0;
+  border-top: 1px solid var(--settings-divider, var(--border-subtle));
+  border-radius: 0;
+  background: transparent;
+}
+.pm-management-page .pm-form-field input {
+  background: var(--settings-control-bg, transparent);
+  border-color: var(--settings-control-border, var(--settings-divider, var(--border-subtle)));
+  border-radius: var(--settings-control-radius, 10px);
+  color: var(--settings-text-primary, var(--text-primary));
+}
+.pm-management-page .pm-stack > .pm-stack {
+  gap: 0;
+}
 .pm-management-page .pm-apps-grid {
   display: flex;
   flex-direction: column;
   gap: 0;
 }
 .pm-management-page .pm-app-card,
-.pm-management-page .pm-market-card {
+.pm-management-page .pm-market-card,
+.pm-management-page .item-card {
   padding: var(--settings-row-padding-y, 14px) 0;
   min-height: 69px;
   box-sizing: border-box;
@@ -245,10 +290,32 @@
   border-bottom: 1px solid var(--settings-divider, var(--border-subtle));
   border-radius: 0;
   background: transparent;
+  box-shadow: none;
+}
+.pm-management-page .pm-app-card:hover,
+.pm-management-page .pm-market-card:hover,
+.pm-management-page .item-card:hover {
+  background: var(--settings-nav-hover-bg, transparent);
+  border-color: var(--settings-divider, var(--border-subtle));
 }
 .pm-management-page .pm-app-card:last-child,
-.pm-management-page .pm-market-card:last-child {
+.pm-management-page .pm-market-card:last-child,
+.pm-management-page .item-card:last-child {
   border-bottom: 0;
+}
+.pm-management-page .pm-market-card-title strong,
+.pm-management-page .pm-app-main strong,
+.pm-management-page .pm-state-title,
+.pm-management-page .pm-form-title,
+.pm-management-page .skill-row-top strong {
+  color: var(--settings-text-primary, var(--text-primary));
+}
+.pm-management-page .pm-market-card-meta,
+.pm-management-page .pm-app-desc,
+.pm-management-page .pm-state-desc,
+.pm-management-page .pm-hint,
+.pm-management-page .skill-row-desc {
+  color: var(--settings-muted-text, var(--text-secondary));
 }
 .pm-management-page .split-panel-layout {
   border: 0;
@@ -1119,10 +1186,10 @@
   max-height: calc(100vh - 64px);
   overflow: auto;
   padding: 24px;
-  border: 1px solid var(--border-color);
-  border-radius: 12px;
-  background: var(--bg-primary);
-  color: var(--text-primary);
+  border: 1px solid var(--settings-control-border, var(--border-default));
+  border-radius: 16px;
+  background: var(--settings-canvas-bg, var(--bg-primary, #181818));
+  color: var(--settings-text-primary, var(--text-primary));
 }
 
 .pm-removal-dialog::backdrop { background: rgba(0, 0, 0, 0.45); }
@@ -1132,7 +1199,7 @@
 
 /* 12/13D: 26.1120 Rail Plugins directory surface (pure canvas + pill search/tabs + clean cards) */
 .pm-directory-page {
-  --pm-surface: var(--bg-primary, #212121);
+  --pm-surface: var(--bg-primary, #181818);
   --pm-subtle-surface: rgba(255, 255, 255, 0.03);
   --pm-divider: rgba(255, 255, 255, 0.1);
   --pm-muted: rgba(255, 255, 255, 0.56);

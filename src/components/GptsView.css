@@ -3,10 +3,12 @@
 .full-route-container.gpts-route-container { flex: 1; min-width: 0; min-height: 0; width: 100%; max-width: none; height: 100%; margin: 0; }
 .gpts-view-container,
 .gpt-detail-backdrop {
+  --gpts-content-max-width: 768px;
   --text-muted: var(--text-secondary, rgba(255, 255, 255, 0.56));
   --bg-surface-secondary: rgba(255, 255, 255, 0.06);
-  --bg-surface-elevated: #242424;
-  --gpts-input-bg: var(--bg-input, #161616);
+  --bg-surface-elevated: #212121;
+  --gpts-input-bg: transparent;
+  --gpts-search-border: rgba(255, 255, 255, 0.22);
   --gpts-control-bg: rgba(255, 255, 255, 0.05);
   --gpts-control-hover: rgba(255, 255, 255, 0.1);
   --gpts-scrollbar: rgba(255, 255, 255, 0.16);
@@ -17,7 +19,8 @@
   --text-muted: rgba(26, 28, 31, 0.494);
   --bg-surface-secondary: rgba(26, 28, 31, 0.055);
   --bg-surface-elevated: #ffffff;
-  --gpts-input-bg: #ffffff;
+  --gpts-input-bg: transparent;
+  --gpts-search-border: rgba(26, 28, 31, 0.16);
   --gpts-control-bg: rgba(255, 255, 255, 0.96);
   --gpts-control-hover: rgba(26, 28, 31, 0.045);
   --gpts-scrollbar: rgba(26, 28, 31, 0.14);
@@ -30,27 +33,35 @@
 .gpts-scroll::-webkit-scrollbar-thumb { border: 2px solid transparent; border-radius: 9999px; background-clip: content-box; background-color: var(--gpts-scrollbar); }
 .gpts-scroll::-webkit-scrollbar-thumb:hover { background-color: var(--gpts-scrollbar-hover); }
 .gpts-scroll::-webkit-scrollbar-button { display: none; width: 0; height: 0; }
-.gpts-page-content { box-sizing: border-box; max-width: var(--thread-content-max-width, 768px); margin-inline: auto; padding: 24px 20px 48px; }
+.gpts-page-content { box-sizing: border-box; max-width: var(--gpts-content-max-width); margin-inline: auto; padding: 24px 20px 48px; }
 .gpts-layout-wide .gpts-page-content { max-width: 1440px; padding: 24px 24px 48px; }
 .gpts-layout-wide > .gpts-scroll > .library-sticky-shell { padding-inline: 24px; }
 .gpts-layout-wide .library-sticky-content { max-width: 1344px; margin-inline: auto; }
-.gpts-page-header { display: flex; flex-direction: column; gap: 6px; margin-bottom: 24px; }
+.gpts-page-header { display: flex; flex-direction: column; gap: 12px; margin-bottom: 24px; }
+.gpts-page-header-top { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 12px 16px; }
+.gpts-page-header-copy { display: flex; flex-direction: column; gap: 4px; flex: 1 1 280px; min-width: 0; }
+.gpts-header-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; min-width: 0; }
 .gpts-page-header h1, .gpts-view-container .library-sticky-title h1 { margin: 0; font-size: calc(24px * var(--font-ui-scale, 1)); font-weight: 500; line-height: 28.8px; color: var(--text-primary); }
 .gpts-page-header p { margin: 0; color: var(--text-muted); font-size: calc(14px * var(--font-ui-scale, 1)); font-weight: 430; line-height: 22px; }
 .gpts-view-container button, .gpt-detail-dialog button { font: inherit; color: inherit; cursor: pointer; }
-.gpts-view-container button:disabled, .gpt-detail-dialog button:disabled { cursor: default; opacity: 0.4; }
-.gpts-view-container button:focus-visible, .gpts-view-container input:focus-visible, .gpt-detail-dialog button:focus-visible { outline: 2px solid var(--accent-blue); outline-offset: 2px; }
-.gpts-search-wrap { display: flex; align-items: center; gap: 8px; height: 32px; background: var(--gpts-input-bg); border: 1px solid var(--border-default); border-radius: 9999px; padding: 0 12px; min-width: 0; box-sizing: border-box; transition: border-color 120ms ease; }
+.gpts-view-container button:disabled, .gpt-detail-dialog button:disabled { cursor: default; opacity: 0.42; }
+.gpts-view-container button:focus-visible, .gpt-detail-dialog button:focus-visible { outline: 2px solid var(--border-focus); outline-offset: 2px; }
+.gpts-search-wrap { display: flex; align-items: center; gap: 8px; height: 32px; background: var(--gpts-input-bg); border: 1px solid var(--gpts-search-border); border-radius: 9999px; padding: 0 12px; min-width: 0; width: 220px; max-width: 100%; box-sizing: border-box; transition: border-color 120ms ease; }
 .gpts-search-wrap:focus-within { border-color: var(--border-focus); }
-.gpts-page-header .gpts-search-wrap { margin-top: 12px; }
 .gpts-search-wrap > svg { flex: none; color: var(--text-muted); }
 .gpts-search-wrap input { min-width: 0; flex: 1; background: transparent; border: 0; color: var(--text-primary); font: inherit; font-size: calc(13px * var(--font-ui-scale, 1)); font-weight: 430; outline: none; }
+.gpts-search-wrap input:focus-visible { outline: none; }
 .gpts-search-wrap input::placeholder { color: var(--text-muted); }
 .gpts-search-wrap input::-webkit-search-cancel-button { display: none; }
 .gpts-search-wrap button { display: flex; align-items: center; justify-content: center; padding: 0; background: transparent; border: 0; color: var(--text-muted); }
 .gpts-search-wrap button:hover { color: var(--text-primary); }
-.gpts-layout-wide .library-header-actions { width: min(280px, 100%); }
-.gpts-layout-wide .gpts-search-wrap { width: 100%; }
+.gpts-secondary-btn, .gpts-create-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 32px; padding: 0 14px; border-radius: 9999px; font-size: calc(13px * var(--font-ui-scale, 1)); font-weight: 500; white-space: nowrap; flex: none; transition: background-color 120ms ease, opacity 120ms ease; }
+.gpts-secondary-btn { background: var(--gpts-control-bg); border: 1px solid var(--border-subtle); color: var(--text-primary); }
+.gpts-secondary-btn:hover:not(:disabled) { background: var(--gpts-control-hover); border-color: var(--border-default); }
+.gpts-create-btn { background: var(--composer-action-bg, #ffffff); color: var(--composer-action-fg, #0d0d0d); border: 0; }
+.gpts-create-btn:hover:not(:disabled) { opacity: 0.88; }
+.gpts-layout-wide .library-header-actions { width: auto; max-width: 100%; }
+.gpts-layout-wide .gpts-search-wrap { width: 240px; }
 .gpts-catalog { display: flex; flex-direction: column; gap: 28px; min-width: 0; }
 .gpts-categories { display: flex; overflow-x: auto; gap: 20px; min-height: 36px; border-bottom: 1px solid var(--border-subtle); }
 .gpts-categories button { flex: none; white-space: nowrap; background: transparent; border: 0; border-bottom: 2px solid transparent; padding: 6px 0 9px; font-size: calc(13.5px * var(--font-ui-scale, 1)); color: var(--text-muted); transition: color 120ms ease; }

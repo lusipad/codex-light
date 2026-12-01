@@ -23,46 +23,68 @@
   line-height: 24px;
 }
 
-.appshots-settings > p[role="status"] {
+.appshots-settings-status-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
   margin: 16px 0 0;
-  color: var(--settings-text-primary, var(--text-primary));
-  font-size: calc(14px * var(--font-ui-scale, 1));
-  line-height: 22px;
+  padding: 10px 0;
+  border-top: 1px solid var(--settings-divider, var(--border-subtle));
+  background: transparent;
 }
 
-.appshots-settings-local-note {
-  margin: 8px 0 0;
+.appshots-settings-status-row > p[role="status"] {
+  margin: 0;
+  min-width: 0;
   color: var(--settings-muted-text, var(--text-secondary));
   font-size: calc(13px * var(--font-ui-scale, 1));
   line-height: 20px;
 }
 
-.appshots-settings > button.secondary-btn {
-  align-self: flex-start;
+.appshots-settings-retry-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
   height: var(--settings-control-height, 28px);
-  margin-top: 14px;
+  min-height: var(--settings-control-height, 28px);
   padding: 0 12px;
-  border: 1px solid transparent;
-  border-radius: 10px;
-  background: var(--settings-pill-btn-bg, var(--bg-pill));
+  border: 1px solid var(--settings-control-border, var(--settings-divider, var(--border-default)));
+  border-radius: var(--settings-control-radius, 10px);
+  background: var(--settings-control-bg, transparent);
   color: var(--settings-text-primary, var(--text-primary));
+  font: inherit;
   font-size: calc(13px * var(--font-ui-scale, 1));
   font-weight: 430;
+  line-height: 18px;
+  cursor: pointer;
+  transition: background-color 120ms ease;
 }
 
-.appshots-settings > button.secondary-btn:not(:disabled):hover {
-  background: var(--settings-pill-btn-hover-bg, var(--bg-pill-hover));
+.appshots-settings-retry-btn:not(:disabled):hover {
+  background: var(--settings-control-hover-bg, var(--bg-hover));
+}
+
+.appshots-settings-retry-btn:focus-visible {
+  outline: 2px solid var(--border-focus, var(--settings-switch-checked, #0285ff));
+  outline-offset: 2px;
 }
 
 .appshots-settings-hero {
-  margin: 20px 0 24px;
-  padding: 14px 16px;
-  border: 1px solid var(--settings-divider, var(--border-subtle));
-  border-radius: 12px;
-  background: var(--settings-nav-hover-bg, rgba(255, 255, 255, 0.04));
+  margin: 24px 0 0;
+  padding: 16px 0 20px;
+  border: 0;
+  border-top: 1px solid var(--settings-divider, var(--border-subtle));
+  border-radius: 0;
+  background: transparent;
   display: flex;
   align-items: center;
   gap: 14px;
+}
+
+.appshots-settings-status-row + .appshots-settings-hero {
+  margin-top: 0;
 }
 
 .appshots-settings-hero-icon {
@@ -219,9 +241,8 @@
   border: 0;
   border-radius: 9999px;
   background: var(--settings-switch-bg, rgba(255, 255, 255, 0.22));
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.16);
   cursor: pointer;
-  transition: background-color 150ms ease-out, box-shadow 150ms ease-out;
+  transition: background-color 150ms ease-out;
 }
 
 .appshots-settings-switch:hover:not(:disabled)[aria-checked="false"] {
@@ -237,13 +258,12 @@
   height: var(--settings-switch-thumb, 16px);
   border-radius: 50%;
   background: #ffffff;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.28);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.18);
   transition: transform 150ms ease-out;
 }
 
 .appshots-settings-switch[aria-checked="true"] {
   background: var(--settings-switch-checked, var(--accent-blue, #0285ff));
-  box-shadow: none;
 }
 
 .appshots-settings-switch[aria-checked="true"]::after {
@@ -261,16 +281,11 @@
 }
 
 [data-theme="light"] .appshots-settings-switch[aria-checked="false"] {
-  background: rgba(26, 28, 31, 0.2);
-  box-shadow: inset 0 0 0 1px rgba(26, 28, 31, 0.18);
+  background: var(--settings-switch-bg, rgba(26, 28, 31, 0.1));
 }
 
 [data-theme="light"] .appshots-settings-switch:hover:not(:disabled)[aria-checked="false"] {
-  background: rgba(26, 28, 31, 0.28);
-}
-
-[data-theme="light"] .appshots-settings-switch::after {
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.28), 0 0 0 0.5px rgba(26, 28, 31, 0.12);
+  background: var(--settings-switch-bg-hover, rgba(26, 28, 31, 0.16));
 }
 
 @media (max-width: 560px) {

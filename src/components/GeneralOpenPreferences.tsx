@@ -278,7 +278,7 @@ export const GeneralPermissionsSection: React.FC<GeneralPermissionsSectionProps>
   );
 };
 
-export const GeneralOpenPreferences: React.FC<{ bottomPanelLauncher?: BottomPanelLauncherPreference }> = ({ bottomPanelLauncher } = {}) => {
+export const GeneralOpenPreferences: React.FC<{ bottomPanelLauncher?: BottomPanelLauncherPreference }> = ({ bottomPanelLauncher: _bottomPanelLauncher } = {}) => {
   const [preferences, setPreferences] = useState<DesktopOpenPreferences | null>(null);
   const [busy, setBusy] = useState(true);
   const [refresh, setRefresh] = useState(0);
@@ -346,41 +346,6 @@ export const GeneralOpenPreferences: React.FC<{ bottomPanelLauncher?: BottomPane
           placeholder="无可用 Shell" value={preferences.preferredShell}
           options={preferences.shells.map(shell => ({ value: shell.id, label: shell.label }))}
           onChange={value => void savePreference("shell", value)} />
-      </div>
-    </div>}
-    {bottomPanelLauncher && <div className="settings-general-row">
-      <div className="settings-general-copy">
-        <label htmlFor="bottom-panel-launcher">底部面板</label>
-        <p id="bottom-panel-launcher-description">在应用标题栏中显示底部面板控件</p>
-      </div>
-      <div className="settings-general-control">
-        <div className="bottom-panel-launcher-setting">
-          <label className="switch-control">
-            <input id="bottom-panel-launcher" type="checkbox" role="switch" checked={bottomPanelLauncher.visible}
-              aria-describedby="bottom-panel-launcher-description" disabled={bottomPanelLauncher.busy}
-              aria-disabled={bottomPanelLauncher.busy}
-              onChange={event => {
-                if (!bottomPanelLauncher.busy) bottomPanelLauncher.save(event.target.checked);
-              }} />
-            <span className="switch-slider" aria-hidden="true" />
-          </label>
-        </div>
-      </div>
-    </div>}
-    {bottomPanelLauncher?.visible !== false && <div className="settings-general-row">
-      <div className="settings-general-copy">
-        <span id="default-terminal-location-label">默认终端位置</span>
-        <p id="default-terminal-location-description">选择终端快捷键和环境操作在何处打开终端标签页</p>
-      </div>
-      <div className="settings-general-control">
-        <div className="terminal-location-options" role="group" aria-labelledby="default-terminal-location-label"
-          aria-describedby="default-terminal-location-description">
-          {([["bottom", "底部"], ["right", "右侧"]] as const).map(([value, label]) =>
-            <button key={value} type="button" aria-pressed={preferences?.defaultTerminalLocation === value}
-              disabled={!preferences} aria-disabled={busy} onClick={() => {
-                if (preferences?.defaultTerminalLocation !== value) void savePreference("terminal-location", value);
-              }}>{label}</button>)}
-        </div>
       </div>
     </div>}
     {error && <div className="settings-general-row" role="alert">

@@ -28,6 +28,7 @@ export function CloudEnvironmentReply({ session, history, scope, revision, refre
   const changing = useRef(false);
   const previousStatus = useRef<CloudReplyStatus>(null);
   const resume = useRef(false);
+  const composing = useRef(false);
 
   useEffect(() => {
     if (scope.aborted || busy || error || disabled) return;
@@ -79,12 +80,21 @@ export function CloudEnvironmentReply({ session, history, scope, revision, refre
     <div className="cloud-environment-reply-box">
       <textarea className="composer-textarea" aria-label={replyLabel} placeholder={`${replyLabel}…`} rows={2}
         maxLength={cloudReplyMaxLength} value={text} readOnly={busy || disabled} onChange={event => setText(event.target.value)}
+        onCompositionStart={() => { composing.current = true; }}
+        onCompositionEnd={() => { composing.current = false; }}
         onKeyDown={event => {
-          if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing || event.keyCode === 229) return;
+          if (composing.current || event.nativeEvent?.isComposing || event.keyCode === 229) {
+            if (event.key === "Escape") event.stopPropagation();
+            return;
+          }
+          if (event.key !== "Enter" || event.shiftKey) return;
           event.preventDefault();
           if (canSend) void change(text);
         }} />
-      <button type="submit" className="back-to-app-pill" aria-label="发送回复" disabled={!canSend}><ArrowUp size={16} aria-hidden="true" /></button>
+      <button type="submit" className="back-to-app-pill cloud-reply-send-btn" aria-label="发送回复" disabled={!canSend}
+        title={disabled ? "当前环境发布后暂不可发送回复" : status !== null ? "已有待处理回复，请等待完成后再发送" : !text.trim() ? "请输入回复内容" : undefined}>
+        <ArrowUp size={16} aria-hidden="true" />
+      </button>
     </div>
   </form>;
 }

@@ -2,14 +2,21 @@
 .browser-more-popover {
   position: fixed;
   inset: auto;
-  width: 320px;
+  width: 300px;
+  max-width: calc(100vw - 16px);
   margin: 0;
   padding: 12px;
-  border: 1px solid var(--border-default);
-  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 14px;
   color: var(--text-primary);
-  background: var(--bg-tertiary);
+  background: #282828;
   box-shadow: var(--shadow-lg);
+}
+
+[data-theme="light"] .browser-info-popover,
+[data-theme="light"] .browser-more-popover {
+  border-color: rgba(26, 28, 31, 0.08);
+  background: #ffffff;
 }
 
 .browser-info-popover::backdrop,
@@ -23,6 +30,10 @@
   font-weight: 600;
 }
 
+.browser-info-popover .browser-info-status.is-insecure {
+  color: var(--accent-amber, #f59e0b);
+}
+
 .browser-info-popover p,
 .browser-info-popover dt,
 .browser-info-popover dd {
@@ -32,7 +43,7 @@
 
 .browser-info-popover dl {
   display: grid;
-  grid-template-columns: 48px minmax(0, 1fr);
+  grid-template-columns: 44px minmax(0, 1fr);
   gap: 6px 10px;
   margin: 0;
 }
@@ -52,14 +63,14 @@
 }
 
 .browser-info-popover .browser-info-note {
-  margin: 12px 0 0;
+  margin: 10px 0 0;
   padding-top: 10px;
-  border-top: 1px solid var(--border-default);
-  color: var(--text-tertiary);
+  border-top: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
 }
 
 .browser-more-popover {
-  width: 240px;
+  width: 232px;
   padding: 6px;
 }
 
@@ -69,17 +80,18 @@
   align-items: center;
   gap: 9px;
   width: 100%;
-  min-height: 34px;
-  padding: 6px 9px;
+  min-height: 32px;
+  padding: 6px 10px;
   border: 0;
-  border-radius: 6px;
+  border-radius: 8px;
   color: var(--text-primary);
   background: transparent;
   font: inherit;
-  font-size: var(--text-sm);
+  font-size: var(--text-xs);
   text-align: left;
   text-decoration: none;
   cursor: pointer;
+  transition: background-color 120ms ease;
 }
 
 .browser-more-popover button:hover:not(:disabled),
@@ -91,11 +103,17 @@
 }
 
 .browser-more-popover button:disabled {
-  opacity: 0.45;
-  cursor: default;
+  opacity: 0.42;
+  cursor: not-allowed;
 }
 
 .browser-more-popover svg {
   flex: 0 0 auto;
   color: var(--text-secondary);
+}
+
+.browser-more-sep {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--border-subtle);
 }

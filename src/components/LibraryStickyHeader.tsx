@@ -5,13 +5,14 @@ interface LibraryStickyHeaderProps {
   title: ReactNode;
   description?: ReactNode;
   actions?: ReactNode;
+  primaryAction?: ReactNode;
   navigation?: ReactNode;
   newLayout: boolean;
   scrollContainerRef: RefObject<HTMLDivElement | null>;
   bodyRef: RefObject<HTMLDivElement | null>;
 }
 
-export function LibraryStickyHeader({ title, description, actions, navigation, newLayout, scrollContainerRef, bodyRef }: LibraryStickyHeaderProps) {
+export function LibraryStickyHeader({ title, description, actions, primaryAction, navigation, newLayout, scrollContainerRef, bodyRef }: LibraryStickyHeaderProps) {
   const shellRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const [scrolled, setScrolled] = useState(false);
@@ -88,7 +89,7 @@ export function LibraryStickyHeader({ title, description, actions, navigation, n
       <div ref={contentRef} className="library-sticky-content">
         <div className="library-view-header library-browse-header">
           <div className="library-sticky-title"><div className="library-sticky-title-content"><h1>{title}</h1>{description != null && <div className="library-sticky-description">{description}</div>}</div></div>
-          <div className="library-sticky-actions">{actions != null && <div className="library-header-actions">{actions}</div>}</div>
+          <div className="library-sticky-actions">{actions != null && <div className="library-header-actions">{actions}</div>}{primaryAction}</div>
         </div>
         <div className="library-sticky-navigation">{newLayout ? null : navigation}</div>
       </div>

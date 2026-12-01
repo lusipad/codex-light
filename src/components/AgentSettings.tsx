@@ -2,6 +2,7 @@ import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useAgentConfiguration, type AgentConfigurationFieldKey } from "../agentConfiguration";
 import type { ModelInfo } from "../types";
+import { ExperimentalFeatures } from "./ExperimentalFeatures";
 import { ChevronDownIcon } from "./Icons";
 import "./SettingsGeneralRows.css";
 import "./GeneralPreferenceSelect.css";
@@ -293,11 +294,13 @@ export function ConfigurationMenu({
 export function AgentSettings({
   cwd,
   accountIdentity,
+  connected = false,
   onConfigUpdated,
 }: {
   models?: ModelInfo[];
   cwd?: string;
   accountIdentity?: string;
+  connected?: boolean;
   onConfigUpdated?: () => void | Promise<void>;
 }) {
   const state = useAgentConfiguration({ cwd, accountIdentity });
@@ -486,6 +489,8 @@ export function AgentSettings({
           })}
         </div>
       </section>
+
+      <ExperimentalFeatures connected={connected} />
     </div>
   );
 }

@@ -337,6 +337,27 @@ const LOCALE_OVERRIDE_KEY = "localeOverride";
 const CONFIRM_BEFORE_CLOSE_KEY = "confirm-before-close";
 const DEFAULT_WORKSPACE_FULL_VIEW_KEY = "default-workspace-full-view";
 const COMPOSER_PLAIN_TEXT_MODE_KEY = "codex:composer-plain-text-mode:v1";
+const RAIL_ONLY_MAIN_ROUTES = new Set<MainViewRoute>([
+  "settings",
+  "worktrees",
+  "profile",
+  "projects",
+  "library",
+  "library-file",
+  "scheduled",
+  "plugins",
+  "skills",
+  "code-review",
+  "review",
+  "sites",
+  "inbox",
+  "images",
+  "gpts",
+  "archive",
+  "cloud-environments",
+  "cloud-create",
+]);
+const isRailOnlyMainRoute = (route: MainViewRoute): boolean => RAIL_ONLY_MAIN_ROUTES.has(route);
 
 function findLastCodeBlockInNodes(nodes: readonly MarkdownBlockNode[]): string | null {
   for (let i = nodes.length - 1; i >= 0; i -= 1) {
@@ -9795,7 +9816,6 @@ const AppWorkspace: React.FC = () => {
     },
     "new-chat": () => startNewThread(),
     "new-standalone-chat": () => { void startNewThread(undefined, undefined, true); },
-    "open-hotkey-window": () => { void handleOpenQuickChat(); },
     "open-model-picker": () => {
       const trigger = document.querySelector<HTMLButtonElement>(".model-effort-pill, .work-model-picker-trigger");
       if (trigger) {
@@ -9803,7 +9823,7 @@ const AppWorkspace: React.FC = () => {
         if (trigger.getAttribute("aria-expanded") !== "true") trigger.click();
       }
     },
-    "toggle-sidebar": () => { if (activeRouteRef.current !== "settings" && activeRouteRef.current !== "profile") setSidebarCollapsed((v) => !v); },
+    "toggle-sidebar": () => { if (!isRailOnlyMainRoute(activeRouteRef.current)) setSidebarCollapsed((v) => !v); },
     "toggle-terminal": () => requestTerminalPanel("open-terminal"),
     "toggle-bottom-panel": () => requestTerminalPanel("toggle-bottom"),
     "toggle-changes": () => setShowRightDrawer((v) => !v),
@@ -9998,7 +10018,7 @@ const AppWorkspace: React.FC = () => {
       return;
     }
     if (command === "about") {
-      showAppToast("Codex Light · Tauri v2 + React 19 · 对标官方 Codex App", "info");
+      showAppToast("Codex · Tauri v2 + React 19", "info");
       return;
     }
     if (command === "open") {
@@ -11686,7 +11706,9 @@ const AppWorkspace: React.FC = () => {
         sidebarCollapsed={sidebarCollapsed}
         onBack={() => navigateRouteHistory(-1)}
         onForward={() => navigateRouteHistory(1)}
-        onToggleSidebar={activeRoute === "settings" || activeRoute === "profile" ? undefined : () => setSidebarCollapsed((value) => !value)}
+        onToggleSidebar={isRailOnlyMainRoute(activeRoute) ? undefined : () => setSidebarCollapsed((value) => !value)}
+        tabsVisible={showRightDrawer}
+        onToggleTabs={() => setShowRightDrawer((value) => !value)}
         onCommand={(command) => void handleAppCommand(command)}
       />
       {appshotsEntry.intro}
@@ -11830,7 +11852,7 @@ const AppWorkspace: React.FC = () => {
           else void chatServerList.retry();
         }}
         onLoadMoreChatgptList={() => { void chatServerList.loadMore(); }}
-        collapsed={activeRoute === "settings" || activeRoute === "worktrees" || activeRoute === "profile" || activeRoute === "projects" || sidebarCollapsed}
+        collapsed={isRailOnlyMainRoute(activeRoute) || sidebarCollapsed}
         activeRoute={activeRoute}
         workspaces={workspaces}
         activeWorkspace={activeWorkspace}
@@ -12235,11 +12257,22 @@ const AppWorkspace: React.FC = () => {
           <div className="full-route-view">
             <div className="full-route-container">
               <ArchiveView
+                workspaces={workspaces}
+                projectMembership={sidebarProjectMembership}
+                workspaceHints={workspaceHints}
                 refreshToken={`${archiveRefreshTick}:${appServerStatus.connected}`}
                 onSelectThread={selectThread}
                 onUnarchive={handleUnarchiveThread}
+                onDurableRestored={() => refreshCloudRecentRef.current?.()}
+                onOpenDurableChat={(chat) => {
+                  if (activeRouteRef.current !== "archive") return;
+                  setPublishedCloudTarget(null);
+                  setCloudDraft({ session: chat.session, title: chat.title, persisted: true, origin: "home" });
+                  setActiveRoute("cloud-draft");
+                }}
                 onDelete={handleDeleteArchivedThread}
                 onDeleteAll={handleDeleteAllArchivedThreads}
+                onDeleteProject={(threadIds) => deleteArchivedThreads(null, threadIds)}
                 onShowToast={showAppToast}
               />
             </div>
@@ -12657,7 +12690,7 @@ const AppWorkspace: React.FC = () => {
 
               {productMode === "chatgpt" && (
                 <div className="home-chatgpt-greeting">
-                  <h1 className="home-greeting-title">有什么可以帮你的？</h1>
+                  <h1 className="home-greeting-title">今天想聊点什么？</h1>
                 </div>
               )}
               <div className="home-greeting-wrap">
@@ -13464,6 +13497,10 @@ const AppWorkspace: React.FC = () => {
         onInterruptSubagent={handleInterruptSubagent}
         onOpenSubagentInMainView={(cid) => {
           void selectThread(cid);
+        }}
+        onOpenBrowserSettings={() => {
+          setSettingsInitialSection("browser-use");
+          setActiveRoute("settings");
         }}
       />
 

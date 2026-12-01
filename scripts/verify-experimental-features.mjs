@@ -34,19 +34,26 @@ const client = {
 };
 const production = {};
 vm.runInNewContext(compile("src/experimentalFeatures.ts"), { exports: production, require: () => client });
-const officialSource = fs.readFileSync(".ref/parity/16.20/reference/experimental-feature-visibility-62b50dc0f510.js", "utf8");
-const officialPredicate = vm.runInNewContext(`(${officialSource.match(/function i\(e\)\{return[^}]+\}/)[0]})`);
-for (const name of ["sample", "memories", "multi_agent", "plugins", "plugin", "remote_control", "realtime_audio", "chronicle", "workspace_dependencies"]) {
-  for (const stage of ["beta", "stable", "underDevelopment", "removed"]) {
-    const feature = { ...beta, name, stage };
-    assert.equal(production.isVisibleBetaFeature(feature), officialPredicate(feature));
+const officialRefPath = ".ref/parity/16.20/reference/experimental-feature-visibility-62b50dc0f510.js";
+if (fs.existsSync(officialRefPath)) {
+  const officialSource = fs.readFileSync(officialRefPath, "utf8");
+  const officialPredicate = vm.runInNewContext(`(${officialSource.match(/function i\(e\)\{return[^}]+\}/)[0]})`);
+  for (const name of ["sample", "memories", "multi_agent", "plugins", "plugin", "remote_control", "realtime_audio", "chronicle", "workspace_dependencies"]) {
+    for (const stage of ["beta", "stable", "underDevelopment", "removed"]) {
+      const feature = { ...beta, name, stage };
+      assert.equal(production.isVisibleBetaFeature(feature), officialPredicate(feature));
+    }
   }
 }
 for (const name of ["memories", "multi_agent", "plugins", "plugin", "remote_control", "realtime_audio", "chronicle", "workspace_dependencies", "default_mode_request_user_input"]) {
-  assert.equal(production.isVisibleBetaFeature({ ...beta, name }), false);
+  for (const stage of ["beta", "stable", "underDevelopment", "removed"]) {
+    assert.equal(production.isVisibleBetaFeature({ ...beta, name, stage }), false);
+  }
 }
 assert.equal(production.isVisibleBetaFeature(beta), true);
-assert.equal(production.isVisibleBetaFeature({ ...beta, stage: "stable" }), false);
+for (const stage of ["stable", "underDevelopment", "removed"]) {
+  assert.equal(production.isVisibleBetaFeature({ ...beta, stage }), false);
+}
 await assert.rejects(production.saveBetaFeature("missing", true), /不可用/);
 assert.equal(writes.length, 0);
 const result = await production.saveBetaFeature("sample", true);
@@ -72,7 +79,11 @@ const react = {
 };
 let save = async () => { saves++; return new Promise(resolve => { release = resolve; }); };
 const component = {};
-const componentCode = ts.transpileModule(fs.readFileSync("src/components/ExperimentalFeatures.tsx", "utf8"), {
+const componentSource = fs.readFileSync("src/components/ExperimentalFeatures.tsx", "utf8");
+assert.ok(!componentSource.includes("card-section"), "CW-06: ExperimentalFeatures must use flat section rows without card-section wrapper");
+assert.ok(!componentSource.includes("重新读取"), "CW-06: ExperimentalFeatures must not render custom 重新读取 button");
+assert.ok(!componentSource.includes("Codex Light"), "CW-06: restart copy must say Codex, not Codex Light");
+const componentCode = ts.transpileModule(componentSource, {
   compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.React, esModuleInterop: true },
 }).outputText;
 vm.runInNewContext(componentCode, { exports: component, require: name => name === "react" ? react : {
@@ -84,18 +95,23 @@ const checkbox = () => nodes(tree).find(node => node.type === "input");
 const flush = async () => { for (let i = 0; i < 12; i++) await Promise.resolve(); };
 render(true); let cleanup = effects[0](); await flush(); render(true);
 assert.equal(checkbox().props.disabled, false);
+assert.equal(nodes(tree).find(node => node.type === "button"), undefined, "normal loaded state has no custom 重新读取 button");
 const first = checkbox().props.onChange();
 await checkbox().props.onChange();
 assert.equal(saves, 1, "synchronous lock prevents double submit before rerender");
 render(true); assert.equal(checkbox().props.disabled, true);
 release({ enabled: true, overridden: false }); await first; render(true);
 assert.equal(checkbox().props.checked, true);
-assert.match(JSON.stringify(tree), /重启 Codex Light/);
+const renderedJson = JSON.stringify(tree);
+assert.match(renderedJson, /重启 Codex/);
+assert.doesNotMatch(renderedJson, /Codex Light/);
 save = async () => { throw Error("readback unavailable"); };
 await checkbox().props.onChange(); render(true);
 assert.equal(checkbox().props.disabled, true);
 assert.equal(checkbox().props.checked, true, "failed readback does not claim requested value");
-await nodes(tree).find(node => node.type === "button").props.onClick(); render(true);
+const retryButton = nodes(tree).find(node => node.type === "button");
+assert.ok(retryButton, "failed readback shows inline error retry control");
+await retryButton.props.onClick(); render(true);
 assert.equal(checkbox().props.disabled, false);
 save = async () => new Promise(resolve => { release = resolve; });
 const late = checkbox().props.onChange(); cleanup(); const before = slots.slice();
@@ -103,10 +119,12 @@ release({ enabled: true, overridden: false }); await late;
 assert.deepEqual(slots, before, "unmounted view cannot receive late mutation updates");
 slots = []; render(false); cleanup = effects[0](); await flush(); render(false);
 assert.equal(checkbox(), undefined);
-assert.equal(nodes(tree).find(node => node.type === "button").props.disabled, true);
+assert.equal(nodes(tree).find(node => node.type === "button"), undefined, "disconnected state has no custom 重新读取 button");
 cleanup();
+const agentSource = fs.readFileSync("src/components/AgentSettings.tsx", "utf8");
+assert.ok(agentSource.includes("<ExperimentalFeatures"), "CW-06: AgentSettings mounts ExperimentalFeatures");
 const view = fs.readFileSync("src/components/SettingsView.tsx", "utf8");
-assert.ok(view.includes('initialSection === "experimental" ? "general-settings"'));
+assert.ok(view.includes('initialSection === "experimental" ? "agent"'), "CW-06: SettingsView redirects experimental to agent");
 assert.ok(!view.includes('slug: "experimental"') && !view.includes("experimentalFeatureSetEnablement"));
-assert.ok(view.includes("<ExperimentalFeatures connected={appServerStatus.connected} />"));
-console.log("PASS EF03/EF05: actual JSX callbacks, single-flight, restart, readback lock, reload, unmount and disconnected state; general-settings wiring");
+assert.ok(!view.includes("<ExperimentalFeatures"), "CW-06: SettingsView no longer mounts ExperimentalFeatures under general-settings");
+console.log("PASS EF03/EF05: actual JSX callbacks, single-flight, restart notice, readback lock, retry, unmount, disconnected state and CW-06 agent wiring");

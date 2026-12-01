@@ -140,7 +140,7 @@ assert.equal(chat.key(chat.menu().props.onKeyDown, "Tab").prevented, false, "Tab
 chat.toggle("closed"); chat.focus(outside); chat.flush();
 assert.equal(chat.active, outside);
 
-for (const [label, expected] of [["使用情况", ["usage"]], ["显示 Mini", ["pet"]], ["设置", ["navigate", "settings"]]]) {
+for (const [label, expected] of [["使用情况", ["usage"]], ["显示智能伙伴", ["pet"]], ["设置", ["navigate", "settings"]]]) {
   const view = mount(chat.props.accountInfo);
   view.toggle("open");
   const item = view.items().find(n => text(n).startsWith(label));

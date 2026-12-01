@@ -145,8 +145,13 @@ export const NotificationSettings: React.FC<{ state: NotificationState }> = ({ s
       ["notifications-dot-enabled", "启用 Dot 通知", "当 Dot 向你发送消息或需要你提供意见时显示提醒"]] as const).map(([key, label, description]) =>
       <div className="notification-setting-row" key={key}>
         <div><label htmlFor={key}>{label}</label><p>{description}</p></div>
-        <div className="notification-setting-control"><input id={key} type="checkbox" role="switch" disabled={disabled} checked={state.preferences[key]}
-          onChange={event => void state.save(key, event.target.checked)} /></div>
+        <div className="notification-setting-control">
+          <label className="switch-control">
+            <input id={key} type="checkbox" role="switch" disabled={disabled} checked={state.preferences[key]}
+              onChange={event => void state.save(key, event.target.checked)} />
+            <span className="switch-slider" aria-hidden="true" />
+          </label>
+        </div>
       </div>)}
     <div className="notification-setting-row">
       <div><label htmlFor="notifications-sound">通知提示音</label><p>任务完成、请求权限和提问时的提示音</p></div>
