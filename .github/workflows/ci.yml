@@ -22,14 +22,14 @@ on:
         type: boolean
         default: false
       release_tag:
-        description: 'Explicit version tag, for example v0.2.0-preview.1'
+        description: 'Explicit version tag, for example v0.2.0'
         required: false
         type: string
       prerelease:
         description: 'Mark publication as a preview'
         required: false
         type: boolean
-        default: true
+        default: false
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.event_name }}
@@ -213,6 +213,7 @@ jobs:
           body_path: ${{ steps.release.outputs.notes }}
           draft: false
           prerelease: ${{ steps.release.outputs.prerelease == 'true' }}
+          make_latest: ${{ steps.release.outputs.prerelease != 'true' && 'true' || 'false' }}
           overwrite_files: false
           fail_on_unmatched_files: true
         env:
