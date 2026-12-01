@@ -439,7 +439,7 @@ try {
   // J2: Real local workbench DiffDrawer + File Tree + Stage/Unstage + independent git status readback
   await runJourney("J2-workbench-git-files", "Real DiffDrawer, file tree preview, stage/unstage with git readback", async () => {
     await clickRail(session.cdp, "首页");
-    const opened = await triggerMenu(session.cdp, "视图", "切换变更面板");
+    const opened = await triggerMenu(session.cdp, "视图", "显示/隐藏“变更”面板");
     assert.equal(opened, true, "Failed to open DiffDrawer via View menu");
 
     try {
@@ -527,7 +527,7 @@ try {
       await session.cdp.shot("j2-file-preview.png");
       return { statusAfterStage, statusAfterUnstage, filePreviewLoaded: true, fileEditSavedToDisk: true };
     } finally {
-      await triggerMenu(session.cdp, "视图", "切换变更面板");
+      await triggerMenu(session.cdp, "视图", "显示/隐藏“变更”面板");
       await sleep(250);
     }
   });
@@ -770,10 +770,10 @@ try {
 
     // Verify default-full-view opens DiffDrawer directly in .full-width after cold restart
     await waitFor(() => session.cdp.eval(`document.querySelector('.codex-app-layout')?.getAttribute('data-default-full-view') === 'true'`), "data-default-full-view === true after cold restart", 10000);
-    const reopenedDiffForFullView = await triggerMenu(session.cdp, "视图", "切换变更面板");
+    const reopenedDiffForFullView = await triggerMenu(session.cdp, "视图", "显示/隐藏“变更”面板");
     assert.equal(reopenedDiffForFullView, true, "Failed to open DiffDrawer for default-full-view cold-restart check");
     await waitFor(() => session.cdp.eval(`!!document.querySelector('aside.diff-drawer.full-width')`), ".diff-drawer.full-width active after cold restart", 10000);
-    await triggerMenu(session.cdp, "视图", "切换变更面板");
+    await triggerMenu(session.cdp, "视图", "显示/隐藏“变更”面板");
     await waitFor(() => session.cdp.eval(`!document.querySelector('aside.diff-drawer')`), "DiffDrawer closed after default-full-view check", 8000);
 
     await openSettingsSlug(session.cdp, "general-settings");
@@ -1296,7 +1296,7 @@ try {
     // Open DiffDrawer -> '+' new tab -> navigate to /page1
     const drawerAlreadyOpen = await session.cdp.eval(`!!document.querySelector('aside.diff-drawer')`);
     if (!drawerAlreadyOpen) {
-      assert.equal(await triggerMenu(session.cdp, "视图", "切换变更面板"), true, "Failed to open DiffDrawer for J8");
+      assert.equal(await triggerMenu(session.cdp, "视图", "显示/隐藏“变更”面板"), true, "Failed to open DiffDrawer for J8");
       await waitFor(() => session.cdp.eval(`!!document.querySelector('aside.diff-drawer')`), "DiffDrawer visible for J8", 8000);
     }
     await session.cdp.eval(`document.querySelector('button.diff-tab-add-btn[title="新标签页"]')?.click()`);

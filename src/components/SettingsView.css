@@ -1,5 +1,5 @@
 /* 26.1120.6357.0 Settings Shell Design System: exact Dark (#151515/#181818/#2b2b2b) & Light (#ffffff/#ededed) + 1px hairlines */
-.settings-center-shell {
+:root {
   --settings-canvas-bg: #181818;
   --settings-sidebar-bg: #151515;
   --settings-sidebar-border: #212121;
@@ -35,10 +35,9 @@
   --settings-content-max-width: 728px;
   --settings-section-gap: 40px;
   --settings-row-padding-y: 14px;
-  background: var(--settings-canvas-bg);
 }
 
-[data-theme="light"] .settings-center-shell {
+[data-theme="light"] {
   --settings-canvas-bg: #ffffff;
   --settings-sidebar-bg: #ffffff;
   --settings-sidebar-border: #f6f6f6;
@@ -66,6 +65,10 @@
   --settings-switch-checked: rgb(2, 133, 255);
   --settings-scrollbar-thumb: rgba(26, 28, 31, 0.12);
   --settings-scrollbar-thumb-hover: rgba(26, 28, 31, 0.24);
+}
+
+.settings-center-shell {
+  background: var(--settings-canvas-bg);
 }
 
 /* Content column width aligned to official 26.1120 (728px centered -> h1Left ~ 442px) */
@@ -160,8 +163,6 @@
   flex-direction: column;
   gap: 16px;
   padding: 2px 2px 12px 0;
-  scrollbar-width: thin;
-  scrollbar-color: var(--settings-scrollbar-thumb) transparent;
 }
 
 .settings-center-shell .settings-nav-groups::-webkit-scrollbar,
@@ -340,8 +341,6 @@
   border-radius: 12px 0 0 0;
   background: var(--settings-canvas-bg);
   scrollbar-gutter: stable;
-  scrollbar-width: thin;
-  scrollbar-color: var(--settings-scrollbar-thumb) transparent;
 }
 
 /* Official 26.1120 monochrome high-contrast primary solid buttons inside settings shell */
@@ -680,12 +679,12 @@
 
 .settings-confirm-submit {
   border: 0;
-  background: var(--settings-primary-btn-bg);
-  color: var(--settings-primary-btn-fg);
+  background: var(--settings-primary-btn-bg, var(--composer-action-bg));
+  color: var(--settings-primary-btn-fg, var(--composer-action-fg));
 }
 
 .settings-confirm-submit:not(:disabled):hover {
-  background: var(--settings-primary-btn-hover-bg);
+  background: var(--settings-primary-btn-hover-bg, var(--composer-action-bg));
   filter: none;
 }
 

@@ -37,13 +37,46 @@ aside.diff-drawer {
   --wb-toast-border: rgba(58, 131, 247, 0.28);
   --wb-toast-fg: #93c5fd;
 
+  position: relative;
   width: min(520px, 46vw);
-  max-width: 65vw;
-  min-width: 0;
+  min-width: min(320px, 100vw);
+  max-width: 72vw;
+  flex-shrink: 0;
   background: var(--wb-bg);
   color: var(--wb-text-primary);
   border-left: 1px solid var(--wb-divider);
   overflow: hidden;
+}
+
+aside.diff-drawer .diff-drawer-resizer {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 6px;
+  z-index: 25;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+aside.diff-drawer .diff-drawer-resizer::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: transparent;
+  transition: background-color 120ms ease;
+}
+
+aside.diff-drawer .diff-drawer-resizer:hover::after,
+aside.diff-drawer .diff-drawer-resizer:focus-visible::after {
+  background: var(--wb-accent);
+}
+
+aside.diff-drawer .diff-drawer-resizer:focus-visible {
+  outline: none;
 }
 
 [data-theme="light"] aside.diff-drawer {
@@ -170,18 +203,28 @@ aside.diff-drawer .badge-pill {
   font-variant-numeric: tabular-nums;
 }
 
+aside.diff-drawer .diff-tab-pill:focus-visible,
+aside.diff-drawer .diff-tab-close:focus-visible,
+aside.diff-drawer .diff-tab-add-btn:focus-visible,
+aside.diff-drawer .diff-drawer-actions .icon-btn:focus-visible {
+  outline: 2px solid var(--wb-accent);
+  outline-offset: 1px;
+}
+
 aside.diff-drawer .diff-tab-close {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 16px;
-  height: 16px;
+  width: 20px;
+  height: 20px;
+  padding: 0;
   margin-left: 2px;
   border: none;
   border-radius: 5px;
   background: transparent;
   color: var(--wb-text-tertiary);
   cursor: pointer;
+  flex-shrink: 0;
   transition: background-color 120ms ease, color 120ms ease;
 }
 
@@ -835,6 +878,102 @@ aside.diff-drawer .diff-git-modal-footer {
   border-top: 1px solid var(--wb-divider);
 }
 
+/* Inline themed confirmation dialog (fallback styling when SettingsView.css is not loaded) */
+aside.diff-drawer .diff-action-confirm-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: rgba(0, 0, 0, 0.45);
+}
+
+aside.diff-drawer .diff-action-confirm-dialog {
+  width: 100%;
+  max-width: 440px;
+  padding: 20px 24px;
+  border: 1px solid var(--wb-border-card);
+  border-radius: 16px;
+  background: var(--wb-surface-elevated);
+  color: var(--wb-text-primary);
+  box-shadow: var(--shadow-lg);
+}
+
+aside.diff-drawer .diff-action-confirm-dialog h4 {
+  margin: 0 0 8px;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 22px;
+  color: var(--wb-text-primary);
+}
+
+aside.diff-drawer .diff-action-confirm-dialog p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--wb-text-secondary);
+  word-break: break-word;
+}
+
+aside.diff-drawer .diff-action-confirm-detail {
+  margin-top: 8px !important;
+  padding: 6px 9px;
+  border-radius: 8px;
+  background: var(--wb-surface-subtle);
+  border: 1px solid var(--wb-divider);
+  font-size: 12px !important;
+  color: var(--wb-text-primary) !important;
+  word-break: break-all;
+}
+
+aside.diff-drawer .diff-action-confirm-dialog .settings-confirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 20px;
+}
+
+aside.diff-drawer .diff-action-confirm-dialog .settings-confirm-cancel,
+aside.diff-drawer .diff-action-confirm-dialog .settings-confirm-submit {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 32px;
+  padding: 0 14px;
+  border-radius: 999px;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+aside.diff-drawer .diff-action-confirm-dialog .settings-confirm-cancel {
+  border: 1px solid var(--wb-border-input);
+  background: transparent;
+  color: var(--wb-text-primary);
+}
+
+aside.diff-drawer .diff-action-confirm-dialog .settings-confirm-cancel:hover {
+  background: var(--wb-hover);
+}
+
+aside.diff-drawer .diff-action-confirm-dialog .settings-confirm-submit {
+  border: 0;
+  background: var(--composer-action-bg, #ffffff);
+  color: var(--composer-action-fg, #0d0d0d);
+}
+
+aside.diff-drawer .diff-action-confirm-dialog .diff-action-confirm-submit--danger {
+  background: #dc2626;
+  color: #ffffff;
+}
+
+aside.diff-drawer .diff-action-confirm-dialog .diff-action-confirm-submit--danger:hover {
+  background: #b91c1c;
+}
+
 aside.diff-drawer .commit-input {
   width: 100%;
   min-width: 0;
@@ -997,17 +1136,6 @@ aside.diff-drawer .file-image-preview {
 }
 
 /* Ultra-thin scrollbars across all workbench scroll areas */
-aside.diff-drawer .diff-code-container,
-aside.diff-drawer .diff-code-content,
-aside.diff-drawer .diff-file-items,
-aside.diff-drawer .workspace-all-files,
-aside.diff-drawer .file-browser-list,
-aside.diff-drawer .file-editor-textarea,
-aside.diff-drawer .diff-split-col {
-  scrollbar-width: thin;
-  scrollbar-color: var(--wb-scrollbar) transparent;
-}
-
 aside.diff-drawer ::-webkit-scrollbar {
   width: 6px;
   height: 6px;

@@ -279,93 +279,93 @@ fn item<R: Runtime>(
 pub fn build_app_menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
     let file = Submenu::with_items(
         app,
-        "File",
+        "文件",
         true,
         &[
-            &item(app, "new-chat", "New Chat", Some("CmdOrCtrl+N"))?,
-            &item(app, "open-workspace", "Open Workspace…", Some("CmdOrCtrl+O"))?,
+            &item(app, "new-chat", "新聊天", Some("CmdOrCtrl+N"))?,
+            &item(app, "open-workspace", "打开文件夹…", Some("CmdOrCtrl+O"))?,
             &PredefinedMenuItem::separator(app)?,
-            &item(app, "settings", "Settings…", Some("CmdOrCtrl+,"))?,
+            &item(app, "settings", "设置…", Some("CmdOrCtrl+,"))?,
             &PredefinedMenuItem::separator(app)?,
-            &item(app, "quit", "Quit", Some("CmdOrCtrl+Q"))?,
+            &item(app, "quit", "退出", Some("CmdOrCtrl+Q"))?,
         ],
     )?;
 
     let edit = Submenu::with_items(
         app,
-        "Edit",
+        "编辑",
         true,
         &[
-            &PredefinedMenuItem::undo(app, None)?,
-            &PredefinedMenuItem::redo(app, None)?,
+            &PredefinedMenuItem::undo(app, Some("撤销"))?,
+            &PredefinedMenuItem::redo(app, Some("重做"))?,
             &PredefinedMenuItem::separator(app)?,
-            &PredefinedMenuItem::cut(app, None)?,
-            &PredefinedMenuItem::copy(app, None)?,
-            &PredefinedMenuItem::paste(app, None)?,
-            &PredefinedMenuItem::select_all(app, None)?,
+            &PredefinedMenuItem::cut(app, Some("剪切"))?,
+            &PredefinedMenuItem::copy(app, Some("复制"))?,
+            &PredefinedMenuItem::paste(app, Some("粘贴"))?,
+            &PredefinedMenuItem::select_all(app, Some("全选"))?,
         ],
     )?;
 
     let view = Submenu::with_items(
         app,
-        "View",
+        "视图",
         true,
         &[
-            &item(app, "toggle-sidebar", "Toggle Sidebar", Some("CmdOrCtrl+B"))?,
-            &item(app, "toggle-terminal", "Open Terminal", Some("Control+`"))?,
-            &item(app, "toggle-bottom-panel", "Toggle Bottom Panel", Some("CmdOrCtrl+J"))?,
+            &item(
+                app,
+                "toggle-sidebar",
+                "显示/隐藏侧边栏",
+                Some("CmdOrCtrl+Shift+S"),
+            )?,
+            &item(app, "toggle-terminal", "打开终端", Some("Control+`"))?,
+            &item(
+                app,
+                "toggle-bottom-panel",
+                "显示/隐藏底部面板",
+                Some("CmdOrCtrl+J"),
+            )?,
             &item(
                 app,
                 "toggle-changes",
-                "Toggle Changes Panel",
+                "显示/隐藏“变更”面板",
                 Some("CmdOrCtrl+Alt+B"),
             )?,
             &PredefinedMenuItem::separator(app)?,
             &item(
                 app,
                 "command-palette",
-                "Command Palette…",
+                "打开命令菜单",
                 Some("CmdOrCtrl+K"),
             )?,
-            &item(app, "file-search", "File Search…", Some("CmdOrCtrl+P"))?,
+            &item(app, "file-search", "搜索文件…", Some("CmdOrCtrl+P"))?,
             &PredefinedMenuItem::separator(app)?,
-            &item(app, "reload", "Reload", Some("CmdOrCtrl+R"))?,
-            &item(
-                app,
-                "toggle-devtools",
-                "Toggle Developer Tools",
-                Some("F12"),
-            )?,
+            &item(app, "reload", "重新加载", Some("CmdOrCtrl+R"))?,
+            &item(app, "toggle-devtools", "开发者工具", Some("F12"))?,
             &PredefinedMenuItem::separator(app)?,
-            &item(app, "zoom-in", "Zoom In", Some("CmdOrCtrl+="))?,
-            &item(app, "zoom-out", "Zoom Out", Some("CmdOrCtrl+-"))?,
-            &item(app, "zoom-reset", "Actual Size", Some("CmdOrCtrl+0"))?,
-            &item(
-                app,
-                "toggle-fullscreen",
-                "Toggle Full Screen",
-                Some("F11"),
-            )?,
+            &item(app, "zoom-in", "放大", Some("CmdOrCtrl+="))?,
+            &item(app, "zoom-out", "缩小", Some("CmdOrCtrl+-"))?,
+            &item(app, "zoom-reset", "实际大小", Some("CmdOrCtrl+0"))?,
+            &item(app, "toggle-fullscreen", "切换全屏", Some("F11"))?,
         ],
     )?;
 
     let window = Submenu::with_items(
         app,
-        "Window",
+        "窗口",
         true,
         &[
-            &PredefinedMenuItem::minimize(app, None)?,
-            &PredefinedMenuItem::close_window(app, None)?,
+            &PredefinedMenuItem::minimize(app, Some("最小化"))?,
+            &PredefinedMenuItem::close_window(app, Some("关闭窗口"))?,
         ],
     )?;
 
     let help = Submenu::with_items(
         app,
-        "Help",
+        "帮助",
         true,
         &[
-            &item(app, "about", "About Codex Light", None)?,
-            &item(app, "open-config-toml", "Open config.toml", None)?,
+            &item(app, "about", "关于 Codex", None)?,
+            &item(app, "open-config-toml", "打开 config.toml", None)?,
         ],
     )?;
 
@@ -386,10 +386,10 @@ pub fn build_tray<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     let tray_menu = Menu::with_items(
         app,
         &[
-            &item(app, "tray-open", "Open Codex Light", None)?,
-            &item(app, "tray-new-chat", "New Chat", None)?,
+            &item(app, "tray-open", "打开 Codex", None)?,
+            &item(app, "tray-new-chat", "新聊天", None)?,
             &PredefinedMenuItem::separator(app)?,
-            &item(app, "tray-quit", "Quit Codex Light", None)?,
+            &item(app, "tray-quit", "退出 Codex", None)?,
         ],
     )?;
 

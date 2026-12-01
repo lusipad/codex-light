@@ -15,10 +15,17 @@
   align-items: flex-start;
 }
 
-.codex-mascot-container .quick-chat-pill-bar {
+.codex-mascot-container .quick-chat-pill-bar,
+[data-theme="light"] .codex-mascot-container .quick-chat-pill-bar {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
 }
 
 .codex-mascot-container .quick-chat-pill-btn {
@@ -188,9 +195,15 @@
 
 /* Official Dual-Theme Status Badge & Dot Colors */
 .codex-mascot-container .mascot-notification-badge {
+  font: inherit;
   color: #ffffff;
   background: rgba(34, 34, 34, 0.92);
   border: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.codex-mascot-container .mascot-notification-badge:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: 2px;
 }
 
 [data-theme="light"] .codex-mascot-container .mascot-notification-badge {

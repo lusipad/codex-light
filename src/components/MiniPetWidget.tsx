@@ -445,16 +445,18 @@ export const MiniPetWidget: React.FC<MiniPetWidgetProps> = ({
       <div className="codex-mascot-wrapper">
         {/* Activity / Notification Badge */}
         {badgeLabel && (
-          <div
+          <button
+            type="button"
             className={`mascot-notification-badge ${effectiveState}`}
             data-avatar-overlay-native-surface-id="mascot-badge"
             data-testid="mascot-status-badge"
+            aria-label={`${badgeLabel}，打开快捷聊天`}
             onClick={() => setExpanded(true)}
             title={badgeLabel}
           >
             <span className="mascot-badge-dot" />
             <span className="mascot-badge-text">{badgeLabel}</span>
-          </div>
+          </button>
         )}
 
         {/* The Sprite Character Button */}

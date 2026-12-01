@@ -12,8 +12,117 @@
   gap: var(--thread-header-action-gap);
   height: var(--thread-header-btn-size);
   min-height: var(--thread-header-btn-size);
+  min-width: 0;
+  max-width: 100%;
   flex: 0 0 auto;
   -webkit-app-region: no-drag;
+}
+
+.thread-header-parent-breadcrumb {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-right: 4px;
+  min-width: 0;
+  max-width: min(320px, 34vw);
+  flex: 0 1 auto;
+  overflow: hidden;
+  -webkit-app-region: no-drag;
+}
+
+.thread-header-parent-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 10px 0 8px;
+  border-radius: 9999px;
+  border: 1px solid var(--border-default);
+  background: var(--bg-pill);
+  color: var(--text-primary);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  cursor: pointer;
+  white-space: nowrap;
+  flex: 0 0 auto;
+  user-select: none;
+  -webkit-app-region: no-drag;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.thread-header-parent-chip:hover:not(:disabled) {
+  background: var(--bg-pill-hover);
+  border-color: var(--border-strong);
+}
+
+.thread-header-parent-chip:active:not(:disabled) {
+  background: var(--bg-pill-active);
+}
+
+[data-theme="light"] .thread-header-parent-chip {
+  background: var(--bg-pill);
+  border-color: var(--border-default);
+  color: var(--text-primary);
+}
+
+[data-theme="light"] .thread-header-parent-chip:hover:not(:disabled) {
+  background: var(--bg-pill-hover);
+  border-color: var(--border-strong);
+}
+
+[data-theme="light"] .thread-header-parent-chip:active:not(:disabled) {
+  background: var(--bg-pill-active);
+}
+
+.thread-header-parent-chip:focus:not(:focus-visible) {
+  outline: none;
+}
+
+.thread-header-parent-chip:focus-visible {
+  outline: 2px solid var(--accent-blue);
+  outline-offset: 1px;
+}
+
+.thread-header-parent-chip > svg {
+  flex: 0 0 auto;
+}
+
+.thread-header-subagent-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--text-secondary);
+  min-width: 0;
+  flex: 0 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.thread-header-subagent-status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex: 0 0 auto;
+}
+
+.thread-header-subagent-name {
+  color: var(--text-primary);
+  font-weight: 500;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.thread-header-subagent-role {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .thread-header-tool-slot {
@@ -101,19 +210,35 @@
   cursor: default;
 }
 
-/* Keep thread header title truncating cleanly and prevent the branch pill (`main ⌄`) from wrapping when the right workbench opens */
+/* Keep thread header title truncating cleanly and prevent action buttons from clipping in narrow windows or with DiffDrawer open */
 .main-top-navbar {
   gap: 8px;
+  min-width: 0;
 }
 
 .main-top-navbar .top-nav-left {
   min-width: 0;
-  flex: 1 1 auto;
+  flex: 1 1 0%;
+  gap: 8px;
+}
+
+.main-top-navbar .top-nav-right {
+  min-width: 0;
+  flex: 0 0 auto;
+  max-width: 100%;
 }
 
 .main-top-navbar .thread-header-title {
   min-width: 0;
   flex: 0 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.main-top-navbar .thread-status-chip {
+  flex: 0 0 auto;
+  white-space: nowrap;
 }
 
 .main-top-navbar .project-branch-pill {
@@ -121,7 +246,9 @@
   align-items: center;
   gap: 4px;
   white-space: nowrap;
-  flex-shrink: 0;
+  min-width: 0;
+  max-width: 140px;
+  flex: 0 1 auto;
 }
 
 .main-top-navbar .project-branch-pill > svg {
@@ -129,5 +256,61 @@
 }
 
 .main-top-navbar .project-branch-pill > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* Narrow windows (e.g. 960x640) or split layouts with DiffDrawer open */
+.workspace-main-with-terminal:has(~ aside.diff-drawer) .main-top-navbar {
+  padding: 0 12px;
+  gap: 6px;
+}
+
+.workspace-main-with-terminal:has(~ aside.diff-drawer) .main-top-navbar .top-nav-left {
+  gap: 6px;
+}
+
+.workspace-main-with-terminal:has(~ aside.diff-drawer) .main-top-navbar .project-branch-pill {
+  max-width: 108px;
+  padding: 4px 8px;
+}
+
+.workspace-main-with-terminal:has(~ aside.diff-drawer) .thread-header-toolbar {
+  --thread-header-action-gap: 4px;
+}
+
+.workspace-main-with-terminal:has(~ aside.diff-drawer) .thread-header-parent-breadcrumb {
+  max-width: min(190px, 28vw);
+  margin-right: 2px;
+}
+
+@media (max-width: 1080px) {
+  .main-top-navbar {
+    padding: 0 12px;
+    gap: 6px;
+  }
+
+  .main-top-navbar .top-nav-left {
+    gap: 6px;
+  }
+
+  .main-top-navbar .project-branch-pill {
+    max-width: 108px;
+    padding: 4px 8px;
+  }
+
+  .thread-header-toolbar {
+    --thread-header-action-gap: 4px;
+  }
+
+  .thread-header-parent-breadcrumb {
+    max-width: min(180px, 26vw);
+    margin-right: 2px;
+  }
+
+  .workspace-main-with-terminal:has(~ aside.diff-drawer) .thread-header-subagent-meta {
+    display: none;
+  }
 }

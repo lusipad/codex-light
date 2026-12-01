@@ -105,7 +105,11 @@
 .nav-rail-menu-item:focus-visible:not(:disabled),
 .nav-rail-menu-item.active {
   background: var(--bg-hover);
-  outline: none;
+}
+
+.nav-rail-menu-item:focus-visible:not(:disabled) {
+  outline: 2px solid var(--border-focus);
+  outline-offset: -2px;
 }
 
 .nav-rail-menu-item.active {
@@ -198,7 +202,11 @@
 .nav-rail-pin-btn:focus-visible:not(:disabled) {
   color: var(--text-primary);
   background: rgba(255, 255, 255, 0.08);
-  outline: none;
+}
+
+.nav-rail-pin-btn:focus-visible:not(:disabled) {
+  outline: 2px solid var(--border-focus);
+  outline-offset: -2px;
 }
 
 [data-theme="light"] .nav-rail-pin-btn:hover:not(:disabled),

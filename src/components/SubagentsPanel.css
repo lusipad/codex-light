@@ -359,6 +359,11 @@
   border: 1px solid var(--oa-border-default, rgba(255, 255, 255, 0.12));
   border-radius: 12px;
   background: var(--oa-surface-card, rgba(38, 38, 38, 0.55));
+  transition: border-color 120ms ease;
+}
+
+.bg-agent-composer-box:focus-within {
+  border-color: var(--oa-accent, var(--accent-blue));
 }
 
 .bg-agent-composer-input {

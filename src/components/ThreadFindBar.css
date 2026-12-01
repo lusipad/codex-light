@@ -7,13 +7,22 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  background: var(--bg-surface-2, #202024);
+  background: var(--bg-card);
   border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.12));
   border-radius: 8px;
   padding: 4px 6px 4px 8px;
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.38);
   font-size: calc(12.5px * var(--font-ui-scale, 1));
   animation: findBarSlideDown 0.15s cubic-bezier(0.16, 1, 0.3, 1);
+  transition: border-color 0.12s ease;
+}
+
+.thread-find-bar:focus-within {
+  border-color: var(--border-focus);
+}
+
+[data-theme="light"] .thread-find-bar {
+  box-shadow: var(--shadow-md);
 }
 
 @keyframes findBarSlideDown {
@@ -30,7 +39,7 @@
 .find-scope-pills {
   display: flex;
   align-items: center;
-  background: rgba(255, 255, 255, 0.05);
+  background: var(--bg-pill);
   border-radius: 6px;
   padding: 2px;
   gap: 2px;
@@ -53,8 +62,14 @@
   color: var(--text-primary, #ffffff);
 }
 
+.find-scope-btn:focus-visible,
+.find-action-btn:focus-visible {
+  outline: 2px solid var(--accent-blue);
+  outline-offset: 1px;
+}
+
 .find-scope-btn.active {
-  background: rgba(255, 255, 255, 0.12);
+  background: var(--bg-pill-active);
   color: var(--text-primary, #ffffff);
 }
 

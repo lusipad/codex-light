@@ -1627,8 +1627,30 @@ export const ComposerAutocomplete: React.FC<ComposerAutocompleteProps> = ({
     }
     if (event.key === "Escape") {
       event.preventDefault();
+      event.stopPropagation?.();
       if (onBackSubmenu) onBackSubmenu();
       else onClose();
+      return;
+    }
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      event.stopPropagation?.();
+      if (items.length === 0 || !onHoverIndex) return;
+      const delta = event.key === "ArrowDown" ? 1 : -1;
+      let nextIndex = (safeIndex + delta + items.length) % items.length;
+      for (let step = 0; step < items.length; step++) {
+        const candidate = items[nextIndex];
+        if (candidate && !candidate.disabled && candidate.type !== "info") break;
+        nextIndex = (nextIndex + delta + items.length) % items.length;
+      }
+      onHoverIndex(nextIndex);
+      return;
+    }
+    if (event.key === "Enter") {
+      event.preventDefault();
+      event.stopPropagation?.();
+      const targetItem = items[safeIndex];
+      if (targetItem) handleRowActivate(targetItem);
       return;
     }
     if (
@@ -1641,6 +1663,7 @@ export const ComposerAutocomplete: React.FC<ComposerAutocompleteProps> = ({
       );
       if (targetItem) {
         event.preventDefault();
+        event.stopPropagation?.();
         handleRowActivate(targetItem);
       }
     }
@@ -1666,6 +1689,10 @@ export const ComposerAutocomplete: React.FC<ComposerAutocompleteProps> = ({
                 aria-label="返回上一级菜单"
                 onMouseDown={(e) => {
                   e.preventDefault();
+                  onBackSubmenu();
+                }}
+                onClick={(e) => {
+                  if (e && e.detail > 0) return;
                   onBackSubmenu();
                 }}
               >
@@ -1742,6 +1769,10 @@ export const ComposerAutocomplete: React.FC<ComposerAutocompleteProps> = ({
                   e.preventDefault();
                   handleRowActivate(item);
                 }}
+                onClick={(e) => {
+                  if (e && e.detail > 0) return;
+                  handleRowActivate(item);
+                }}
               >
                 {item.leftBadge ? (
                   <kbd className="autocomplete-left-kbd">{item.leftBadge}</kbd>
@@ -1793,6 +1824,10 @@ export const ComposerAutocomplete: React.FC<ComposerAutocompleteProps> = ({
                   className="p11-skill-switch-btn"
                   onMouseDown={(e) => {
                     e.preventDefault();
+                    onSwitchToSkillTrigger();
+                  }}
+                  onClick={(e) => {
+                    if (e && e.detail > 0) return;
                     onSwitchToSkillTrigger();
                   }}
                 >

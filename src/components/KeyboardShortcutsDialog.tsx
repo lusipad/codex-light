@@ -3,6 +3,10 @@ import { availableShortcuts, matchShortcut, type KeyBinding } from "../shortcuts
 import { CloseIcon } from "./Icons";
 import "./KeyboardShortcutsDialog.css";
 
+function formatShortcutDisplay(keys: string): string {
+  return keys.replaceAll("Command+", "Win+");
+}
+
 export const KeyboardShortcutsDialog: React.FC<{
   onClose: () => void;
   hasActiveThread: boolean;
@@ -19,11 +23,14 @@ export const KeyboardShortcutsDialog: React.FC<{
     { key: "global", label: "通用" },
     { key: "thread", label: "聊天" },
     { key: "panels", label: "面板" },
-    { key: "composer", label: "通用" },
+    { key: "composer", label: "编辑器" },
   ] as const;
-  const matches = availableShortcuts({ hasActiveThread, hasWorkspace, hasWorkbench }, bindings, primaryNumberShortcutTarget).filter(item =>
-    !search || `${item.id} ${item.label} ${item.description ?? ''} ${item.keys}`.toLocaleLowerCase().includes(search)
-  );
+  const matches = availableShortcuts({ hasActiveThread, hasWorkspace, hasWorkbench }, bindings, primaryNumberShortcutTarget).filter(item => {
+    if (!search) return true;
+    const description = (item.description ?? "").replaceAll("{appName}", "Codex");
+    const displayKeys = formatShortcutDisplay(item.keys);
+    return `${item.id} ${item.label} ${description} ${item.keys} ${displayKeys}`.toLocaleLowerCase().includes(search);
+  });
 
   useEffect(() => {
     const previous = document.activeElement as HTMLElement | null;
@@ -81,7 +88,7 @@ export const KeyboardShortcutsDialog: React.FC<{
               <h3>{group.label}</h3>
               {items.map(item => (
                 <div className="keyboard-shortcuts-row" key={item.id}>
-                  <span>{item.label}</span><kbd>{item.keys}</kbd>
+                  <span>{item.label}</span><kbd>{formatShortcutDisplay(item.keys)}</kbd>
                 </div>
               ))}
             </section>

@@ -13,14 +13,60 @@ import "./TerminalDock.css";
 
 function terminalAppearance(element: HTMLElement) {
   const style = getComputedStyle(element);
+  const rootEl =
+    element?.ownerDocument?.documentElement ??
+    (typeof document !== "undefined" ? document.documentElement : null);
+  const isLight =
+    rootEl?.dataset?.theme === "light" ||
+    Boolean(rootEl?.classList?.contains?.("light"));
+  const ansiPalette = isLight
+    ? {
+        black: "#1a1c1f",
+        red: "#b91c1c",
+        green: "#15803d",
+        yellow: "#b45309",
+        blue: "#1d4ed8",
+        magenta: "#7e22ce",
+        cyan: "#0e7490",
+        white: "#4b5563",
+        brightBlack: "#6b7280",
+        brightRed: "#dc2626",
+        brightGreen: "#16a34a",
+        brightYellow: "#a16207",
+        brightBlue: "#2563eb",
+        brightMagenta: "#9333ea",
+        brightCyan: "#0891b2",
+        brightWhite: "#374151",
+      }
+    : {
+        black: "#18181b",
+        red: "#f87171",
+        green: "#4ade80",
+        yellow: "#facc15",
+        blue: "#60a5fa",
+        magenta: "#c084fc",
+        cyan: "#22d3ee",
+        white: "#e4e4e7",
+        brightBlack: "#71717a",
+        brightRed: "#fca5a5",
+        brightGreen: "#86efac",
+        brightYellow: "#fde047",
+        brightBlue: "#93c5fd",
+        brightMagenta: "#d8b4fe",
+        brightCyan: "#67e8f9",
+        brightWhite: "#ffffff",
+      };
   return {
     fontFamily: style.getPropertyValue("--font-mono").trim() || "Consolas, monospace",
     fontSize: parseFloat(style.getPropertyValue("--font-code-size")) || 12,
     theme: {
-      background: style.getPropertyValue("--bg-primary").trim(),
-      foreground: style.getPropertyValue("--text-primary").trim(),
-      cursor: style.getPropertyValue("--text-primary").trim(),
-      selectionBackground: style.getPropertyValue("--selection-bg").trim(),
+      background: style.getPropertyValue("--bg-primary").trim() || (isLight ? "#ffffff" : "#212121"),
+      foreground: style.getPropertyValue("--text-primary").trim() || (isLight ? "#1a1c1f" : "#ffffff"),
+      cursor: style.getPropertyValue("--text-primary").trim() || (isLight ? "#1a1c1f" : "#ffffff"),
+      selectionBackground:
+        style.getPropertyValue("--selection-bg").trim() ||
+        (isLight ? "rgba(58, 131, 247, 0.22)" : "rgba(58, 131, 247, 0.35)"),
+      ...ansiPalette,
     },
   };
 }

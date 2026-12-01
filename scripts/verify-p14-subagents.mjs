@@ -1526,7 +1526,7 @@ const stubComponent = (tag) => (props) => ({
     onSelectSubagent: (id, name) => selectedLog.push({ id, name }),
   });
   const subagentsTabPill = allNodes(subagentsTabTree).find(
-    (n) => n.type === "button" && n.props?.["data-tab-kind"] === "subagents"
+    (n) => n.props?.role === "tab" && n.props?.["data-tab-kind"] === "subagents"
   );
   assert.ok(subagentsTabPill, "DiffDrawer must render singleton subagents tab pill");
   assert.match(textOf(subagentsTabPill), /子智能体/);
@@ -1621,13 +1621,13 @@ const stubComponent = (tag) => (props) => ({
 
   const bgTab1 = allNodes(bgTree).find(
     (n) =>
-      n.type === "button" &&
+      n.props?.role === "tab" &&
       n.props?.["data-tab-kind"] === "backgroundAgent" &&
       n.props?.["data-background-agent-id"] === "child-1"
   );
   const bgTabUntitled = allNodes(bgTree).find(
     (n) =>
-      n.type === "button" &&
+      n.props?.role === "tab" &&
       n.props?.["data-tab-kind"] === "backgroundAgent" &&
       n.props?.["data-background-agent-id"] === "child-untitled"
   );

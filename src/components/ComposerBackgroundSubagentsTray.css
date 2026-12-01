@@ -225,6 +225,10 @@
   color: rgba(26, 28, 31, 0.55);
 }
 
+[data-theme="light"] .composer-subagents-row-status.subagent-shimmer-text {
+  color: transparent;
+}
+
 .composer-subagents-diff {
   display: inline-flex;
   align-items: center;

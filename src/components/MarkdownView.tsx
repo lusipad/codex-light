@@ -1484,7 +1484,11 @@ export const MarkdownView: React.FC<MarkdownViewProps> = React.memo(
       if (!fileMenu) return;
       const close = () => setFileMenu(null);
       const onKey = (event: KeyboardEvent) => {
-        if (event.key === "Escape") close();
+        if (event.isComposing || event.keyCode === 229) return;
+        if (event.key === "Escape") {
+          event.stopPropagation();
+          close();
+        }
       };
       document.addEventListener("pointerdown", close);
       document.addEventListener("keydown", onKey);

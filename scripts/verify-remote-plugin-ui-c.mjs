@@ -100,6 +100,9 @@ console.log("PASS RPC-UI02: actual mapper/merge deduplicates raw ids, retains lo
   const mutations = f.calls.filter(call => call[0] === "mutation").length; f.runtimeFailure(false); f.h.button("重新刷新运行时").props.onClick(); await f.h.tick();
   assert.equal(f.calls.filter(call => call[0] === "mutation").length, mutations); assert.ok(!f.h.text(f.h.tree).includes("runtime offline"));
   await openDetail(f.h, "remote-tool"); uninstall(f.h).props.onClick(); await f.h.tick();
+  const confirmDialog = f.h.nodes(f.h.tree).find(node => node.props.role === "dialog" && node.props["aria-labelledby"] === "skills-mcp-confirm-title");
+  assert.ok(confirmDialog, "remote uninstall opens themed confirmation dialog");
+  f.h.nodes(confirmDialog).find(node => node.type === "button" && node.props.className === "settings-confirm-submit").props.onClick(); await f.h.tick();
   assert.equal(uninstall(f.h), undefined, "confirmed service removal clears the detail destructive action");
   f.h.backManagedDetail(); await f.h.tick();
   assert.ok(!f.h.nodes(f.h.tree).some(node => node.props.className === "pm-managed-plugin-row" && f.h.text(node).includes("remote-tool")));
@@ -114,7 +117,11 @@ console.log("PASS RPC-UI03/04/05: remote toggle/uninstall only use service, pend
     if (extra.authentication_policy) { assert.match(f.h.text(f.h.tree), /无法识别此插件的服务策略/); await openDetail(f.h, "restricted"); assert.equal(uninstall(f.h).props.disabled, true); }
     assert.equal(f.calls.filter(call => call[0] === "mutation").length, 0); f.h.unmount();
   }
-  const cancel = setup({ confirm: () => false }); cancel.h.render(); await cancel.h.tick(); await openDetail(cancel.h, "remote-tool"); uninstall(cancel.h).props.onClick(); await cancel.h.tick();
+  const cancel = setup(); cancel.h.render(); await cancel.h.tick(); await openDetail(cancel.h, "remote-tool"); uninstall(cancel.h).props.onClick(); await cancel.h.tick();
+  const cancelDialog = cancel.h.nodes(cancel.h.tree).find(node => node.props.role === "dialog" && node.props["aria-labelledby"] === "skills-mcp-confirm-title");
+  assert.ok(cancelDialog, "remote uninstall opens themed confirmation dialog before sending mutation");
+  cancel.h.nodes(cancelDialog).find(node => node.type === "button" && node.props.className === "settings-confirm-cancel").props.onClick(); await cancel.h.tick();
+  assert.equal(cancel.h.nodes(cancel.h.tree).find(node => node.props["aria-labelledby"] === "skills-mcp-confirm-title"), undefined, "canceling themed confirmation dialog closes it");
   assert.equal(cancel.calls.filter(call => call[0] === "mutation").length, 0); cancel.h.unmount();
 }
 console.log("PASS RPC-UI06: admin toggle and default remote uninstall restrictions remain distinct, unknown policies block writes, and canceled uninstall sends nothing");

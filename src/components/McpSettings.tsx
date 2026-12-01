@@ -307,7 +307,7 @@ export function McpSettings({ cwd, connectionIdentity, onConfigUpdated, onRestar
         <div className="mcp-detail-card mcp-detail-identity-card">
           <div className="mcp-detail-field-row">
             <label htmlFor="mcp-detail-name">名称</label>
-            <input id="mcp-detail-name" ref={nameInput} placeholder="MCP server name" value={draft.label} disabled={Boolean(state.editor.entry)} onChange={event => change("label", event.target.value)} />
+            <input id="mcp-detail-name" ref={nameInput} placeholder="MCP 服务器名称" value={draft.label} disabled={Boolean(state.editor.entry)} onChange={event => change("label", event.target.value)} />
           </div>
           <div className="mcp-detail-transport-row">
             <div className="mcp-detail-transport-copy">

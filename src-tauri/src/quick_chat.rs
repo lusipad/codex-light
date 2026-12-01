@@ -1,8 +1,23 @@
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use tauri::{Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 use tokio::sync::Mutex;
 
-#[derive(Default)]
-pub struct QuickChatState(Mutex<()>);
+pub const QUICK_CHAT_WINDOW_LABEL: &str = "quick-chat";
+
+pub struct QuickChatState {
+    lock: Mutex<()>,
+    shutting_down: Arc<AtomicBool>,
+}
+
+impl Default for QuickChatState {
+    fn default() -> Self {
+        Self {
+            lock: Mutex::new(()),
+            shutting_down: Arc::new(AtomicBool::new(false)),
+        }
+    }
+}
 
 trait WindowActions {
     fn visible(&self) -> Result<bool, String>;
@@ -51,21 +66,44 @@ fn continue_thread_id(thread_id: Option<String>) -> Result<Option<String>, Strin
     }
 }
 
+fn handle_close_request(
+    shutting_down: &AtomicBool,
+    prevent_close: impl FnOnce(),
+    window: &impl WindowActions,
+) -> Result<bool, String> {
+    if shutting_down.load(Ordering::Relaxed) {
+        return Ok(false);
+    }
+    prevent_close();
+    window.hide()?;
+    Ok(true)
+}
+
+pub fn destroy_quick_chat_window(app: &tauri::AppHandle) {
+    if let Some(state) = app.try_state::<QuickChatState>() {
+        state.shutting_down.store(true, Ordering::Relaxed);
+    }
+    if let Some(window) = app.get_webview_window(QUICK_CHAT_WINDOW_LABEL) {
+        let _ = window.destroy();
+    }
+}
+
 // WebviewWindowBuilder::new documents a Windows deadlock in synchronous commands.
 #[tauri::command]
 pub async fn quick_chat_toggle(app: tauri::AppHandle) -> Result<(), String> {
     let state = app.state::<QuickChatState>();
-    let _guard = state.0.lock().await;
-    if let Some(window) = app.get_webview_window("quick-chat") {
+    let _guard = state.lock.lock().await;
+    state.shutting_down.store(false, Ordering::Relaxed);
+    if let Some(window) = app.get_webview_window(QUICK_CHAT_WINDOW_LABEL) {
         return toggle_existing(&window);
     }
-    app.state::<crate::AppState>().terminal.reopen_owner("quick-chat");
-    let window = WebviewWindowBuilder::new(
+    app.state::<crate::AppState>().terminal.reopen_owner(QUICK_CHAT_WINDOW_LABEL);
+    let mut builder = WebviewWindowBuilder::new(
         &app,
-        "quick-chat",
+        QUICK_CHAT_WINDOW_LABEL,
         WebviewUrl::App("index.html?utility=quick-chat".into()),
     )
-    .title("Quick Chat")
+    .title("快捷聊天")
     .inner_size(470.0, 640.0)
     .min_inner_size(400.0, 400.0)
     .resizable(true)
@@ -75,14 +113,22 @@ pub async fn quick_chat_toggle(app: tauri::AppHandle) -> Result<(), String> {
     .maximizable(false)
     .fullscreen(false)
     .always_on_top(false)
-    .visible(false)
-    .build()
-    .map_err(|e| format!("无法创建 Quick Chat 窗口：{e}"))?;
+    .visible(false);
+    // Windows WebView2 requires sibling windows sharing WEBVIEW2_USER_DATA_FOLDER
+    // to pass identical additional_browser_args (otherwise creation fails with 0x8007139F).
+    if let Some(args) = crate::pets::main_window_additional_browser_args(&app.config().app.windows) {
+        builder = builder.additional_browser_args(args);
+    }
+    let window = builder
+        .build()
+        .map_err(|e| format!("无法创建 Quick Chat 窗口：{e}"))?;
     let retained = window.clone();
+    let shutting_down = state.shutting_down.clone();
     window.on_window_event(move |event| {
         if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-            api.prevent_close();
-            if let Err(error) = retained.hide() {
+            if let Err(error) =
+                handle_close_request(&shutting_down, || api.prevent_close(), &retained)
+            {
                 eprintln!("[quick-chat] 无法隐藏窗口：{error}");
             }
         }
@@ -93,8 +139,8 @@ pub async fn quick_chat_toggle(app: tauri::AppHandle) -> Result<(), String> {
 #[tauri::command]
 pub async fn quick_chat_hide(app: tauri::AppHandle) -> Result<(), String> {
     let state = app.state::<QuickChatState>();
-    let _guard = state.0.lock().await;
-    match app.get_webview_window("quick-chat") {
+    let _guard = state.lock.lock().await;
+    match app.get_webview_window(QUICK_CHAT_WINDOW_LABEL) {
         Some(window) => window.hide().map_err(|e| e.to_string()),
         None => Ok(()),
     }
@@ -107,7 +153,7 @@ pub async fn quick_chat_continue(
 ) -> Result<(), String> {
     let thread_id = continue_thread_id(thread_id)?;
     let state = app.state::<QuickChatState>();
-    let _guard = state.0.lock().await;
+    let _guard = state.lock.lock().await;
     let main = app.get_webview_window("main").ok_or("主窗口不可用")?;
     if let Some(thread_id) = thread_id {
         app.emit_to(
@@ -118,7 +164,7 @@ pub async fn quick_chat_continue(
         .map_err(|e| format!("无法向主窗口传递会话：{e}"))?;
     }
     reveal(&main)?;
-    match app.get_webview_window("quick-chat") {
+    match app.get_webview_window(QUICK_CHAT_WINDOW_LABEL) {
         Some(window) => window.hide().map_err(|e| e.to_string()),
         None => Ok(()),
     }
@@ -212,5 +258,36 @@ mod tests {
             continue_thread_id(Some("thread-123".into())).unwrap(),
             Some("thread-123".into())
         );
+    }
+
+    #[test]
+    fn quick_chat_close_hides_normally_and_allows_destroy_when_shutting_down() {
+        let state = QuickChatState::default();
+        let window = Window {
+            visible: true,
+            fail: None,
+            calls: RefCell::default(),
+        };
+        let mut prevented = false;
+        assert_eq!(
+            handle_close_request(&state.shutting_down, || { prevented = true; }, &window),
+            Ok(true)
+        );
+        assert!(prevented);
+        assert_eq!(*window.calls.borrow(), ["hide"]);
+
+        state.shutting_down.store(true, Ordering::Relaxed);
+        window.calls.borrow_mut().clear();
+        let mut prevented_during_shutdown = false;
+        assert_eq!(
+            handle_close_request(
+                &state.shutting_down,
+                || { prevented_during_shutdown = true; },
+                &window,
+            ),
+            Ok(false)
+        );
+        assert!(!prevented_during_shutdown);
+        assert!(window.calls.borrow().is_empty());
     }
 }

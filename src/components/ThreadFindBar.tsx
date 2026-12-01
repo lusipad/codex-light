@@ -520,6 +520,9 @@ export const ThreadFindBar: React.FC<ThreadFindBarProps> = ({
         className="find-action-btn"
         disabled={matches.length === 0}
         onClick={handlePrevious}
+        aria-label="上一处 (Shift+Enter)"
+        data-tooltip="上一处"
+        data-tooltip-shortcut="Shift+Enter"
         title="上一处 (Shift+Enter)"
       >
         <ChevronUpIcon size={13} />
@@ -530,6 +533,9 @@ export const ThreadFindBar: React.FC<ThreadFindBarProps> = ({
         className="find-action-btn"
         disabled={matches.length === 0}
         onClick={handleNext}
+        aria-label="下一处 (Enter)"
+        data-tooltip="下一处"
+        data-tooltip-shortcut="Enter"
         title="下一处 (Enter)"
       >
         <ChevronDownIcon size={13} />
@@ -541,6 +547,9 @@ export const ThreadFindBar: React.FC<ThreadFindBarProps> = ({
         type="button"
         className="find-action-btn"
         onClick={onClose}
+        aria-label="关闭 (Esc)"
+        data-tooltip="关闭"
+        data-tooltip-shortcut="Esc"
         title="关闭 (Esc)"
       >
         <CloseIcon size={12} />

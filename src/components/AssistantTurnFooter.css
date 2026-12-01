@@ -35,7 +35,7 @@
   border: 1px solid transparent;
   border-radius: 8px;
   background: transparent;
-  color: var(--color-text-secondary, rgba(255, 255, 255, 0.65));
+  color: var(--text-secondary, rgba(255, 255, 255, 0.65));
   cursor: pointer;
   transition: background-color 0.12s ease, color 0.12s ease, opacity 0.12s ease;
 }
@@ -60,7 +60,7 @@
 :root[data-theme="light"] .assistant-footer-btn,
 html.light .assistant-footer-btn,
 [data-theme="light"] .assistant-footer-btn {
-  color: var(--color-text-secondary, rgba(26, 28, 31, 0.65));
+  color: var(--text-secondary, rgba(26, 28, 31, 0.65));
 }
 
 :root[data-theme="light"] .assistant-footer-btn:hover:not(:disabled),
@@ -128,13 +128,19 @@ html.light .assistant-footer-menu,
 }
 
 .assistant-footer-menu-item.danger {
-  color: #f87171;
+  color: var(--accent-red, #f87171);
 }
 
 :root[data-theme="light"] .assistant-footer-menu-item,
 html.light .assistant-footer-menu-item,
 [data-theme="light"] .assistant-footer-menu-item {
   color: var(--color-text, #1a1c1f);
+}
+
+:root[data-theme="light"] .assistant-footer-menu-item.danger,
+html.light .assistant-footer-menu-item.danger,
+[data-theme="light"] .assistant-footer-menu-item.danger {
+  color: #dc2626;
 }
 
 :root[data-theme="light"] .assistant-footer-menu-item:hover:not(:disabled),
@@ -167,7 +173,7 @@ html.light .assistant-footer-menu-sep,
 .assistant-footer-goal {
   font-size: calc(12px * var(--font-ui-scale, 1));
   line-height: 18px;
-  color: var(--color-text-tertiary, rgba(255, 255, 255, 0.5));
+  color: var(--text-tertiary, rgba(255, 255, 255, 0.5));
   margin-left: 6px;
   user-select: none;
 }
@@ -175,7 +181,7 @@ html.light .assistant-footer-menu-sep,
 .assistant-footer-timestamp {
   font-size: calc(12px * var(--font-ui-scale, 1));
   line-height: 18px;
-  color: var(--color-text-tertiary, rgba(255, 255, 255, 0.5));
+  color: var(--text-tertiary, rgba(255, 255, 255, 0.5));
   margin-left: 6px;
   opacity: 0;
   transition: opacity 0.14s ease;
@@ -194,5 +200,5 @@ html.light .assistant-footer-timestamp,
 html.light .assistant-footer-goal,
 [data-theme="light"] .assistant-footer-timestamp,
 [data-theme="light"] .assistant-footer-goal {
-  color: var(--color-text-tertiary, rgba(26, 28, 31, 0.5));
+  color: var(--text-tertiary, rgba(26, 28, 31, 0.5));
 }

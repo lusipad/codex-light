@@ -655,7 +655,7 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
         readAfterVersion: accepted ? cloudReader(source)?.readVersion : undefined });
       if (accepted) { closeCloudDelete(target); cloudReader(source)?.reload(); }
       else if (unknown) onShowToast?.("删除结果尚未确认，请刷新查看。", "error");
-      else if (source === "cloud-task") onShowToast?.("无法删除聊天。请重试。", "error", { label: "Retry", onClick: () => { void deleteCloud(target, true); } });
+      else if (source === "cloud-task") onShowToast?.("无法删除聊天。请重试。", "error", { label: "重试", onClick: () => { void deleteCloud(target, true); } });
       else onShowToast?.("无法删除已归档的聊天", "error");
       if (!accepted && (code === "account_changed" || code === "archive_identity_changed" || code === "invalid_auth" || code?.startsWith("auth_"))) cloudReader(source)?.reload();
     } finally {
@@ -1022,7 +1022,7 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
             <div key={`${thread.archiveSource || "local"}:${thread.id}`} className={`archive-row${thread.archiveSource ? " archive-cloud-row" : ""}${thread.archiveSource === "chatgpt-conversation" ? " archive-conversation-row" : ""}`} >
               {thread.archiveSource && <ArchiveCloudSvg ariaLabel={thread.archiveSource === "cloud-task" ? "云端任务" : thread.archiveSource === "durable" ? "云端聊天" : "ChatGPT 会话"} className="archive-cloud-icon" />}
               <div className="archive-row-main">
-                <span className="archive-row-title" title={thread.archiveSource === "chatgpt-conversation" ? "应用内 ChatGPT 会话页面尚未实现" : undefined}>
+                <span className="archive-row-title">
                   {archiveTitle(thread)}
                 </span>
                 <span className="archive-row-meta">

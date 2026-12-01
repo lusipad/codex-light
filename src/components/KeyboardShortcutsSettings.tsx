@@ -111,7 +111,10 @@ function writeExternalBrowserLinkShortcut(value: ExternalBrowserLinkShortcut): b
 }
 
 function formatAccelerator(accelerator: string): string {
-  return accelerator.replaceAll("CmdOrCtrl", "Ctrl").replaceAll("Control", "Ctrl");
+  return accelerator
+    .replaceAll("CmdOrCtrl", "Ctrl")
+    .replaceAll("Control", "Ctrl")
+    .replaceAll("Command+", "Win+");
 }
 
 function formatDescription(description?: string): string {

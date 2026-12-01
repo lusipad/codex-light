@@ -330,8 +330,6 @@ section.file-change-card {
   padding: 6px 0;
   background: var(--td-bg);
   border-top: 1px solid var(--td-divider);
-  scrollbar-width: thin;
-  scrollbar-color: var(--td-scrollbar) transparent;
 }
 
 .turn-diff-line {

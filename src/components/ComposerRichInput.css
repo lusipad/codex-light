@@ -37,13 +37,13 @@
 }
 
 .composer-rich-placeholder {
-  color: var(--color-text-secondary, rgba(255, 255, 255, 0.45));
+  color: var(--text-tertiary, rgba(255, 255, 255, 0.45));
 }
 
 :root[data-theme="light"] .composer-rich-placeholder,
 html.light .composer-rich-placeholder,
 [data-theme="light"] .composer-rich-placeholder {
-  color: rgba(26, 28, 31, 0.45);
+  color: var(--text-tertiary, rgba(26, 28, 31, 0.45));
 }
 
 .composer-rich-textarea {
@@ -69,7 +69,13 @@ html.light .composer-rich-placeholder,
 }
 
 .composer-rich-input.is-plain-text .composer-rich-textarea::placeholder {
-  color: var(--color-text-secondary, rgba(255, 255, 255, 0.45));
+  color: var(--text-tertiary, rgba(255, 255, 255, 0.45));
+}
+
+:root[data-theme="light"] .composer-rich-input.is-plain-text .composer-rich-textarea::placeholder,
+html.light .composer-rich-input.is-plain-text .composer-rich-textarea::placeholder,
+[data-theme="light"] .composer-rich-input.is-plain-text .composer-rich-textarea::placeholder {
+  color: var(--text-tertiary, rgba(26, 28, 31, 0.45));
 }
 
 :root[data-theme="light"] .composer-rich-textarea,
@@ -117,6 +123,16 @@ html.light .composer-mention-chip.mention-kind-skill,
 [data-theme="light"] .composer-mention-chip.mention-kind-skill {
   background: rgba(126, 34, 206, 0.1);
   color: var(--mention-brand-color, #7e22ce);
+}
+
+:root[data-theme="light"] .composer-mention-chip.mention-kind-plugin,
+html.light .composer-mention-chip.mention-kind-plugin,
+[data-theme="light"] .composer-mention-chip.mention-kind-plugin,
+:root[data-theme="light"] .composer-mention-chip.mention-kind-app,
+html.light .composer-mention-chip.mention-kind-app,
+[data-theme="light"] .composer-mention-chip.mention-kind-app {
+  background: rgba(2, 132, 199, 0.1);
+  color: var(--mention-brand-color, #0369a1);
 }
 
 .composer-mention-icon {

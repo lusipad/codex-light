@@ -4,7 +4,7 @@
   --library-cleanup-control-bg: rgba(255, 255, 255, 0.05);
   --library-cleanup-control-hover: rgba(255, 255, 255, 0.1);
   --library-cleanup-scrollbar: rgba(255, 255, 255, 0.16);
-  height: 100%; overflow-y: auto; overflow-x: hidden; padding: 0 var(--library-browse-gutter) 32px; background: var(--bg-main); color: var(--text-primary); scrollbar-gutter: stable; scrollbar-width: thin; scrollbar-color: var(--library-cleanup-scrollbar) transparent;
+  height: 100%; overflow-y: auto; overflow-x: hidden; padding: 0 var(--library-browse-gutter) 32px; background: var(--bg-main); color: var(--text-primary); scrollbar-gutter: stable;
 }
 [data-theme="light"] .library-cleanup {
   --library-cleanup-card-bg: #ffffff;

@@ -152,6 +152,11 @@
   font-size: calc(12.5px * var(--font-ui-scale, 1));
 }
 
+[data-theme="light"] .composer-status-alert {
+  background: rgba(217, 119, 6, 0.12);
+  color: #b45309;
+}
+
 .composer-status-bar {
   font-family: var(--font-mono);
   font-size: calc(11.5px * var(--font-ui-scale, 1));

@@ -102,7 +102,7 @@ html.light .user-bubble[data-user-message-bubble],
 .user-message-timestamp {
   font-size: calc(12px * var(--font-ui-scale, 1));
   line-height: 18px;
-  color: var(--color-text-tertiary, rgba(255, 255, 255, 0.5));
+  color: var(--text-tertiary, rgba(255, 255, 255, 0.5));
   margin-right: 4px;
   user-select: none;
   font-variant-numeric: tabular-nums;
@@ -111,7 +111,7 @@ html.light .user-bubble[data-user-message-bubble],
 :root[data-theme="light"] .user-message-timestamp,
 html.light .user-message-timestamp,
 [data-theme="light"] .user-message-timestamp {
-  color: var(--color-text-tertiary, rgba(26, 28, 31, 0.5));
+  color: var(--text-tertiary, rgba(26, 28, 31, 0.5));
 }
 
 .user-message-hook-blocked {
@@ -131,7 +131,7 @@ html.light .user-message-timestamp,
   border: 1px solid transparent;
   border-radius: 8px;
   background: transparent;
-  color: var(--color-text-secondary, rgba(255, 255, 255, 0.65));
+  color: var(--text-secondary, rgba(255, 255, 255, 0.65));
   cursor: pointer;
   transition: background-color 0.12s ease, color 0.12s ease;
 }
@@ -149,7 +149,7 @@ html.light .user-message-timestamp,
 :root[data-theme="light"] .user-message-action-btn,
 html.light .user-message-action-btn,
 [data-theme="light"] .user-message-action-btn {
-  color: var(--color-text-secondary, rgba(26, 28, 31, 0.65));
+  color: var(--text-secondary, rgba(26, 28, 31, 0.65));
 }
 
 :root[data-theme="light"] .user-message-action-btn:hover:not(:disabled),

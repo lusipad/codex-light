@@ -290,6 +290,13 @@ export const AutomationsView: React.FC<AutomationsViewProps> = ({
   const deleteComposingRef = useRef(false);
   const [deleteTarget, setDeleteTarget] = useState<Pick<AutomationItem, "id" | "name"> | null>(null);
   const [deleteError, setDeleteError] = useState("");
+  const [discardConfirm, setDiscardConfirm] = useState<{
+    title: string;
+    description: string;
+    confirmLabel: string;
+    onConfirm: () => void;
+  } | null>(null);
+  const discardCancelRef = useRef<HTMLButtonElement | null>(null);
   const filterMenuRef = useRef<HTMLDivElement | null>(null);
   const filterFocusLastRef = useRef(false);
   const configurationBaselineRef = useRef(JSON.stringify(["", "cron", SCHEDULE_PRESETS[0].rrule, "", "worktree", ""]));
@@ -750,12 +757,47 @@ export const AutomationsView: React.FC<AutomationsViewProps> = ({
   const stateOptions = [["ALL", "全部"], ["ACTIVE", "已开启"], ["PAUSED", "已暂停"], ["COMPLETED", "已完成"]] as const;
   const sortOptions = [["automatic", "自动"], ["next_run_asc", "下次运行"], ["updated_at_desc", "最近更新"], ["title_asc", "名称"]] as const;
   const configurationDirty = showCreateForm && JSON.stringify([name, kind, rrule, prompt, execEnv, selectedModel]) !== configurationBaselineRef.current;
+  const confirmDiscardChanges = useCallback((onProceed: () => void) => {
+    setDiscardConfirm({
+      title: "放弃未保存的更改？",
+      description: "当前定时任务配置尚未保存，离开后将丢失这些更改。",
+      confirmLabel: "放弃更改",
+      onConfirm: onProceed,
+    });
+  }, []);
+  useEffect(() => {
+    if (!discardConfirm) return;
+    const previous = (typeof document !== "undefined" ? document.activeElement : null) as HTMLElement | null;
+    discardCancelRef.current?.focus();
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.isComposing || event.keyCode === 229) return;
+      event.preventDefault();
+      event.stopPropagation();
+      setDiscardConfirm(null);
+    };
+    const hasWindowListener = typeof window !== "undefined" && typeof window.addEventListener === "function";
+    if (hasWindowListener) window.addEventListener("keydown", handleKeyDown, true);
+    return () => {
+      if (hasWindowListener) window.removeEventListener("keydown", handleKeyDown, true);
+      if (previous && typeof previous.focus === "function" && (!("isConnected" in previous) || previous.isConnected)) {
+        previous.focus({ preventScroll: true });
+      }
+    };
+  }, [discardConfirm]);
   useEffect(() => {
     if (!onNavigationGuardChange) return;
-    onNavigationGuardChange(() => !writePendingRef.current &&
-      (!configurationDirty || confirm("放弃未保存的更改？")));
+    onNavigationGuardChange((action) => {
+      if (writePendingRef.current) return false;
+      if (!configurationDirty) return true;
+      confirmDiscardChanges(() => {
+        setShowCreateForm(false);
+        setEditingItem(null);
+        action();
+      });
+      return false;
+    });
     return () => onNavigationGuardChange(null);
-  }, [configurationDirty, onNavigationGuardChange]);
+  }, [configurationDirty, confirmDiscardChanges, onNavigationGuardChange]);
   const hasThreadTaskDetail = threadTask != null && selectedItem != null;
   useEffect(() => {
     if (threadTask) detailCloseRef.current?.focus({ preventScroll: true });
@@ -788,9 +830,7 @@ export const AutomationsView: React.FC<AutomationsViewProps> = ({
     const prefix = day === today.toDateString() ? "今天" : day === tomorrow.toDateString() ? "明天" : null;
     return prefix ? `${prefix} ${date.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit", hour12: false })}` : formatDateTime(nextRunAt);
   };
-  const closeTaskPanel = () => {
-    if (writePendingRef.current) return;
-    if (configurationDirty && !confirm("放弃未保存的更改？")) return;
+  const performCloseTaskPanel = () => {
     const returnToId = showCreateForm && editingItem ? editingItem.id : null;
     if (threadTask && !returnToId) {
       threadTask.onClose();
@@ -801,9 +841,15 @@ export const AutomationsView: React.FC<AutomationsViewProps> = ({
     setSelectedAutomationId(returnToId);
     if (!returnToId) rowTriggerRef.current?.focus();
   };
-  const startCreate = () => {
+  const closeTaskPanel = () => {
     if (writePendingRef.current) return;
-    if (configurationDirty && !confirm("放弃未保存的更改？")) return;
+    if (configurationDirty) {
+      confirmDiscardChanges(performCloseTaskPanel);
+      return;
+    }
+    performCloseTaskPanel();
+  };
+  const performStartCreate = (onOpened?: () => void) => {
     configurationBaselineRef.current = JSON.stringify(["", "cron", SCHEDULE_PRESETS[0].rrule, "", "worktree", ""]);
     setSelectedAutomationId(null);
     setEditingItem(null);
@@ -811,6 +857,15 @@ export const AutomationsView: React.FC<AutomationsViewProps> = ({
     setRrule(SCHEDULE_PRESETS[0].rrule);
     setExecEnv("worktree"); setSelectedModel("");
     setShowCreateForm(true);
+    onOpened?.();
+  };
+  const startCreate = (onOpened?: () => void) => {
+    if (writePendingRef.current) return false;
+    if (configurationDirty) {
+      confirmDiscardChanges(() => performStartCreate(onOpened));
+      return false;
+    }
+    performStartCreate(onOpened);
     return true;
   };
   const renderRunResult = (record: RunDisplayRecord, select: typeof onSelectThread) =>
@@ -836,7 +891,7 @@ export const AutomationsView: React.FC<AutomationsViewProps> = ({
   return (
     <section className="automation-page" aria-label="定时任务" onKeyDown={event => {
       if (event.key !== "Escape" || event.defaultPrevented || event.nativeEvent?.isComposing || event.keyCode === 229) return;
-      if (filterOpen || deleteTarget || actionMenuOpen) return;
+      if (filterOpen || deleteTarget || actionMenuOpen || discardConfirm) return;
       if (!threadTask && !showCreateForm && !selectedItem) return;
       event.preventDefault();
       event.stopPropagation();
@@ -845,7 +900,8 @@ export const AutomationsView: React.FC<AutomationsViewProps> = ({
       {!threadTask && <header className="automation-page-header">
         <h1>定时任务</h1>
         <button ref={addTaskRef} type="button" className="automation-add" onClick={event => {
-          if (startCreate()) rowTriggerRef.current = event.currentTarget;
+          const trigger = event.currentTarget;
+          startCreate(() => { rowTriggerRef.current = trigger; });
         }} disabled={writeBusy}>
           <Plus size={16} /> 新建任务
         </button>
@@ -910,9 +966,16 @@ export const AutomationsView: React.FC<AutomationsViewProps> = ({
                   <button type="button" className={`automation-task-row ${selectedAutomationId === item.id ? "selected" : ""}`}
                     aria-label={item.name} aria-expanded={selectedAutomationId === item.id} onClick={event => {
                       if (writePendingRef.current) return;
-                      if (configurationDirty && !confirm("放弃未保存的更改？")) return;
-                      rowTriggerRef.current = event.currentTarget;
-                      setShowCreateForm(false); setEditingItem(null); setSelectedAutomationId(item.id);
+                      const trigger = event.currentTarget;
+                      const openTask = () => {
+                        rowTriggerRef.current = trigger;
+                        setShowCreateForm(false); setEditingItem(null); setSelectedAutomationId(item.id);
+                      };
+                      if (configurationDirty) {
+                        confirmDiscardChanges(openTask);
+                        return;
+                      }
+                      openTask();
                     }}>
                     <span className="automation-task-name"><Clock size={16} /><span>{item.name}</span>
                       {runningAutomationIds.has(item.id) && <span className="automation-running">运行中…</span>}</span>
@@ -1089,13 +1152,19 @@ export const AutomationsView: React.FC<AutomationsViewProps> = ({
               type="button"
               className="secondary-btn"
               onClick={() => {
-                if (configurationDirty && !confirm("放弃未保存的更改？")) return;
-                if (editingItem) detailCloseRef.current?.focus();
-                else rowTriggerRef.current?.focus();
-                setShowCreateForm(false);
-                setEditingItem(null);
-                setName("");
-                setPrompt("");
+                const cancelForm = () => {
+                  if (editingItem) detailCloseRef.current?.focus();
+                  else rowTriggerRef.current?.focus();
+                  setShowCreateForm(false);
+                  setEditingItem(null);
+                  setName("");
+                  setPrompt("");
+                };
+                if (configurationDirty) {
+                  confirmDiscardChanges(cancelForm);
+                  return;
+                }
+                cancelForm();
               }}
             >
               取消
@@ -1172,6 +1241,53 @@ export const AutomationsView: React.FC<AutomationsViewProps> = ({
           </footer>
         </form>
       </dialog>}
+      {discardConfirm && (
+        <div
+          className="settings-confirm-backdrop"
+          onClick={(event) => {
+            if (event.target === event.currentTarget) setDiscardConfirm(null);
+          }}
+          onKeyDown={(event) => {
+            if (event.key === "Escape" && !event.nativeEvent?.isComposing && event.keyCode !== 229) {
+              event.preventDefault();
+              event.stopPropagation();
+              setDiscardConfirm(null);
+            }
+          }}
+        >
+          <div
+            className="settings-confirm-dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="automation-discard-confirm-title"
+            aria-describedby="automation-discard-confirm-description"
+          >
+            <h4 id="automation-discard-confirm-title">{discardConfirm.title}</h4>
+            <p id="automation-discard-confirm-description">{discardConfirm.description}</p>
+            <div className="settings-confirm-actions">
+              <button
+                ref={discardCancelRef}
+                type="button"
+                className="settings-confirm-cancel"
+                onClick={() => setDiscardConfirm(null)}
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                className="settings-confirm-submit"
+                onClick={() => {
+                  const action = discardConfirm.onConfirm;
+                  setDiscardConfirm(null);
+                  action();
+                }}
+              >
+                {discardConfirm.confirmLabel}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </section>
   );
 };

@@ -308,8 +308,12 @@ export const UserMessageBubble: React.FC<UserMessageBubbleProps> = ({
           initialText={text}
           onCancel={() => setEditing(false)}
           onCommit={async (nextText) => {
-            await onCommitEdit(nextText);
-            setEditing(false);
+            try {
+              await onCommitEdit(nextText);
+              setEditing(false);
+            } catch (err) {
+              console.error("Failed to commit edited user message:", err);
+            }
           }}
         />
       </div>

@@ -323,8 +323,6 @@ div.command-exec-card .command-exec-body {
   font-family: var(--font-mono);
   font-size: var(--font-code-size);
   line-height: 1.55;
-  scrollbar-width: thin;
-  scrollbar-color: var(--cmd-scrollbar) transparent;
 }
 
 div.command-exec-card .command-exec-body::-webkit-scrollbar {

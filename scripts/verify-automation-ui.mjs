@@ -345,10 +345,15 @@ for (const [field, value] of [["schedule", "FREQ=HOURLY;INTERVAL=1"], ["environm
       if (field === "schedule") draft.nodes().find(node => node.type === "input" && String(node.props.value).startsWith("FREQ=")).props.onChange({ target: { value } });
       if (field === "environment") selects.find(node => node.children.some(child => child?.props?.value === "worktree")).props.onChange({ target: { value } });
       if (field === "model") selects.find(node => node.children.some(child => child?.props?.value === "")).props.onChange({ target: { value } });
-      draft.render(); draft.control.confirm = false;
+      draft.render();
       const exitButton = exit === "close" ? "关闭任务详情" : exit === "add" ? "新建任务" : exit === "row" ? "Active fixture" : "取消";
       draft.button(exitButton).props.onClick(); draft.render();
-      assert.equal(draft.control.confirmations.length, 1, `${field}-only draft asks before ${exit}`);
+      const discardDialog = draft.nodes().find(node => node.props.role === "dialog" && node.props["aria-labelledby"] === "automation-discard-confirm-title");
+      assert.ok(discardDialog, `${field}-only draft asks before ${exit}`);
+      const cancelConfirm = discardDialog.querySelectorAll("button").find(node => node.props.className === "settings-confirm-cancel");
+      assert.ok(cancelConfirm, `${field}-only draft confirm dialog exposes cancel button`);
+      cancelConfirm.props.onClick(); draft.render();
+      assert.equal(draft.nodes().some(node => node.props["aria-labelledby"] === "automation-discard-confirm-title"), false, `declined ${exit} closes confirmation dialog`);
       assert.ok(draft.nodes().some(node => node.type === "textarea"), `declined ${exit} keeps configuration`);
       assert.ok(draft.nodes().some(node => ["input", "select"].includes(node.type) && node.props.value === value), `${field} draft remains intact`);
     } catch (error) { dirtyFailures.push(`${field}/${exit}: ${error.message}`); }

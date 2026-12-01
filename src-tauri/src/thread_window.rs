@@ -172,14 +172,20 @@ pub async fn open_thread_window(
     let (label, url) = window_target(&thread_id)?;
     app.state::<ThreadWindowState>().register(&label)?;
     app.state::<crate::AppState>().terminal.reopen_owner(&label);
-    let window = WebviewWindowBuilder::new(&app, &label, WebviewUrl::App(url.into()))
+    let mut builder = WebviewWindowBuilder::new(&app, &label, WebviewUrl::App(url.into()))
         .title("Codex Light")
         .inner_size(1440.0, 920.0)
         .min_inner_size(960.0, 640.0)
         .resizable(true)
         .decorations(false)
         .skip_taskbar(false)
-        .visible(false)
+        .visible(false);
+    // Windows WebView2 requires sibling windows sharing WEBVIEW2_USER_DATA_FOLDER
+    // to pass identical additional_browser_args (otherwise creation fails with 0x8007139F).
+    if let Some(args) = crate::pets::main_window_additional_browser_args(&app.config().app.windows) {
+        builder = builder.additional_browser_args(args);
+    }
+    let window = builder
         .build()
         .map_err(|error| {
             cleanup_window_watches(&app, &label);

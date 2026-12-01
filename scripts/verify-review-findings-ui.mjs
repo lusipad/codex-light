@@ -76,7 +76,7 @@ const text = tree => !tree || typeof tree !== "object" ? String(tree ?? "") : ty
 {
   const props = { cwd: "D:/repo", gitStatus: { entries: [] }, onClose() {}, onRefreshGit() {} };
   const view = mount("DiffDrawer", props, { scopedDiffContent: diff });
-  const option = () => nodes(view.tree).find(node => node.props.role === "menuitemcheckbox");
+  const option = () => nodes(view.tree).find(node => node.props.role === "menuitemcheckbox" && text(node).includes("隐藏空白字符"));
   const apply = (tree = view.tree) => nodes(tree).find(node => node.tag === "button" && text(node) === "复制 git apply 命令");
   assert.equal(option().props["aria-checked"], false);
   assert.equal(option().props.popoverTargetAction, "hide");
@@ -98,7 +98,7 @@ const text = tree => !tree || typeof tree !== "object" ? String(tree ?? "") : ty
   assert.match(apply(filteredWithDiff.tree).props.title, /显示空白字符后可复制完整 git apply 命令/);
   assert.equal(view.calls.length, 0, "the display option does not write Git state");
   const recorded = mount("DiffDrawer", props, { requestedDiffMode: "lastTurn" });
-  assert.ok(!nodes(recorded.tree).some(node => node.props.role === "menuitemcheckbox"));
+  assert.ok(!nodes(recorded.tree).some(node => node.props.role === "menuitemcheckbox" && text(node).includes("隐藏空白字符")));
 }
 {
   const props = { cwd: "D:/repo", threadId: "chat-a", connectionIdentity: "local",

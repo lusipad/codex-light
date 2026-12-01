@@ -164,6 +164,7 @@ body .quick-search-backdrop {
 
 .quick-search-backdrop .quick-search-footer-tabs {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 4px;
   padding: 8px 10px;
@@ -176,9 +177,10 @@ body .quick-search-backdrop {
 }
 
 .quick-search-backdrop .quick-search-footer-tab {
+  min-height: 30px;
   border: 0;
   border-radius: 9999px;
-  padding: 4px 11px;
+  padding: 5px 12px;
   font: inherit;
   font-size: calc(12px * var(--font-ui-scale, 1));
   font-weight: 450;
@@ -194,13 +196,9 @@ body .quick-search-backdrop {
 }
 
 .quick-search-backdrop .quick-search-footer-tab.active {
-  background: rgba(255, 255, 255, 0.1);
+  background: var(--bg-sidebar-active);
   color: var(--text-primary);
   font-weight: 500;
-}
-
-[data-theme="light"] .quick-search-backdrop .quick-search-footer-tab.active {
-  background: rgba(26, 28, 31, 0.08);
 }
 
 .quick-search-backdrop .quick-search-scope-menu {

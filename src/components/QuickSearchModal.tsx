@@ -1458,7 +1458,11 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
         onClick={(e) => e.stopPropagation()}
         onKeyDown={(e) => {
           if (e.nativeEvent.isComposing || e.keyCode === 229) return;
-          if (e.key === "Tab" && !emptyChat && !scopeMenuOpen) {
+          if (
+            e.key === "Tab" &&
+            !scopeMenuOpen &&
+            (e.ctrlKey || (!emptyChat && !(mode === "files" && scopeTriggerRef.current)))
+          ) {
             e.preventDefault();
             const currentIdx = searchScopeTabs.findIndex((tab) => tab.id === activeScopeTabId);
             const delta = e.shiftKey ? -1 : 1;
@@ -1475,10 +1479,11 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
             selectAndScroll(nextIndex);
             return;
           }
-          if (e.key === "Enter" && mode === "root" && displayItems[effectiveSelectedIndex]) {
+          if (e.key === "Enter" && mode === "root") {
             e.preventDefault();
-            if (!displayItems[effectiveSelectedIndex].disabled) {
-              displayItems[effectiveSelectedIndex].onSelect();
+            const selectedItem = displayItems[effectiveSelectedIndex];
+            if (selectedItem && !selectedItem.disabled) {
+              selectedItem.onSelect();
             }
             return;
           }
@@ -1525,7 +1530,7 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
               setScopeMenuOpen(false);
               return;
             }
-            if (event.key === "Tab") {
+            if (event.key === "Tab" && !event.ctrlKey && !event.metaKey) {
               event.preventDefault();
               event.stopPropagation();
               setScopeMenuOpen(false);

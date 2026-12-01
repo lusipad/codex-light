@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import type { PendingServerRequest, TurnData, TurnItem } from "../types";
 import {
   CLOSED_SUBAGENT_ERROR_MESSAGE,
@@ -17,7 +17,10 @@ import type { RequestResponseState } from "../approvalRequests";
 import { CommandExecutionCard } from "./CommandExecutionCard";
 import { FileChangeCard } from "./FileChangeCard";
 import { MarkdownView } from "./MarkdownView";
-import { ToolCallCards } from "./ToolCallCards";
+import { McpCallCard } from "./McpCallCard";
+import { PlanPanel } from "./PlanPanel";
+import { ReasoningActivityBlock } from "./ThreadActivityTimeline";
+import { ToolCallCards, WebSearchActivityRow } from "./ToolCallCards";
 import {
   MultiAgentActionItem,
   SubagentActivityRow,
@@ -117,6 +120,33 @@ function isImeEvent(e: React.KeyboardEvent): boolean {
   );
 }
 
+function extractReasoningText(item: TurnItem): string {
+  if (!item) return "";
+  if (Array.isArray(item.summary) && item.summary.length > 0) {
+    const sum = item.summary
+      .map((v: any) => (typeof v === "string" ? v : v?.text || ""))
+      .filter((v: string) => Boolean(v && v.trim()))
+      .join("\n");
+    if (sum.trim()) return sum;
+  }
+  const parts: string[] = [];
+  const push = (v: any) => {
+    if (typeof v === "string" && v.trim()) parts.push(v);
+    else if (v && typeof v.text === "string" && v.text.trim()) parts.push(v.text);
+  };
+  if (typeof item.text === "string" && item.text.trim()) parts.push(item.text);
+  if (Array.isArray(item.content)) item.content.forEach(push);
+  if (Array.isArray(item.reasoningText)) item.reasoningText.forEach(push);
+  else if (typeof item.reasoningText === "string" && item.reasoningText.trim()) {
+    parts.push(item.reasoningText);
+  }
+  if (!parts.length) {
+    const fallback = extractTextFromItem(item);
+    return fallback ? fallback.trim() : "";
+  }
+  return Array.from(new Set(parts)).join("\n");
+}
+
 function renderChildTurnItem(
   item: TurnItem,
   index: number,
@@ -142,13 +172,26 @@ function renderChildTurnItem(
     }
     case "reasoning":
     case "thought": {
-      const text = extractTextFromItem(item).trim();
-      if (!text) return null;
+      const text = extractReasoningText(item);
+      const turnRunning = turn.status === "inProgress" || turn.status === "running";
+      const isThinking =
+        turnRunning &&
+        (item.status === "inProgress" || item.status === "running" || index === turn.items.length - 1);
+      if (!text.trim() && !isThinking) return null;
+      const durationMs =
+        typeof item.durationMs === "number" && Number.isFinite(item.durationMs)
+          ? item.durationMs
+          : typeof item.completedAt === "number" && typeof item.startedAt === "number"
+            ? Math.max(0, item.completedAt - item.startedAt)
+            : undefined;
       return (
-        <details key={key} className="bg-agent-reasoning">
-          <summary>思考过程</summary>
-          <div className="bg-agent-reasoning-body">{text}</div>
-        </details>
+        <ReasoningActivityBlock
+          key={key}
+          text={text}
+          isThinking={isThinking}
+          durationMs={durationMs}
+          renderContent={(content) => <MarkdownView content={content} onOpenFile={props.onOpenFile} />}
+        />
       );
     }
     case "commandExecution":
@@ -177,6 +220,33 @@ function renderChildTurnItem(
           }}
         />
       );
+    case "mcpToolCall":
+    case "mcpCall":
+    case "mcp":
+      return <McpCallCard key={key} item={item} />;
+    case "webSearch":
+    case "search":
+      return WebSearchActivityRow ? <WebSearchActivityRow key={key} item={item} /> : null;
+    case "plan":
+      if (Array.isArray((item as any).steps)) {
+        return (
+          <PlanPanel
+            key={key}
+            steps={(item as any).steps}
+            explanation={(item as any).explanation ?? null}
+            isComplete={item.status === "completed"}
+          />
+        );
+      }
+      {
+        const text = extractTextFromItem(item).trim();
+        if (!text) return null;
+        return (
+          <div key={key} className="bg-agent-assistant-msg">
+            <MarkdownView content={text} onOpenFile={props.onOpenFile} />
+          </div>
+        );
+      }
     case "collabAgentToolCall":
       return (
         <MultiAgentActionItem
@@ -243,6 +313,8 @@ export const BackgroundAgentTranscriptView: React.FC<BackgroundAgentTranscriptVi
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
+  const followRef = useRef(true);
 
   const turns = record?.turns ?? [];
   const isRunning =
@@ -255,6 +327,17 @@ export const BackgroundAgentTranscriptView: React.FC<BackgroundAgentTranscriptVi
   );
   const closedState = isClosed || row?.isClosed === true;
 
+  useEffect(() => {
+    followRef.current = true;
+  }, [conversationId]);
+
+  useEffect(() => {
+    const el = scrollContainerRef.current;
+    if (el && followRef.current) {
+      el.scrollTop = el.scrollHeight;
+    }
+  }, [turns, isRunning, pendingRequests.length]);
+
   const handleSubmit = async () => {
     const trimmed = draft.trim();
     if (!trimmed || !canInteract || sending) return;
@@ -263,6 +346,7 @@ export const BackgroundAgentTranscriptView: React.FC<BackgroundAgentTranscriptVi
       return;
     }
     if (!onSendMessage) return;
+    followRef.current = true;
     setSending(true);
     setSendError(null);
     try {
@@ -305,7 +389,14 @@ export const BackgroundAgentTranscriptView: React.FC<BackgroundAgentTranscriptVi
         </div>
       )}
 
-      <div className="bg-agent-transcript-scroll">
+      <div
+        className="bg-agent-transcript-scroll"
+        ref={scrollContainerRef}
+        onScroll={(e) => {
+          const el = e.currentTarget;
+          followRef.current = el.scrollHeight - el.scrollTop - el.clientHeight <= 64;
+        }}
+      >
         {isLoading && turns.length === 0 ? (
           <div className="bg-agent-empty-state" role="status">
             正在加载子智能体记录…

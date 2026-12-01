@@ -759,7 +759,9 @@ export const ProjectsIndexView: React.FC<ProjectsIndexViewProps> = ({
                           else if (action === "copy-cwd" && t.cwd) void copyProjectThreadValue(t.cwd, "工作目录");
                           else if (action === "archive" && onArchiveProjectThread) {
                             if (status === "active" || status === "running") setArchivingThread(t);
-                            else void onArchiveProjectThread(t, false).catch(() => {});
+                            else void onArchiveProjectThread(t, false).catch((err) => {
+                              notify(`归档聊天失败：${err instanceof Error ? err.message : String(err)}`, "error");
+                            });
                           }
                         }}
                       />
@@ -926,8 +928,12 @@ export const ProjectsIndexView: React.FC<ProjectsIndexViewProps> = ({
             fallbackRef={searchRef}
             onClose={() => setArchivingThread(null)}
             onArchive={async () => {
-              await onArchiveProjectThread?.(archivingThread, true);
-              setArchivingThread(null);
+              try {
+                await onArchiveProjectThread?.(archivingThread, true);
+                setArchivingThread(null);
+              } catch (err) {
+                notify(`归档聊天失败：${err instanceof Error ? err.message : String(err)}`, "error");
+              }
             }}
           />
         )}
@@ -945,8 +951,12 @@ export const ProjectsIndexView: React.FC<ProjectsIndexViewProps> = ({
             onClose={() => setArchivingProject(null)}
             onArchive={async () => {
               const { project, threads: targets } = archivingProject;
-              await onArchiveProjectThreads?.(project.id, project.name, targets);
-              setArchivingProject(null);
+              try {
+                await onArchiveProjectThreads?.(project.id, project.name, targets);
+                setArchivingProject(null);
+              } catch (err) {
+                notify(`归档项目聊天失败：${err instanceof Error ? err.message : String(err)}`, "error");
+              }
             }}
           />
         )}

@@ -21,6 +21,7 @@
   line-height: calc(24px * var(--font-ui-scale, 1));
   color: var(--color-text, var(--text-primary, #ffffff));
   word-break: break-word;
+  overflow-wrap: anywhere;
 }
 
 :root[data-theme="light"] .markdown-body,
@@ -164,7 +165,7 @@ html.light .markdown-body .md-hr,
   padding: 2px 0 2px 16px;
   border: 0;
   background: transparent;
-  color: var(--color-text-secondary, rgba(255, 255, 255, 0.82));
+  color: var(--text-secondary, rgba(255, 255, 255, 0.82));
 }
 
 .markdown-body .md-blockquote::after {
@@ -181,7 +182,7 @@ html.light .markdown-body .md-hr,
 :root[data-theme="light"] .markdown-body .md-blockquote,
 html.light .markdown-body .md-blockquote,
 [data-theme="light"] .markdown-body .md-blockquote {
-  color: var(--color-text-secondary, rgba(26, 28, 31, 0.78));
+  color: var(--text-secondary, rgba(26, 28, 31, 0.78));
 }
 
 :root[data-theme="light"] .markdown-body .md-blockquote::after,
@@ -207,6 +208,22 @@ html.light .markdown-body .md-blockquote::after,
 .markdown-body .md-alert-warning .md-alert-title { color: #fbbf24; }
 .markdown-body .md-alert-caution::after { background: #ef4444; }
 .markdown-body .md-alert-caution .md-alert-title { color: #f87171; }
+
+:root[data-theme="light"] .markdown-body .md-alert-note .md-alert-title,
+html.light .markdown-body .md-alert-note .md-alert-title,
+[data-theme="light"] .markdown-body .md-alert-note .md-alert-title { color: #1d4ed8; }
+:root[data-theme="light"] .markdown-body .md-alert-tip .md-alert-title,
+html.light .markdown-body .md-alert-tip .md-alert-title,
+[data-theme="light"] .markdown-body .md-alert-tip .md-alert-title { color: #15803d; }
+:root[data-theme="light"] .markdown-body .md-alert-important .md-alert-title,
+html.light .markdown-body .md-alert-important .md-alert-title,
+[data-theme="light"] .markdown-body .md-alert-important .md-alert-title { color: #7e22ce; }
+:root[data-theme="light"] .markdown-body .md-alert-warning .md-alert-title,
+html.light .markdown-body .md-alert-warning .md-alert-title,
+[data-theme="light"] .markdown-body .md-alert-warning .md-alert-title { color: #b45309; }
+:root[data-theme="light"] .markdown-body .md-alert-caution .md-alert-title,
+html.light .markdown-body .md-alert-caution .md-alert-title,
+[data-theme="light"] .markdown-body .md-alert-caution .md-alert-title { color: #b91c1c; }
 
 /* Official `<details>/<summary>` Collapsible Block (`252191::nR4O`) */
 .markdown-body .md-details {
@@ -264,7 +281,7 @@ html.light .markdown-body .md-details,
   font-size: calc(13px * var(--font-ui-scale, 1));
   padding: 2px 6px;
   border-radius: 6px;
-  background: rgba(255, 255, 255, 0.06);
+  background: var(--bg-pill);
   color: inherit;
 }
 
@@ -299,6 +316,7 @@ html.light .markdown-body .md-kbd,
   font-size: calc(13px * var(--font-ui-scale, 1));
   color: inherit;
   border: none;
+  overflow-wrap: anywhere;
 }
 
 .markdown-body .clickable-code {
@@ -348,6 +366,7 @@ html.light .markdown-body .md-color-swatch,
 .markdown-body .inline-link {
   color: #4da3ff;
   text-decoration: none;
+  overflow-wrap: anywhere;
 }
 
 .markdown-body .inline-link:hover {
@@ -364,12 +383,14 @@ html.light .markdown-body .inline-link,
   display: inline-flex;
   align-items: center;
   gap: 5px;
+  max-width: 100%;
   background: transparent;
   border: none;
   padding: 0;
   color: #4da3ff;
   cursor: pointer;
   text-decoration: none;
+  text-align: left;
   font-size: inherit;
   font-family: inherit;
   line-height: inherit;
@@ -385,12 +406,19 @@ html.light .markdown-body .inline-link,
   display: inline-flex;
   align-items: center;
   gap: 5px;
+  max-width: 100%;
   padding: 0 6px;
   border-radius: 999px;
   background: rgba(77, 163, 255, 0.12);
   font-size: calc(13px * var(--font-ui-scale, 1));
   line-height: 1.5;
   vertical-align: baseline;
+}
+
+.markdown-body .inline-file-link > span:not(.md-file-icon-badge),
+.markdown-body .md-file-citation-static > span:not(.md-file-icon-badge) {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 :root[data-theme="light"] .markdown-body .inline-file-link,
@@ -450,7 +478,7 @@ html.light .markdown-body .md-file-citation-static,
 .markdown-body .md-inline-image-trigger {
   display: inline-block;
   padding: 0;
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  border: 1px solid var(--border-default);
   border-radius: 10px;
   background: transparent;
   overflow: hidden;
@@ -469,7 +497,7 @@ html.light .markdown-body .md-file-citation-static,
   display: inline-block;
   margin-left: 8px;
   font-size: calc(12px * var(--font-ui-scale, 1));
-  color: var(--color-text-secondary, rgba(255, 255, 255, 0.6));
+  color: var(--text-secondary);
 }
 
 .markdown-body .md-inline-image-error,
@@ -479,8 +507,8 @@ html.light .markdown-body .md-file-citation-static,
   padding: 2px 8px;
   border-radius: 6px;
   font-size: calc(12.5px * var(--font-ui-scale, 1));
-  background: rgba(255, 255, 255, 0.06);
-  color: var(--color-text-secondary, rgba(255, 255, 255, 0.65));
+  background: var(--bg-pill);
+  color: var(--text-secondary);
 }
 
 /* Official Full-Width Hairline Table + Hover Toolbar (`复制表格` / `展开表格`) + Fade Mask */
@@ -529,7 +557,7 @@ html.light .markdown-body .md-table-toolbar,
   border: none;
   border-radius: 6px;
   background: transparent;
-  color: var(--color-text-secondary, rgba(255, 255, 255, 0.72));
+  color: var(--text-secondary, rgba(255, 255, 255, 0.72));
   cursor: pointer;
 }
 
@@ -710,7 +738,7 @@ html.light .md-table-modal,
 html.light .markdown-body .code-block-wrapper,
 [data-theme="light"] .markdown-body .code-block-wrapper {
   background: #f7f7f8;
-  color: #1a1c1f;
+  color: var(--code-foreground, #1a1c1f);
   border-color: rgba(26, 28, 31, 0.07);
 }
 
@@ -736,14 +764,14 @@ html.light .markdown-body .code-block-wrapper,
 .markdown-body .code-lang-icon {
   display: inline-flex;
   align-items: center;
-  color: var(--color-text-secondary, rgba(255, 255, 255, 0.65));
+  color: var(--text-secondary, rgba(255, 255, 255, 0.65));
   flex-shrink: 0;
 }
 
 :root[data-theme="light"] .markdown-body .code-lang-icon,
 html.light .markdown-body .code-lang-icon,
 [data-theme="light"] .markdown-body .code-lang-icon {
-  color: var(--color-text-secondary, rgba(26, 28, 31, 0.65));
+  color: var(--text-secondary, rgba(26, 28, 31, 0.65));
 }
 
 .markdown-body .code-lang {
@@ -778,7 +806,7 @@ html.light .markdown-body .code-lang,
   border-radius: 8px;
   border: 1px solid transparent;
   background: transparent;
-  color: var(--color-text-secondary, rgba(255, 255, 255, 0.65));
+  color: var(--text-secondary, rgba(255, 255, 255, 0.65));
   cursor: pointer;
   transition: background-color 0.12s ease, color 0.12s ease;
 }
@@ -794,8 +822,10 @@ html.light .markdown-body .code-lang,
 :root[data-theme="light"] .markdown-body .code-action-btn,
 html.light .markdown-body .code-action-btn,
 [data-theme="light"] .markdown-body .code-action-btn,
-:root[data-theme="light"] .md-table-modal .code-action-btn {
-  color: var(--color-text-secondary, rgba(26, 28, 31, 0.65));
+:root[data-theme="light"] .md-table-modal .code-action-btn,
+html.light .md-table-modal .code-action-btn,
+[data-theme="light"] .md-table-modal .code-action-btn {
+  color: var(--text-secondary, rgba(26, 28, 31, 0.65));
 }
 
 :root[data-theme="light"] .markdown-body .code-action-btn:hover,
@@ -803,7 +833,10 @@ html.light .markdown-body .code-action-btn,
 html.light .markdown-body .code-action-btn:hover,
 html.light .markdown-body .code-action-btn.active,
 [data-theme="light"] .markdown-body .code-action-btn:hover,
-[data-theme="light"] .markdown-body .code-action-btn.active {
+[data-theme="light"] .markdown-body .code-action-btn.active,
+:root[data-theme="light"] .md-table-modal .code-action-btn:hover,
+html.light .md-table-modal .code-action-btn:hover,
+[data-theme="light"] .md-table-modal .code-action-btn:hover {
   background: rgba(26, 28, 31, 0.06);
   color: var(--color-text, #1a1c1f);
 }
@@ -815,7 +848,7 @@ html.light .markdown-body .code-action-btn.active,
   font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
   font-size: calc(13.5px * var(--font-ui-scale, 1));
   line-height: 1.6;
-  color: inherit;
+  color: var(--code-foreground, var(--text-primary));
   background: transparent;
 }
 
@@ -990,7 +1023,7 @@ html.light .md-external-link-popover,
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: var(--color-text-secondary, rgba(255, 255, 255, 0.65));
+  color: var(--text-secondary, rgba(255, 255, 255, 0.65));
 }
 
 :root[data-theme="light"] .md-external-link-url {

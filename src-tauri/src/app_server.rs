@@ -350,6 +350,18 @@ impl AppServerManager {
         self.restart_locked(app).await
     }
 
+    /// Best-effort non-blocking child shutdown for `RunEvent::Exit` on the UI thread.
+    pub fn shutdown_best_effort(&self) {
+        if let Ok(mut guard) = self.inner.try_lock() {
+            guard.stdin = None;
+            guard.status.connected = false;
+            guard.status.connecting = false;
+            if let Some(mut child) = guard.child.take() {
+                let _ = child.start_kill();
+            }
+        }
+    }
+
     async fn restart_locked(&self, app: &AppHandle) -> Result<AppServerStatus, String> {
         crate::invalidate_chatgpt_service(app);
         let (binary_path, generation) = {
@@ -401,7 +413,8 @@ impl AppServerManager {
 
         cmd.stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
+            .stderr(Stdio::piped())
+            .kill_on_drop(true);
 
         #[cfg(target_os = "windows")]
         cmd.creation_flags(CREATE_NO_WINDOW);
@@ -1537,6 +1550,47 @@ mod tests {
         let srvs = obj.get("mcp_servers").and_then(|v| v.as_object()).unwrap();
         assert!(!srvs.contains_key("codex_app"));
         assert!(srvs.contains_key("valid_srv"));
+    }
+
+    #[tokio::test]
+    async fn shutdown_best_effort_clears_child_and_never_blocks_when_locked() {
+        let manager = AppServerManager::new();
+        {
+            let mut state = manager.inner.lock().await;
+            state.status.connected = true;
+            state.status.connecting = true;
+            // Must use try_lock() and return immediately without deadlocking the UI thread.
+            manager.shutdown_best_effort();
+            assert!(state.status.connected);
+        }
+        let mut cmd = if cfg!(target_os = "windows") {
+            let mut c = Command::new("findstr.exe");
+            c.arg("^$");
+            #[cfg(target_os = "windows")]
+            c.creation_flags(CREATE_NO_WINDOW);
+            c
+        } else {
+            Command::new("cat")
+        };
+        let mut child = cmd
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .kill_on_drop(true)
+            .spawn()
+            .expect("spawn dummy child");
+        let stdin = child.stdin.take();
+        {
+            let mut state = manager.inner.lock().await;
+            state.child = Some(child);
+            state.stdin = stdin;
+        }
+        manager.shutdown_best_effort();
+        let state = manager.inner.lock().await;
+        assert!(!state.status.connected);
+        assert!(!state.status.connecting);
+        assert!(state.child.is_none());
+        assert!(state.stdin.is_none());
     }
 }
 

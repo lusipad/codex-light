@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { CloseIcon, CheckIcon } from "./Icons";
 import { tauriInvoke } from "../bridge";
 
@@ -19,6 +19,28 @@ export const AgentsMdModal: React.FC<AgentsMdModalProps> = ({
   const [saving, setSaving] = useState(false);
   const [savedSuccess, setSavedSuccess] = useState(false);
 
+  useEffect(() => {
+    const previousFocus =
+      typeof document !== "undefined" && document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.isComposing || event.keyCode === 229) return;
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown, true);
+    return () => {
+      window.removeEventListener("keydown", handleKeyDown, true);
+      if (previousFocus?.isConnected) {
+        previousFocus.focus({ preventScroll: true });
+      }
+    };
+  }, [onClose]);
+
   const handleSave = async () => {
     setSaving(true);
     try {
@@ -38,7 +60,16 @@ export const AgentsMdModal: React.FC<AgentsMdModalProps> = ({
     <div className="codex-modal-overlay" onClick={onClose}>
       <div
         className="codex-modal-dialog"
-        style={{ width: 850, height: 600, flexDirection: "column" }}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="agents-md-modal-title"
+        style={{
+          width: "min(850px, calc(100vw - 32px))",
+          height: "min(600px, calc(100vh - 48px))",
+          maxWidth: "100%",
+          maxHeight: "100%",
+          flexDirection: "column",
+        }}
         onClick={(e) => e.stopPropagation()}
       >
         <div
@@ -50,30 +81,37 @@ export const AgentsMdModal: React.FC<AgentsMdModalProps> = ({
             justifyContent: "space-between",
           }}
         >
-          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-            <span style={{ fontSize: "var(--text-lg)", fontWeight: 600 }}>📜 AGENTS.md 工作区指引规范</span>
-            <span style={{ fontSize: "var(--text-xs)", color: "var(--text-tertiary)" }}>{cwd}/AGENTS.md</span>
+          <div style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0 }}>
+            <span id="agents-md-modal-title" style={{ fontSize: "var(--text-lg)", fontWeight: 600 }}>📜 AGENTS.md 工作区指引规范</span>
+            <span style={{ fontSize: "var(--text-xs)", color: "var(--text-tertiary)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{cwd}/AGENTS.md</span>
           </div>
-          <button className="modal-close-btn" style={{ position: "static" }} onClick={onClose}>
+          <button
+            type="button"
+            className="modal-close-btn"
+            aria-label="关闭"
+            style={{ position: "static" }}
+            onClick={onClose}
+          >
             <CloseIcon size={18} />
           </button>
         </div>
 
-        <div style={{ flex: 1, padding: 16, display: "flex", flexDirection: "column" }}>
+        <div style={{ flex: 1, minHeight: 0, padding: 16, display: "flex", flexDirection: "column" }}>
           <textarea
+            aria-label="AGENTS.md 内容"
             style={{
               flex: 1,
               width: "100%",
-              background: "#181818",
+              boxSizing: "border-box",
+              background: "var(--bg-input)",
               border: "1px solid var(--border-default)",
               borderRadius: 8,
-              color: "#fff",
+              color: "var(--text-primary)",
               fontFamily: "var(--font-mono)",
               fontSize: "var(--text-sm)",
               lineHeight: 1.6,
               padding: 14,
               resize: "none",
-              outline: "none",
             }}
             value={content}
             onChange={(e) => setContent(e.target.value)}

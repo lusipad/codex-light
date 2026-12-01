@@ -710,8 +710,6 @@ section.plan-panel .plan-panel-body {
   border-top: 1px solid var(--oa-border-subtle);
   max-height: 260px;
   overflow-y: auto;
-  scrollbar-width: thin;
-  scrollbar-color: var(--oa-scrollbar) transparent;
 }
 
 /* --------------------------------------------------------------------------
@@ -1087,7 +1085,8 @@ article.tool-call-card .tool-call-status.completed {
   color: var(--oa-text-tertiary);
 }
 
-article.tool-call-card .tool-call-chevron {
+article.tool-call-card .tool-call-chevron,
+div.web-search-activity-row .tool-call-chevron {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1096,9 +1095,26 @@ article.tool-call-card .tool-call-chevron {
   transition: transform 150ms ease, opacity 120ms ease;
 }
 
-article.tool-call-card .tool-call-disclosure[open] .tool-call-chevron {
+article.tool-call-card .tool-call-disclosure[open] .tool-call-chevron,
+div.web-search-activity-row details[open] .tool-call-chevron {
   transform: rotate(90deg);
   opacity: 0.9;
+}
+
+.tool-call-image-trigger {
+  display: inline-block;
+  width: fit-content;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: zoom-in;
+  border-radius: 8px;
+}
+
+.tool-call-image-trigger:focus-visible {
+  outline: 2px solid var(--accent-blue);
+  outline-offset: 2px;
 }
 
 article.tool-call-card .tool-call-body {
@@ -1224,6 +1240,7 @@ div.image-item-card {
   color: var(--oa-text-secondary);
   font-family: var(--font-sans);
   font-size: calc(14px * var(--font-ui-scale, 1));
+  cursor: default;
 }
 
 div.image-item-card:hover {

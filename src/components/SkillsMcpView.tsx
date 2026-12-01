@@ -356,8 +356,35 @@ export const SkillsMcpView: React.FC<SkillsMcpViewProps> = ({
   };
   const [skillSearchIndex, setSkillSearchIndex] = useState(0);
   const [recommendedSearch, setRecommendedSearch] = useState<{ query: string; count: number | null }>({ query: "", count: null });
+  const [confirmDialog, setConfirmDialog] = useState<{
+    title: string;
+    description: string;
+    confirmLabel: string;
+    onConfirm: () => void;
+  } | null>(null);
+  const confirmCancelRef = useRef<HTMLButtonElement | null>(null);
   const pageRef = useRef<HTMLDivElement>(null);
   const directorySearchRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!confirmDialog) return;
+    const previous = (typeof document !== "undefined" ? document.activeElement : null) as HTMLElement | null;
+    confirmCancelRef.current?.focus();
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.isComposing || event.keyCode === 229) return;
+      event.preventDefault();
+      event.stopPropagation();
+      setConfirmDialog(null);
+    };
+    const hasWindowListener = typeof window !== "undefined" && typeof window.addEventListener === "function";
+    if (hasWindowListener) window.addEventListener("keydown", handleKeyDown, true);
+    return () => {
+      if (hasWindowListener) window.removeEventListener("keydown", handleKeyDown, true);
+      if (previous && typeof previous.focus === "function" && (!("isConnected" in previous) || previous.isConnected)) {
+        previous.focus({ preventScroll: true });
+      }
+    };
+  }, [confirmDialog]);
   const [skills, setSkills] = useState<SkillInfoItem[]>([]);
   const [selectedSkill, setSelectedSkill] = useState<SkillInfoItem | null>(null);
   const [selectedSkillKey, setSelectedSkillKey] = useState<string | null>(null);
@@ -572,6 +599,7 @@ export const SkillsMcpView: React.FC<SkillsMcpViewProps> = ({
     setSkillContentError(null);
     setSkillContentLoading(false);
     setSkillPreview(null);
+    setConfirmDialog(null);
     return () => {
       preparationFlows.current.forEach(flow => flow.controller.abort());
       preparationReads.current.forEach(controller => controller.abort());
@@ -1290,7 +1318,8 @@ export const SkillsMcpView: React.FC<SkillsMcpViewProps> = ({
     return errors.length === 0;
   };
   const handleRemotePlugin = async (plugin: PluginSummary, operation: RemoteOperation, verifyOnly = false,
-    confirmedRemoval?: { isCurrent: () => boolean; onConfirmed: () => void; rootIdentity?: ServiceIdentity }) => {
+    confirmedRemoval?: { isCurrent: () => boolean; onConfirmed: () => void; rootIdentity?: ServiceIdentity },
+    skipConfirm = false) => {
     if (confirmedRemoval && !confirmedRemoval.isCurrent()) return;
     const identity = confirmedRemoval?.rootIdentity ?? servicePlugins?.identity;
     if (!identity || !remoteId(plugin)) return;
@@ -1298,7 +1327,19 @@ export const SkillsMcpView: React.FC<SkillsMcpViewProps> = ({
     if (saved?.busy || pluginActionRef.current.has(actionKey)) return;
     const available = confirmedRemoval?.rootIdentity ? plugin.installed && plugin.remotePolicyKnown === true : remoteAvailable(plugin);
     if (!verifyOnly && (!available || saved?.pending || plugin.availability === "DISABLED_BY_ADMIN" && operation !== "uninstall" || operation === "uninstall" && plugin.installed && plugin.installPolicy === "INSTALLED_BY_DEFAULT")) return;
-    if (!verifyOnly && operation === "uninstall" && !confirmedRemoval && !confirm(`确定要卸载插件「${pluginDisplayName(plugin)}」吗？`)) return;
+    if (!verifyOnly && operation === "uninstall" && !confirmedRemoval && !skipConfirm) {
+      const confirmContext = pluginContextRef.current;
+      setConfirmDialog({
+        title: `卸载插件「${pluginDisplayName(plugin)}」？`,
+        description: `确定要卸载插件「${pluginDisplayName(plugin)}」吗？`,
+        confirmLabel: "卸载",
+        onConfirm: () => {
+          if (!isPluginContextCurrent(confirmContext)) return;
+          void handleRemotePlugin(plugin, "uninstall", false, undefined, true);
+        },
+      });
+      return;
+    }
     const context = pluginContextRef.current, controller = new AbortController();
     const intent: RemoteIntent = { plugin: verifyOnly && saved ? saved.plugin : plugin, operation: saved?.pending ? saved.operation : operation, identity, pending: true, busy: true, error: null, refreshError: null };
     saveRemoteIntent(key, intent); setRemoteOperations(current => ({ ...current, [key]: intent }));
@@ -1487,7 +1528,6 @@ export const SkillsMcpView: React.FC<SkillsMcpViewProps> = ({
 
   const handleDeleteSkill = async (skill: SkillInfoItem, onRemoved?: () => void) => {
     if (skillWritePendingRef.current) return;
-    if (!confirm(`确定要卸载技能 ${skill.name} 吗？`)) return;
     skillWritePendingRef.current = true;
     setSkillWriteBusy(true);
     const context = pluginContextRef.current;
@@ -1515,6 +1555,20 @@ export const SkillsMcpView: React.FC<SkillsMcpViewProps> = ({
       skillWritePendingRef.current = false;
       if (pluginMountedRef.current) setSkillWriteBusy(false);
     }
+  };
+
+  const requestDeleteSkill = (skill: SkillInfoItem, onRemoved?: () => void) => {
+    if (skillWritePendingRef.current) return;
+    const confirmContext = pluginContextRef.current;
+    setConfirmDialog({
+      title: `卸载技能「${skill.name}」？`,
+      description: `确定要卸载技能 ${skill.name} 吗？`,
+      confirmLabel: "卸载",
+      onConfirm: () => {
+        if (!isPluginContextCurrent(confirmContext)) return;
+        void handleDeleteSkill(skill, onRemoved);
+      },
+    });
   };
 
   const handleToggleSkill = async (row: SkillRow) => {
@@ -2584,16 +2638,20 @@ export const SkillsMcpView: React.FC<SkillsMcpViewProps> = ({
           })}
           onRefresh={async () => {
             const context = pluginContextRef.current;
-            const inventory = await loadInstalledPlugins({ silent: true, confirmInstallResult: true });
-            if (!isPluginContextCurrent(context)) return;
-            if (inventory && preparationFlows.current.get(id) === preparation.flow) {
-              const installed = preparationInstalledPlugin(preparation.flow, inventory);
-              preparation.flow.confirmed = !!installed;
-              if (installed) preparation.flow.browserPreparationRequired = pluginRequiresBrowserPreparation(installed, preparation.result.authPolicy);
+            try {
+              const inventory = await loadInstalledPlugins({ silent: true, confirmInstallResult: true });
+              if (!isPluginContextCurrent(context)) return;
+              if (inventory && preparationFlows.current.get(id) === preparation.flow) {
+                const installed = preparationInstalledPlugin(preparation.flow, inventory);
+                preparation.flow.confirmed = !!installed;
+                if (installed) preparation.flow.browserPreparationRequired = pluginRequiresBrowserPreparation(installed, preparation.result.authPolicy);
+              }
+              resetBrowseCache();
+              if (pluginMode === "browse") await loadBrowsePlugins(true);
+              if (isPluginContextCurrent(context)) await loadRemoteSkills(true);
+            } catch (err) {
+              if (isPluginContextCurrent(context)) notify(`刷新插件状态失败：${errorSummary(err)}`, "error");
             }
-            resetBrowseCache();
-            if (pluginMode === "browse") await loadBrowsePlugins(true);
-            if (isPluginContextCurrent(context)) await loadRemoteSkills(true);
           }}
         />
       )}
@@ -2933,7 +2991,7 @@ export const SkillsMcpView: React.FC<SkillsMcpViewProps> = ({
                     type="button"
                     className="danger-btn-sm"
                     disabled={skillWriteBusy}
-                    onClick={() => handleDeleteSkill(selectedSkill)}
+                    onClick={() => requestDeleteSkill(selectedSkill)}
                   >
                     <Trash2 size={13} />
                   </button>
@@ -3021,7 +3079,7 @@ export const SkillsMcpView: React.FC<SkillsMcpViewProps> = ({
           defaultPrompt: previewRow.remote?.interface?.defaultPrompt,
         }) : undefined}
         onUninstall={previewRow.scope !== "admin" && previewRow.local?.installed ? () => {
-          void handleDeleteSkill(previewRow.local!, () => setSkillPreview(current => current === skillPreview ? null : current));
+          requestDeleteSkill(previewRow.local!, () => setSkillPreview(current => current === skillPreview ? null : current));
         } : undefined}
       />}
 
@@ -3053,7 +3111,14 @@ export const SkillsMcpView: React.FC<SkillsMcpViewProps> = ({
       {/* TAB 3: MCP SERVERS (unchanged behavior) */}
       {(manageOnly || subTab === "mcp") && <div hidden={subTab !== "mcp" || manageOnly && detailKey !== null}><McpSettings cwd={activeWorkspaceRoot || undefined} connectionIdentity={connectionIdentity}
         embedded={manageOnly} externalQuery={manageOnly ? searchQuery : undefined} createRequest={manageOnly ? mcpCreateRequest : undefined}
-        onConfigUpdated={async () => { await onConfigUpdated?.(); await loadManagement(); }}
+        onConfigUpdated={async () => {
+          try {
+            await onConfigUpdated?.();
+            await loadManagement();
+          } catch (err) {
+            if (pluginMountedRef.current) notify(`刷新 MCP 配置失败：${errorSummary(err)}`, "error");
+          }
+        }}
         onRestartAppServer={onRestartAppServer ?? (async () => { throw new Error("当前入口尚未连接应用服务重启操作"); })}
         onNavigationGuardChange={guard => { mcpNavigationGuard.current = guard; onNavigationGuardChange?.(guard); }} /></div>}
 
@@ -3357,6 +3422,53 @@ export const SkillsMcpView: React.FC<SkillsMcpViewProps> = ({
               </div>
             )
           )}
+        </div>
+      )}
+      {confirmDialog && (
+        <div
+          className="settings-confirm-backdrop"
+          onClick={(event) => {
+            if (event.target === event.currentTarget) setConfirmDialog(null);
+          }}
+          onKeyDown={(event) => {
+            if (event.key === "Escape" && !event.nativeEvent?.isComposing && event.keyCode !== 229) {
+              event.preventDefault();
+              event.stopPropagation();
+              setConfirmDialog(null);
+            }
+          }}
+        >
+          <div
+            className="settings-confirm-dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="skills-mcp-confirm-title"
+            aria-describedby="skills-mcp-confirm-description"
+          >
+            <h4 id="skills-mcp-confirm-title">{confirmDialog.title}</h4>
+            <p id="skills-mcp-confirm-description">{confirmDialog.description}</p>
+            <div className="settings-confirm-actions">
+              <button
+                ref={confirmCancelRef}
+                type="button"
+                className="settings-confirm-cancel"
+                onClick={() => setConfirmDialog(null)}
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                className="settings-confirm-submit"
+                onClick={() => {
+                  const action = confirmDialog.onConfirm;
+                  setConfirmDialog(null);
+                  action();
+                }}
+              >
+                {confirmDialog.confirmLabel}
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>

@@ -307,6 +307,9 @@ export interface DiffDrawerProps {
   onRespondSideChatApproval?: (tabId: string, id: any, result: any, generation: number) => void;
   onRespondSideChatApprovalError?: (tabId: string, id: any, message: string, generation: number) => void;
   onOpenSideChatFile?: (path: string, line?: number, endLine?: number) => void;
+  onRevealInExplorer?: (filePath: string) => void;
+  onReadFileContents?: (filePath: string) => Promise<string | null>;
+  onOpenExternalUrl?: (url: string) => void;
   /** Official 26.1120 Subagents singleton panel & per-subagent closeable tabs (P14). */
   subagents?: ReadonlyArray<SubagentRow>;
   subagentRecords?: Record<string, SubagentThreadRecord>;
@@ -733,6 +736,9 @@ export const DiffDrawer: React.FC<DiffDrawerProps> = ({
   onRespondSideChatApproval,
   onRespondSideChatApprovalError,
   onOpenSideChatFile,
+  onRevealInExplorer,
+  onReadFileContents,
+  onOpenExternalUrl,
   subagents,
   subagentRecords,
   subagentLookup,
@@ -756,6 +762,74 @@ export const DiffDrawer: React.FC<DiffDrawerProps> = ({
   onShortcutHandled,
 }) => {
   const [isFullWidth, setIsFullWidth] = useState(false);
+  const DRAWER_WIDTH_STORAGE_KEY = "codex-diff-drawer-width";
+  const DRAWER_MIN_WIDTH = 320;
+  const clampDrawerWidth = (value: number): number => {
+    const maxW =
+      typeof window !== "undefined" && window.innerWidth > 0
+        ? Math.max(DRAWER_MIN_WIDTH, Math.round(window.innerWidth * 0.72))
+        : 960;
+    return Math.min(Math.max(DRAWER_MIN_WIDTH, Math.round(value)), maxW);
+  };
+  const [drawerWidth, setDrawerWidth] = useState<number | null>(() => {
+    if (typeof window === "undefined") return null;
+    try {
+      const raw = window.localStorage?.getItem(DRAWER_WIDTH_STORAGE_KEY);
+      const parsed = raw ? Number(raw) : NaN;
+      return Number.isFinite(parsed) && parsed >= DRAWER_MIN_WIDTH
+        ? clampDrawerWidth(parsed)
+        : null;
+    } catch {
+      return null;
+    }
+  });
+  const drawerDragRef = useRef<{ x: number; width: number } | null>(null);
+  const updateDrawerWidth = (next: number) => {
+    const clamped = clampDrawerWidth(next);
+    setDrawerWidth(clamped);
+    try {
+      window.localStorage?.setItem(DRAWER_WIDTH_STORAGE_KEY, String(clamped));
+    } catch {
+      // Ignore storage failures in restricted contexts
+    }
+  };
+  const [actionConfirmRequest, setActionConfirmRequest] = useState<{
+    title: string;
+    description: string;
+    detail?: string;
+    confirmLabel: string;
+    danger?: boolean;
+  } | null>(null);
+  const actionConfirmResolverRef = useRef<((confirmed: boolean) => void) | null>(null);
+  const resolveActionConfirm = useCallback((confirmed: boolean) => {
+    const resolve = actionConfirmResolverRef.current;
+    actionConfirmResolverRef.current = null;
+    setActionConfirmRequest(null);
+    resolve?.(confirmed);
+  }, []);
+  const actionConfirm = useMemo(
+    () => ({
+      confirm: (request: {
+        title: string;
+        description: string;
+        detail?: string;
+        confirmLabel: string;
+        danger?: boolean;
+      }) =>
+        new Promise<boolean>((resolve) => {
+          actionConfirmResolverRef.current?.(false);
+          actionConfirmResolverRef.current = resolve;
+          setActionConfirmRequest(request);
+        }),
+    }),
+    []
+  );
+  useEffect(() => {
+    return () => {
+      actionConfirmResolverRef.current?.(false);
+      actionConfirmResolverRef.current = null;
+    };
+  }, []);
   const [fileTreeWidth, setFileTreeWidth] = useState(250);
   const [selectedTreePath, setSelectedTreePath] = useState<string | null>(null);
   const [openTabs, setOpenTabs] = useState<WorkbenchTabItem[]>(() => {
@@ -2322,7 +2396,16 @@ export const DiffDrawer: React.FC<DiffDrawerProps> = ({
   const handleDiscard = async (filePath: string) => {
     if (gitWritePendingRef.current || generationRef.current) return;
     const context = gitContextRef.current;
-    if (!confirm(`确定放弃 ${filePath} 的未提交更改吗？此操作无法撤销。`)) return;
+    if (
+      !(await actionConfirm.confirm({
+        title: "放弃未提交更改？",
+        description: `确定放弃 ${filePath} 的未提交更改吗？此操作无法撤销。`,
+        confirmLabel: "放弃更改",
+        danger: true,
+      }))
+    ) {
+      return;
+    }
     if (gitWritePendingRef.current || generationRef.current || context !== gitContextRef.current) return;
     gitWritePendingRef.current = true;
     setIndexWriting(true);
@@ -2350,7 +2433,16 @@ export const DiffDrawer: React.FC<DiffDrawerProps> = ({
     const count = targets.length;
     if (count === 0) return;
     const context = gitContextRef.current;
-    if (!confirm(`确定放弃全部 ${count} 个文件的未提交更改吗？此操作无法撤销。`)) return;
+    if (
+      !(await actionConfirm.confirm({
+        title: "放弃全部未提交更改？",
+        description: `确定放弃全部 ${count} 个文件的未提交更改吗？此操作无法撤销。`,
+        confirmLabel: "放弃全部",
+        danger: true,
+      }))
+    ) {
+      return;
+    }
     if (gitWritePendingRef.current || generationRef.current || context !== gitContextRef.current) return;
     gitWritePendingRef.current = true;
     setIndexWriting(true);
@@ -3010,9 +3102,13 @@ export const DiffDrawer: React.FC<DiffDrawerProps> = ({
 
   const handleDeleteEntry = async (item: DirectoryEntryItem) => {
     const kind = item.isDirectory ? "文件夹" : "文件";
-    const confirmed = window.confirm(
-      `确定要删除${kind} “${item.name}” 吗？\n${item.path}\n\n此操作不可撤销。`
-    );
+    const confirmed = await actionConfirm.confirm({
+      title: `删除${kind}？`,
+      description: `确定要删除${kind}“${item.name}”吗？此操作不可撤销。`,
+      detail: item.path,
+      confirmLabel: "删除",
+      danger: true,
+    });
     if (!confirmed) return;
 
     setExplorerBusy(true);
@@ -3180,10 +3276,56 @@ export const DiffDrawer: React.FC<DiffDrawerProps> = ({
   if (!open) return null;
 
   return (
-    <aside className={`diff-drawer ${isFullWidth ? "full-width" : ""}`}>
+    <aside
+      className={`diff-drawer ${isFullWidth ? "full-width" : ""}`}
+      style={!isFullWidth && drawerWidth != null ? { width: `${drawerWidth}px` } : undefined}
+    >
+      {!isFullWidth && (
+        <div
+          className="diff-drawer-resizer"
+          role="separator"
+          tabIndex={0}
+          aria-label="调整右侧工作台宽度"
+          aria-orientation="vertical"
+          aria-valuemin={DRAWER_MIN_WIDTH}
+          aria-valuemax={
+            typeof window !== "undefined" && window.innerWidth > 0
+              ? Math.max(DRAWER_MIN_WIDTH, Math.round(window.innerWidth * 0.72))
+              : 960
+          }
+          aria-valuenow={drawerWidth ?? 520}
+          onPointerDown={(event) => {
+            const currentW =
+              event.currentTarget.parentElement?.getBoundingClientRect().width || drawerWidth || 520;
+            drawerDragRef.current = { x: event.clientX, width: currentW };
+            event.currentTarget.setPointerCapture?.(event.pointerId);
+            event.preventDefault();
+          }}
+          onPointerMove={(event) => {
+            if (!drawerDragRef.current) return;
+            updateDrawerWidth(drawerDragRef.current.width + (drawerDragRef.current.x - event.clientX));
+          }}
+          onPointerUp={(event) => {
+            drawerDragRef.current = null;
+            if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
+              event.currentTarget.releasePointerCapture(event.pointerId);
+            }
+          }}
+          onLostPointerCapture={() => {
+            drawerDragRef.current = null;
+          }}
+          onKeyDown={(event) => {
+            if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+            event.preventDefault();
+            const currentW =
+              event.currentTarget.parentElement?.getBoundingClientRect().width || drawerWidth || 520;
+            updateDrawerWidth(currentW + (event.key === "ArrowLeft" ? 24 : -24));
+          }}
+        />
+      )}
       {/* Workbench tab strip */}
       <div className="diff-drawer-header">
-        <div className="diff-drawer-tabs">
+        <div className="diff-drawer-tabs" role="tablist" aria-label="工作台标签页">
           {visibleTabs.map((tab) => {
             const isActive = tab.id === activeTabId;
             const badgeCount =
@@ -3202,18 +3344,29 @@ export const DiffDrawer: React.FC<DiffDrawerProps> = ({
                     : <SideChatBubbleIcon size={14} />
                 : tab.icon;
 
+            const activateTab = () => {
+              setActiveTabId(tab.id);
+              if (tab.kind === "sideChat") {
+                onSelectSideChatTab?.(tab.id);
+              }
+            };
+
             return (
-              <button
+              <div
                 key={tab.id}
-                type="button"
+                role="tab"
+                tabIndex={0}
+                aria-selected={isActive}
                 className={`diff-tab-pill ${isActive ? "active" : ""}`}
                 data-tab-kind={tab.kind}
                 data-side-chat-tab-id={sc ? sc.tabId : undefined}
                 data-background-agent-id={tab.backgroundAgentId}
-                onClick={() => {
-                  setActiveTabId(tab.id);
-                  if (tab.kind === "sideChat") {
-                    onSelectSideChatTab?.(tab.id);
+                onClick={activateTab}
+                onKeyDown={(e) => {
+                  if (e.target !== e.currentTarget) return;
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    activateTab();
                   }
                 }}
                 onContextMenu={(e) => {
@@ -3230,8 +3383,10 @@ export const DiffDrawer: React.FC<DiffDrawerProps> = ({
                   <span className="badge-pill">{badgeCount}</span>
                 )}
                 {tab.closable && (
-                  <span
+                  <button
+                    type="button"
                     className="diff-tab-close"
+                    aria-label="关闭标签页"
                     title="关闭标签页"
                     onClick={(e) => {
                       e.stopPropagation();
@@ -3239,15 +3394,16 @@ export const DiffDrawer: React.FC<DiffDrawerProps> = ({
                     }}
                   >
                     <XIcon size={11} />
-                  </span>
+                  </button>
                 )}
-              </button>
+              </div>
             );
           })}
 
           <button
             type="button"
             className="diff-tab-add-btn"
+            aria-label="新标签页"
             title="新标签页"
             onClick={handleAddNewTab}
           >
@@ -3265,7 +3421,8 @@ export const DiffDrawer: React.FC<DiffDrawerProps> = ({
             type="button"
             className={`icon-btn ${isFullWidth ? "active" : ""}`}
             onClick={() => setIsFullWidth((v) => !v)}
-            title={isFullWidth ? "退出全屏工作台" : "全屏工作台 (⛶)"}
+            aria-label={isFullWidth ? "退出全屏工作台" : "全屏工作台"}
+            title={isFullWidth ? "退出全屏工作台" : "全屏工作台"}
           >
             <FullscreenIcon size={14} />
           </button>
@@ -3273,7 +3430,8 @@ export const DiffDrawer: React.FC<DiffDrawerProps> = ({
             type="button"
             className="icon-btn"
             onClick={onClose}
-            title="收起右侧工作台 ([|])"
+            aria-label="收起右侧工作台"
+            title="收起右侧工作台"
           >
             <SplitViewIcon size={15} />
           </button>
@@ -3339,6 +3497,9 @@ export const DiffDrawer: React.FC<DiffDrawerProps> = ({
               onRespondApproval={onRespondSideChatApproval ? (id, res, gen) => onRespondSideChatApproval(sc.tabId, id, res, gen) : undefined}
               onRespondApprovalError={onRespondSideChatApprovalError ? (id, msg, gen) => onRespondSideChatApprovalError(sc.tabId, id, msg, gen) : undefined}
               onOpenFile={onOpenSideChatFile}
+              onRevealInExplorer={onRevealInExplorer}
+              onReadFileContents={onReadFileContents}
+              onOpenExternalUrl={onOpenExternalUrl}
             />
           </div>
         );
@@ -3763,8 +3924,8 @@ export const DiffDrawer: React.FC<DiffDrawerProps> = ({
                     )}
                     <button
                       type="button"
-                      role="menuitem"
-                      aria-pressed={wordWrap}
+                      role="menuitemcheckbox"
+                      aria-checked={wordWrap}
                       popoverTarget="diff-display-options"
                       popoverTargetAction="hide"
                       onClick={() => setWordWrap((v) => !v)}
@@ -3976,7 +4137,53 @@ export const DiffDrawer: React.FC<DiffDrawerProps> = ({
           {/* Scrollable Main Area */}
           <div className="diff-content-scroll-area workspace-review-body">
             {diffMode === "lastTurn" ? (
-              <pre className="diff-code-content" style={{ whiteSpace: wordWrap ? "pre-wrap" : "pre", padding: 16 }}>{loadingDiff ? "读取中…" : diffContent}</pre>
+              loadingDiff ? (
+                <div className="empty-hint-small" role="status">读取中…</div>
+              ) : !diffContent.trim() || parsedLines.length === 0 ? (
+                <div className="diff-empty-state-card">
+                  <div className="diff-empty-icon-circle">
+                    <CheckIcon size={24} />
+                  </div>
+                  <div className="diff-empty-title">上一轮无文件更改</div>
+                  <div className="diff-empty-desc">最近一轮对话未产生代码差异。</div>
+                </div>
+              ) : (
+                <div className="diff-code-container">
+                  {diffLayout === "split" ? (
+                    <div className={`diff-split-grid ${wordWrap ? "diff-word-wrap" : ""}`}>
+                      {["旧版本 (Original)", "新版本 (Modified)"].map((title, side) => (
+                        <div key={title} className="diff-split-col" style={{ gridColumn: side + 1, gridRow: `1 / span ${splitRows.length + 1}` }}>
+                          <div className="diff-split-col-header">{title}</div>
+                          {splitRows.map((row, rowIndex) => {
+                            const lineIndex = row[side];
+                            const line = lineIndex === null ? undefined : parsedLines[lineIndex];
+                            return (
+                              <div key={rowIndex} className="diff-split-cell" aria-hidden={line ? undefined : true}>
+                                {line && (
+                                  <div className={`diff-line diff-line-${line.type}`}>
+                                    <span className="diff-ln">{(side === 0 ? line.oldLine : line.newLine) ?? ""}</span>
+                                    <span className="diff-tx">{line.raw || " "}</span>
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className={`diff-pre ${wordWrap ? "diff-word-wrap" : ""}`}>
+                      {parsedLines.map((line, i) => (
+                        <div key={i} className={`diff-line diff-line-${line.type}`}>
+                          <span className="diff-ln">{line.oldLine ?? ""}</span>
+                          <span className="diff-ln">{line.newLine ?? ""}</span>
+                          <span className="diff-tx">{line.raw || " "}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )
             ) : needsBaseBranch && !baseBranch ? (
               <div className="empty-hint-small" role="status">请选择基准分支。</div>
             ) : diffMode === "commits" && !selectedCommitHash ? (
@@ -4286,7 +4493,7 @@ export const DiffDrawer: React.FC<DiffDrawerProps> = ({
                               {onAddCommentAttachment && onSendReviewComment && (
                                 <button
                                   type="button"
-                                  className="ghost-btn compact"
+                                  className="secondary-btn compact"
                                   onClick={sendInlineCommentNow}
                                 >
                                   立即发送
@@ -4476,7 +4683,7 @@ export const DiffDrawer: React.FC<DiffDrawerProps> = ({
                 {cwd && currentDir !== cwd && (
                   <button
                     type="button"
-                    className="ghost-btn compact"
+                    className="secondary-btn compact"
                     style={{ marginTop: 8 }}
                     onClick={() => {
                       setDirError(null);
@@ -4561,7 +4768,7 @@ export const DiffDrawer: React.FC<DiffDrawerProps> = ({
                     <>
                       <button
                         type="button"
-                        className="ghost-btn compact"
+                        className="secondary-btn compact"
                         data-testid="file-viewer-mode-toggle"
                         title={fileEditMode ? "切换到代码预览模式" : "切换到编辑模式"}
                         onClick={() => {
@@ -4587,7 +4794,8 @@ export const DiffDrawer: React.FC<DiffDrawerProps> = ({
                   )}
                   <button
                     type="button"
-                    className="diff-tab-close"
+                    className="fe-icon-btn"
+                    aria-label="关闭预览"
                     title="关闭预览"
                     onClick={() => { void closeFilePreview(); }}
                   >
@@ -4597,7 +4805,7 @@ export const DiffDrawer: React.FC<DiffDrawerProps> = ({
               </div>
               {filePreview.isImage && filePreview.base64DataUrl ? (
                 <div className="file-image-preview">
-                  <img src={filePreview.base64DataUrl} alt="preview" />
+                  <img src={filePreview.base64DataUrl} alt="文件图片预览" />
                 </div>
               ) : filePreview.isBinary ? (
                 <div className="empty-hint-small">二进制文件无法直接编辑</div>
@@ -4620,6 +4828,7 @@ export const DiffDrawer: React.FC<DiffDrawerProps> = ({
                       setIsDirty(true);
                     }}
                     onKeyDown={(e) => {
+                      if (e.nativeEvent.isComposing || e.keyCode === 229) return;
                       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
                         e.preventDefault();
                         if (isDirty && !savingFile) {
@@ -4962,6 +5171,55 @@ export const DiffDrawer: React.FC<DiffDrawerProps> = ({
         setDiscardConfirmation(false);
         resolve?.(discard);
       }} />}
+      {actionConfirmRequest && (
+        <div
+          className="settings-confirm-backdrop diff-action-confirm-backdrop"
+          role="presentation"
+          onClick={(event) => {
+            if (event.target === event.currentTarget) resolveActionConfirm(false);
+          }}
+          onKeyDown={(event) => {
+            if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+            if (event.key === "Escape") {
+              event.preventDefault();
+              event.stopPropagation();
+              resolveActionConfirm(false);
+            }
+          }}
+        >
+          <div
+            className="settings-confirm-dialog diff-action-confirm-dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="diff-action-confirm-title"
+            aria-describedby="diff-action-confirm-desc"
+            data-testid="diff-action-confirm-dialog"
+          >
+            <h4 id="diff-action-confirm-title">{actionConfirmRequest.title}</h4>
+            <p id="diff-action-confirm-desc">{actionConfirmRequest.description}</p>
+            {actionConfirmRequest.detail && (
+              <p className="diff-action-confirm-detail mono">{actionConfirmRequest.detail}</p>
+            )}
+            <div className="settings-confirm-actions">
+              <button
+                type="button"
+                className="settings-confirm-cancel"
+                autoFocus
+                onClick={() => resolveActionConfirm(false)}
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                className={`settings-confirm-submit${actionConfirmRequest.danger ? " diff-action-confirm-submit--danger" : ""}`}
+                onClick={() => resolveActionConfirm(true)}
+              >
+                {actionConfirmRequest.confirmLabel}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </aside>
   );
 };

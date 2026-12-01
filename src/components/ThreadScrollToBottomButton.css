@@ -10,6 +10,7 @@
   bottom: calc(100% + var(--scroll-to-bottom-offset, 24px));
   transform: translateX(-50%);
   z-index: 30;
+  pointer-events: auto;
   display: inline-flex;
   align-items: center;
   justify-content: center;

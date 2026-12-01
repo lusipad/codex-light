@@ -20,9 +20,11 @@ import {
   type SideChatTabRecord,
   type SideChatTabStatus,
 } from "../sideChatProtocol";
+import { formatReasoningEffortLabelZh } from "../subagents";
 import { ApprovalCenter } from "./ApprovalCenter";
 import { CommandExecutionCard } from "./CommandExecutionCard";
 import { FileChangeCard } from "./FileChangeCard";
+import { GeneratedImageCard } from "./GeneratedImageCard";
 import {
   ArchiveIcon,
   CloseIcon,
@@ -36,8 +38,12 @@ import { MarkdownView } from "./MarkdownView";
 import { McpCallCard } from "./McpCallCard";
 import { PlanPanel } from "./PlanPanel";
 import { TextSelectionToolbar } from "./TextSelectionToolbar";
-import { ThreadActivityTimeline } from "./ThreadActivityTimeline";
-import { ToolCallCards } from "./ToolCallCards";
+import { ReasoningActivityBlock, ThreadActivityTimeline } from "./ThreadActivityTimeline";
+import {
+  shouldShowScrollToBottom,
+  ThreadScrollToBottomButton,
+} from "./ThreadScrollToBottomButton";
+import { ToolCallCards, WebSearchActivityRow } from "./ToolCallCards";
 import { UserMessageBubble } from "./UserMessageBubble";
 import "./SideChatPanel.css";
 
@@ -76,6 +82,9 @@ export interface SideChatPanelProps {
   onArchive?: () => void;
   onDelete?: () => void;
   onOpenFile?: (path: string, line?: number, endLine?: number) => void;
+  onRevealInExplorer?: (filePath: string) => void;
+  onReadFileContents?: (filePath: string) => Promise<string | null>;
+  onOpenExternalUrl?: (url: string) => void;
   onRespondApproval?: (id: any, result: any, generation: number) => void;
   onRespondApprovalError?: (id: any, message: string, generation: number) => void;
   /** Legacy / Phase 1 backward-compatible props (kept so DiffDrawer.tsx type-checks unchanged until Phase 2). */
@@ -84,6 +93,33 @@ export interface SideChatPanelProps {
   onFocusMainChat?: () => void;
   /** @deprecated Official 26.1120 has NO "Insert into main chat" button; ignored by design. */
   onInsertToMainChat?: (content: string) => void;
+}
+
+function extractReasoningText(item: TurnItem): string {
+  if (!item) return "";
+  if (Array.isArray(item.summary) && item.summary.length > 0) {
+    const sum = item.summary
+      .map((v: any) => (typeof v === "string" ? v : v?.text || ""))
+      .filter((v: string) => Boolean(v && v.trim()))
+      .join("\n");
+    if (sum.trim()) return sum;
+  }
+  const parts: string[] = [];
+  const push = (v: any) => {
+    if (typeof v === "string" && v.trim()) parts.push(v);
+    else if (v && typeof v.text === "string" && v.text.trim()) parts.push(v.text);
+  };
+  if (typeof item.text === "string" && item.text.trim()) parts.push(item.text);
+  if (Array.isArray(item.content)) item.content.forEach(push);
+  if (Array.isArray(item.reasoningText)) item.reasoningText.forEach(push);
+  else if (typeof item.reasoningText === "string" && item.reasoningText.trim()) {
+    parts.push(item.reasoningText);
+  }
+  if (!parts.length) {
+    const fallback = extractTextFromItem(item);
+    return fallback ? fallback.trim() : "";
+  }
+  return Array.from(new Set(parts)).join("\n");
 }
 
 function isUserItem(item: TurnItem): boolean {
@@ -134,6 +170,9 @@ export const SideChatPanel: React.FC<SideChatPanelProps> = ({
   onArchive,
   onDelete,
   onOpenFile,
+  onRevealInExplorer,
+  onReadFileContents,
+  onOpenExternalUrl,
   onRespondApproval,
   onRespondApprovalError,
   initialPrompt = "",
@@ -151,8 +190,10 @@ export const SideChatPanel: React.FC<SideChatPanelProps> = ({
   const [localError, setLocalError] = useState<string | null>(null);
   const [inlineNotice, setInlineNotice] = useState<string | null>(null);
   const [floatingMenuOpen, setFloatingMenuOpen] = useState(false);
+  const [showScrollToBottom, setShowScrollToBottom] = useState(false);
 
   const scrollContainerRef = useRef<HTMLDivElement>(null);
+  const followRef = useRef(true);
   const composerRef = useRef<HTMLTextAreaElement>(null);
   const floatingMenuRef = useRef<HTMLDivElement>(null);
   const floatingTriggerRef = useRef<HTMLButtonElement>(null);
@@ -227,13 +268,48 @@ export const SideChatPanel: React.FC<SideChatPanelProps> = ({
     }
   }, [focusToken, status]);
 
-  // Auto-scroll to bottom when turns update
+  // Reset stick-to-bottom when switching to a different side-chat tab/thread
   useEffect(() => {
+    followRef.current = true;
+    setShowScrollToBottom(false);
+  }, [tab?.tabId, threadId]);
+
+  // Stick-to-bottom auto-scroll when turns update (never hijack user scroll-up)
+  useEffect(() => {
+    const el = scrollContainerRef.current;
+    if (!el) return;
+    if (followRef.current) {
+      el.scrollTop = el.scrollHeight;
+      setShowScrollToBottom(false);
+    } else {
+      const nextShow = shouldShowScrollToBottom({
+        scrollHeight: el.scrollHeight,
+        scrollTop: el.scrollTop,
+        clientHeight: el.clientHeight,
+      });
+      setShowScrollToBottom((prev) => (prev === nextShow ? prev : nextShow));
+    }
+  }, [turns, isStreaming, pendingRequests.length]);
+
+  const handleScroll = useCallback((e: React.UIEvent<HTMLDivElement>) => {
+    const el = e.currentTarget;
+    followRef.current = el.scrollHeight - el.scrollTop - el.clientHeight <= 64;
+    const nextShow = shouldShowScrollToBottom({
+      scrollHeight: el.scrollHeight,
+      scrollTop: el.scrollTop,
+      clientHeight: el.clientHeight,
+    });
+    setShowScrollToBottom((prev) => (prev === nextShow ? prev : nextShow));
+  }, []);
+
+  const handleScrollToBottom = useCallback(() => {
+    followRef.current = true;
+    setShowScrollToBottom(false);
     const el = scrollContainerRef.current;
     if (el) {
       el.scrollTop = el.scrollHeight;
     }
-  }, [turns, isStreaming, pendingRequests.length]);
+  }, []);
 
   // Close floating menu on outside click / Escape
   useEffect(() => {
@@ -359,6 +435,8 @@ export const SideChatPanel: React.FC<SideChatPanelProps> = ({
 
     const serializedText = serializeSelectedTextPrompt(trimmed, selectedTextAttachments);
     const attachmentsCopy = [...selectedTextAttachments];
+    followRef.current = true;
+    setShowScrollToBottom(false);
 
     if (onSend) {
       setInlineNotice(null);
@@ -459,14 +537,83 @@ export const SideChatPanel: React.FC<SideChatPanelProps> = ({
   };
 
   const renderTurnItem = useCallback(
-    (item: TurnItem, index: number, turnStatus?: string) => {
+    (item: TurnItem, index: number, turn: TurnData, turnIsStreaming: boolean) => {
+      const turnStatus = turn.status;
       if (isAssistantItem(item)) {
         const text = extractTextFromItem(item);
         if (!text) return null;
         return (
           <div key={item.id ?? `assistant-${index}`} className="side-chat-assistant-message">
-            <MarkdownView content={text} onOpenFile={onOpenFile} />
+            <MarkdownView
+              content={text}
+              onOpenFile={onOpenFile}
+              onRevealInExplorer={onRevealInExplorer}
+              onReadFileContents={onReadFileContents}
+              onOpenExternalUrl={onOpenExternalUrl}
+            />
           </div>
+        );
+      }
+      if (item.type === "reasoning" || item.type === "thought") {
+        const reasoningText = extractReasoningText(item);
+        const isLastItem = index === turn.items.length - 1;
+        const itemIsThinking =
+          turnIsStreaming &&
+          (item.status === "inProgress" || item.status === "running" || isLastItem);
+        if (!reasoningText.trim() && !itemIsThinking) return null;
+        const itemDurationMs =
+          typeof item.durationMs === "number" && Number.isFinite(item.durationMs)
+            ? item.durationMs
+            : typeof item.completedAt === "number" && typeof item.startedAt === "number"
+              ? Math.max(0, item.completedAt - item.startedAt)
+              : undefined;
+        return (
+          <ReasoningActivityBlock
+            key={item.id ?? `reasoning-${index}`}
+            text={reasoningText}
+            isThinking={itemIsThinking}
+            durationMs={itemDurationMs}
+            renderContent={(content) => (
+              <MarkdownView
+                content={content}
+                onOpenFile={onOpenFile}
+                onRevealInExplorer={onRevealInExplorer}
+                onReadFileContents={onReadFileContents}
+                onOpenExternalUrl={onOpenExternalUrl}
+              />
+            )}
+          />
+        );
+      }
+      if (item.type === "webSearch" || item.type === "search") {
+        return <WebSearchActivityRow key={item.id ?? `ws-${index}`} item={item} />;
+      }
+      if (item.type === "imageGeneration" || item.type === "imageView") {
+        if (item.type === "imageView" && !item.result && (item.path || item.savedPath)) {
+          const imgPath = item.path || item.savedPath || "";
+          return (
+            <button
+              key={item.id ?? `img-${index}`}
+              type="button"
+              className="image-item-activity-row"
+              onClick={() => {
+                if (imgPath) onOpenFile?.(imgPath);
+              }}
+            >
+              <span>已查看图片</span>
+              <span className="mono ellipsis" title={imgPath}>
+                {imgPath.split(/[/\\]/).pop() || ""}
+              </span>
+            </button>
+          );
+        }
+        return (
+          <GeneratedImageCard
+            key={item.id ?? `img-${index}`}
+            item={item}
+            turnStatus={turnStatus}
+            onOpenFile={(path) => onOpenFile?.(path)}
+          />
         );
       }
       if (
@@ -515,7 +662,7 @@ export const SideChatPanel: React.FC<SideChatPanelProps> = ({
       }
       return <ToolCallCards key={item.id ?? `tool-${index}`} items={[item]} />;
     },
-    [onOpenFile, workspacePath]
+    [onOpenFile, onRevealInExplorer, onReadFileContents, onOpenExternalUrl, workspacePath]
   );
 
   const renderUserBubbleWithSelections = (rawText: string, key: string) => {
@@ -658,7 +805,7 @@ export const SideChatPanel: React.FC<SideChatPanelProps> = ({
       )}
 
       {/* Main scroll area */}
-      <div className="side-chat-scroll" ref={scrollContainerRef}>
+      <div className="side-chat-scroll" ref={scrollContainerRef} onScroll={handleScroll}>
         {/* State 1: Failed */}
         {status === "failed" && !hasTurns && (
           <div className="side-chat-centered-state" data-testid="side-chat-failed-state">
@@ -752,7 +899,7 @@ export const SideChatPanel: React.FC<SideChatPanelProps> = ({
                   <ThreadActivityTimeline
                     turn={turn}
                     isStreaming={turnIsStreaming}
-                    renderItem={(item, idx) => renderTurnItem(item, idx, turn.status)}
+                    renderItem={(item, idx) => renderTurnItem(item, idx, turn, turnIsStreaming)}
                   />
                   {turn.error && (
                     <div className="side-chat-turn-error" role="alert">
@@ -779,6 +926,18 @@ export const SideChatPanel: React.FC<SideChatPanelProps> = ({
           allowAskInSideChat={false}
         />
       </div>
+
+      {/* Floating scroll-to-bottom pill above composer/approvals */}
+      {hasTurns && (
+        <div className="side-chat-scroll-to-bottom-anchor">
+          <ThreadScrollToBottomButton
+            visible={showScrollToBottom}
+            isWorking={isStreaming}
+            bottomOffsetPx={12}
+            onClick={handleScrollToBottom}
+          />
+        </div>
+      )}
 
       {/* Docked approvals specific to this side chat thread */}
       {pendingRequests.length > 0 && onRespondApproval && onRespondApprovalError && (
@@ -881,7 +1040,9 @@ export const SideChatPanel: React.FC<SideChatPanelProps> = ({
               <div className="side-chat-composer-meta">
                 {model && <span className="side-chat-model-indicator">{model}</span>}
                 {reasoningEffort && (
-                  <span className="side-chat-effort-indicator">{reasoningEffort}</span>
+                  <span className="side-chat-effort-indicator">
+                    {formatReasoningEffortLabelZh(reasoningEffort) ?? reasoningEffort}
+                  </span>
                 )}
               </div>
 

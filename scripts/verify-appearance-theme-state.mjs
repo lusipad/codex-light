@@ -9,7 +9,7 @@ vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/appearanceTheme.ts','
 });
 const source=ts.transpileModule(fs.readFileSync('src/appearancePreferences.ts','utf8'),{compilerOptions}).outputText;
 const clone=value=>JSON.parse(JSON.stringify(value));
-const css=fs.readFileSync('src/styles.css','utf8');
+const css=fs.readFileSync('src/components/MarkdownView.css','utf8');
 assert.match(css.match(/\.markdown-body \.code-block-pre \{[^}]+\}/)[0],/color: var\(--code-foreground/,'unclassified code text consumes preset foreground in light and dark themes');
 const bus=new Set(),store={},writes=[];
 let fail=()=>false,readFail=false;

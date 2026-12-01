@@ -82,7 +82,24 @@
 
 .approval-center .approval-card.approval-surface:focus-visible,
 .approval-center .approval-slot:focus-visible .approval-card.approval-surface {
-  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.24), 0 10px 28px -8px rgba(0, 0, 0, 0.48);
+  outline: 2px solid var(--accent-blue);
+  outline-offset: 1px;
+  box-shadow: 0 10px 28px -8px rgba(0, 0, 0, 0.48);
+}
+
+.approval-center .approval-refresh-btn:focus-visible,
+.approval-center .approval-expand-btn:focus-visible,
+.approval-center .approval-btn-outline:focus-visible,
+.approval-center .btn-decline:focus-visible,
+.approval-center .approval-btn-ghost:focus-visible,
+.approval-center .approval-btn-primary:focus-visible,
+.approval-center .btn-approve:focus-visible,
+.approval-center .approval-split-primary:focus-visible,
+.approval-center .approval-split-trigger:focus-visible,
+.approval-center .approval-paginator-btn:focus-visible,
+.approval-center .approval-option-btn:focus-visible {
+  outline: 2px solid var(--accent-blue);
+  outline-offset: 1px;
 }
 
 /* Header */
@@ -470,10 +487,14 @@
   transition: background-color 110ms ease;
 }
 
-.approval-center .approval-split-menu-item:hover:not(:disabled),
+.approval-center .approval-split-menu-item:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.09);
+}
+
 .approval-center .approval-split-menu-item:focus-visible {
   background: rgba(255, 255, 255, 0.09);
-  outline: none;
+  outline: 2px solid var(--accent-blue);
+  outline-offset: -2px;
 }
 
 .approval-center .approval-split-menu-item--danger {
@@ -685,6 +706,10 @@
   color: #1a1c1f;
 }
 
+[data-theme="light"] .approval-center .approval-refresh-btn:hover {
+  background: rgba(26, 28, 31, 0.06);
+}
+
 [data-theme="light"] .approval-center .approval-eyebrow {
   color: rgba(26, 28, 31, 0.56);
 }
@@ -742,6 +767,7 @@
 [data-theme="light"] .approval-center .btn-decline:hover:not(:disabled) {
   background: rgba(26, 28, 31, 0.05);
   border-color: rgba(26, 28, 31, 0.26);
+  color: #1a1c1f;
 }
 
 [data-theme="light"] .approval-center .approval-btn-ghost {

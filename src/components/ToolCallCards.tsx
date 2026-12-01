@@ -1,6 +1,7 @@
-import React from "react";
+import React, { useRef, useState } from "react";
 import { TurnItem } from "../types";
 import { SparklesIcon } from "./Icons";
+import type { ImageLightboxProps } from "./ImageLightbox";
 import {
   MultiAgentActionItem,
   SubagentActivityRow,
@@ -158,13 +159,62 @@ function OutputDetails({ label, value }: { label: string; value: unknown }) {
   );
 }
 
+function ToolOutputImage({ src, id }: { src: string; id: string }) {
+  const [lightboxOpen, setLightboxOpen] = useState(false);
+  const [LightboxComponent, setLightboxComponent] = useState<React.ComponentType<ImageLightboxProps> | null>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+
+  const openLightbox = () => {
+    setLightboxOpen(true);
+    if (!LightboxComponent) {
+      void import("./ImageLightbox")
+        .then((mod) => {
+          setLightboxComponent(() => mod.ImageLightbox);
+        })
+        .catch(() => {
+          setLightboxOpen(false);
+        });
+    }
+  };
+
+  return (
+    <>
+      <button
+        ref={triggerRef}
+        type="button"
+        className="tool-call-image-trigger"
+        aria-label="放大查看工具输出图片"
+        title="点击放大查看图片"
+        onClick={openLightbox}
+      >
+        <img className="tool-call-image" src={src} alt="工具输出图片" loading="lazy" />
+      </button>
+      {lightboxOpen && LightboxComponent && (
+        <LightboxComponent
+          id={id}
+          title="工具输出图片"
+          src={src}
+          trigger={triggerRef}
+          onClose={() => setLightboxOpen(false)}
+        />
+      )}
+    </>
+  );
+}
+
 function ToolOutputContent({ item }: { item: TurnItem }) {
   const contentItems = Array.isArray(item.contentItems) ? item.contentItems : [];
   return (
     <>
       {contentItems.map((content: any, index: number) => {
         if (content?.type === "inputImage" && content.imageUrl) {
-          return <img key={index} className="tool-call-image" src={content.imageUrl} alt="工具输出图片" loading="lazy" />;
+          return (
+            <ToolOutputImage
+              key={index}
+              id={`${item.id || "tool"}-img-${index}`}
+              src={content.imageUrl}
+            />
+          );
         }
         if (content?.type === "inputAudio" && content.audioUrl) {
           return <a key={index} href={content.audioUrl} target="_blank" rel="noreferrer">打开音频输出</a>;

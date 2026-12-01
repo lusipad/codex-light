@@ -92,6 +92,9 @@ import { flushSync } from "react-dom";
 import {
   CodexHomeIcon,
   BranchIcon,
+  DiffIcon,
+  CloseIcon,
+  ArrowUpSortIcon,
   TerminalIcon,
   BrainIcon,
   ShieldIcon,
@@ -488,6 +491,31 @@ function formatHermesDuration(seconds: number): string {
   return `${remSec}s`;
 }
 
+function formatWindowsSandboxNotice(status: string): string {
+  const trimmed = status.trim();
+  switch (trimmed.toLowerCase().replace(/[\s_-]+/g, "")) {
+    case "notconfigured":
+    case "unconfigured":
+    case "needssetup":
+    case "setuprequired":
+      return "未配置";
+    case "configuring":
+    case "installing":
+    case "pending":
+    case "inprogress":
+      return "配置中";
+    case "failed":
+    case "error":
+      return "配置失败";
+    case "unsupported":
+      return "暂不支持";
+    case "unavailable":
+      return "不可用";
+    default:
+      return trimmed || status;
+  }
+}
+
 function countDiffLines(diff: string): { additions: number; deletions: number } {
   let additions = 0;
   let deletions = 0;
@@ -732,6 +760,88 @@ const MiniPetStandaloneShell: React.FC = () => {
     />
   );
 };
+
+type ThemedDialogRequest =
+  | {
+      kind: "confirm";
+      title: string;
+      description?: string;
+      confirmLabel?: string;
+      cancelLabel?: string;
+      resolve: (confirmed: boolean) => void;
+    }
+  | {
+      kind: "prompt";
+      title: string;
+      description?: string;
+      placeholder?: string;
+      initialValue?: string;
+      confirmLabel?: string;
+      cancelLabel?: string;
+      resolve: (value: string | null) => void;
+    };
+
+function useDialogFocusTrap(
+  open: boolean,
+  dialogId: string,
+  onEscape: () => void,
+  canEscape: boolean = true,
+) {
+  const prevFocusRef = useRef<HTMLElement | null>(null);
+  const onEscapeRef = useRef(onEscape);
+  onEscapeRef.current = onEscape;
+  const canEscapeRef = useRef(canEscape);
+  canEscapeRef.current = canEscape;
+
+  useEffect(() => {
+    if (!open) return;
+    prevFocusRef.current =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const onDialogKeyDown = (event: KeyboardEvent) => {
+      if (event.isComposing || event.keyCode === 229) return;
+      const dialog = document.getElementById(dialogId);
+      if (!dialog) return;
+      const stackedDialogs = document.querySelectorAll(".settings-confirm-dialog");
+      if (stackedDialogs.length > 0 && stackedDialogs[stackedDialogs.length - 1]?.id !== dialogId) {
+        return;
+      }
+      if (event.key === "Escape") {
+        if (!canEscapeRef.current) return;
+        event.preventDefault();
+        event.stopPropagation();
+        onEscapeRef.current();
+        return;
+      }
+      if (event.key === "Tab") {
+        const focusables = Array.from(
+          dialog.querySelectorAll<HTMLElement>(
+            'button:not(:disabled), input:not(:disabled), textarea:not(:disabled), select:not(:disabled), a[href], [tabindex]:not([tabindex="-1"])',
+          ),
+        );
+        if (focusables.length === 0) return;
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        const active = document.activeElement as HTMLElement | null;
+        if (event.shiftKey) {
+          if (!active || !dialog.contains(active) || active === first) {
+            event.preventDefault();
+            last.focus();
+          }
+        } else if (!active || !dialog.contains(active) || active === last) {
+          event.preventDefault();
+          first.focus();
+        }
+      }
+    };
+    window.addEventListener("keydown", onDialogKeyDown, true);
+    return () => {
+      window.removeEventListener("keydown", onDialogKeyDown, true);
+      const prev = prevFocusRef.current;
+      prevFocusRef.current = null;
+      if (prev && prev.isConnected) prev.focus();
+    };
+  }, [open, dialogId]);
+}
 
 export const App: React.FC = () => {
   if (typeof window !== "undefined" && new URLSearchParams(window.location.search).get("utility") === "mini-pet") {
@@ -1316,6 +1426,79 @@ const AppWorkspace: React.FC = () => {
   const [windowCloseDontAskAgain, setWindowCloseDontAskAgain] = useState(false);
   const [windowCloseSubmitting, setWindowCloseSubmitting] = useState(false);
   const allowWindowCloseRef = useRef(false);
+  const [themedDialog, setThemedDialog] = useState<ThemedDialogRequest | null>(null);
+  const [themedDialogInput, setThemedDialogInput] = useState("");
+  const themedDialogRef = useRef<ThemedDialogRequest | null>(null);
+  themedDialogRef.current = themedDialog;
+  const themedDialogInputRef = useRef("");
+  themedDialogInputRef.current = themedDialogInput;
+
+  const closeThemedDialog = useCallback((confirmed: boolean) => {
+    const current = themedDialogRef.current;
+    if (!current) return;
+    themedDialogRef.current = null;
+    setThemedDialog(null);
+    if (current.kind === "confirm") {
+      current.resolve(confirmed);
+    } else {
+      current.resolve(confirmed ? themedDialogInputRef.current : null);
+    }
+  }, []);
+
+  const requestThemedConfirm = useCallback(
+    (options: {
+      title: string;
+      description?: string;
+      confirmLabel?: string;
+      cancelLabel?: string;
+    }): Promise<boolean> =>
+      new Promise<boolean>((resolve) => {
+        const previous = themedDialogRef.current;
+        if (previous) {
+          if (previous.kind === "confirm") previous.resolve(false);
+          else previous.resolve(null);
+        }
+        const next: ThemedDialogRequest = { kind: "confirm", ...options, resolve };
+        themedDialogRef.current = next;
+        setThemedDialog(next);
+      }),
+    [],
+  );
+
+  const requestThemedPrompt = useCallback(
+    (options: {
+      title: string;
+      description?: string;
+      placeholder?: string;
+      initialValue?: string;
+      confirmLabel?: string;
+      cancelLabel?: string;
+    }): Promise<string | null> =>
+      new Promise<string | null>((resolve) => {
+        const previous = themedDialogRef.current;
+        if (previous) {
+          if (previous.kind === "confirm") previous.resolve(false);
+          else previous.resolve(null);
+        }
+        const initial = options.initialValue ?? "";
+        themedDialogInputRef.current = initial;
+        setThemedDialogInput(initial);
+        const next: ThemedDialogRequest = { kind: "prompt", ...options, resolve };
+        themedDialogRef.current = next;
+        setThemedDialog(next);
+      }),
+    [],
+  );
+
+  useEffect(() => {
+    return () => {
+      const current = themedDialogRef.current;
+      if (!current) return;
+      themedDialogRef.current = null;
+      if (current.kind === "confirm") current.resolve(false);
+      else current.resolve(null);
+    };
+  }, []);
   const [defaultWorkspaceFullView, setDefaultWorkspaceFullView] = useState(false);
   const [defaultWorkspaceFullViewReady, setDefaultWorkspaceFullViewReady] = useState(false);
   const [defaultWorkspaceFullViewSaving, setDefaultWorkspaceFullViewSaving] = useState(true);
@@ -3799,7 +3982,12 @@ const AppWorkspace: React.FC = () => {
         (t) => t.tabId === tabId
       );
       if (!tab?.threadId) return;
-      const input = window.prompt("重命名侧边聊天", tab.title);
+      const input = await requestThemedPrompt({
+        title: "重命名侧边聊天",
+        initialValue: tab.title,
+        placeholder: "输入新的侧边聊天名称",
+        confirmLabel: "保存",
+      });
       const nextName = input?.trim();
       if (!nextName || nextName === tab.title) return;
       try {
@@ -3827,7 +4015,7 @@ const AppWorkspace: React.FC = () => {
         showAppToast(`重命名侧边聊天失败：${err?.message || String(err)}`, "error");
       }
     },
-    [showAppToast]
+    [showAppToast, requestThemedPrompt]
   );
 
   const handleOpenSummarySideChatItem = useCallback(
@@ -4024,7 +4212,11 @@ const AppWorkspace: React.FC = () => {
         (t) => t.tabId === tabId
       );
       if (!tab?.threadId) return;
-      const confirmed = window.confirm("确定要永久删除此侧边聊天吗？删除后无法恢复。");
+      const confirmed = await requestThemedConfirm({
+        title: "删除侧边聊天",
+        description: "确定要永久删除此侧边聊天吗？删除后无法恢复。",
+        confirmLabel: "永久删除",
+      });
       if (!confirmed) return;
       try {
         await callAppServer("thread/delete", { threadId: tab.threadId });
@@ -4038,7 +4230,7 @@ const AppWorkspace: React.FC = () => {
         showAppToast(`删除侧边聊天失败：${err?.message || String(err)}`, "error");
       }
     },
-    [showAppToast]
+    [showAppToast, requestThemedConfirm]
   );
 
   const cleanupParentSideChats = useCallback((parentId: string) => {
@@ -5125,7 +5317,7 @@ const AppWorkspace: React.FC = () => {
         allowWindowCloseRef.current = true;
         try {
           const { getCurrentWindow } = await import("@tauri-apps/api/window");
-          await getCurrentWindow().close();
+          await getCurrentWindow().destroy();
         } catch (error) {
           allowWindowCloseRef.current = false;
           showAppToast(`无法关闭窗口：${String(error)}`, "error");
@@ -5174,8 +5366,11 @@ const AppWorkspace: React.FC = () => {
         if (isTauriRuntime()) {
           allowWindowCloseRef.current = true;
           void import("@tauri-apps/api/window")
-            .then(({ getCurrentWindow }) => getCurrentWindow().close())
-            .catch(() => { allowWindowCloseRef.current = false; });
+            .then(({ getCurrentWindow }) => getCurrentWindow().destroy())
+            .catch((error) => {
+              allowWindowCloseRef.current = false;
+              showAppToast(`无法关闭窗口：${String(error)}`, "error");
+            });
         }
         return;
       }
@@ -5184,52 +5379,32 @@ const AppWorkspace: React.FC = () => {
     };
     window.addEventListener("keydown", onWindowCloseShortcut);
     return () => window.removeEventListener("keydown", onWindowCloseShortcut);
-  }, [isQuickChatWindow, keyboardState.capturing]);
+  }, [isQuickChatWindow, keyboardState.capturing, showAppToast]);
 
-  const windowClosePrevFocusRef = useRef<HTMLElement | null>(null);
-  const windowCloseSubmittingRef = useRef(windowCloseSubmitting);
-  windowCloseSubmittingRef.current = windowCloseSubmitting;
-  useEffect(() => {
-    if (!windowCloseConfirmOpen) return;
-    windowClosePrevFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    const onDialogKeyDown = (event: KeyboardEvent) => {
-      if (event.isComposing || event.keyCode === 229) return;
-      if (event.key === "Escape") {
-        if (windowCloseSubmittingRef.current) return;
-        event.preventDefault();
-        event.stopPropagation();
-        setWindowCloseConfirmOpen(false);
-        return;
-      }
-      if (event.key === "Tab") {
-        const dialog = document.getElementById("window-close-confirm-dialog");
-        if (!dialog) return;
-        const focusables = Array.from(
-          dialog.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), [tabindex]:not([tabindex="-1"])'),
-        );
-        if (focusables.length === 0) return;
-        const first = focusables[0];
-        const last = focusables[focusables.length - 1];
-        const active = document.activeElement as HTMLElement | null;
-        if (event.shiftKey) {
-          if (!active || !dialog.contains(active) || active === first) {
-            event.preventDefault();
-            last.focus();
-          }
-        } else if (!active || !dialog.contains(active) || active === last) {
-          event.preventDefault();
-          first.focus();
-        }
-      }
-    };
-    window.addEventListener("keydown", onDialogKeyDown, true);
-    return () => {
-      window.removeEventListener("keydown", onDialogKeyDown, true);
-      const prev = windowClosePrevFocusRef.current;
-      windowClosePrevFocusRef.current = null;
-      if (prev && prev.isConnected) prev.focus();
-    };
-  }, [windowCloseConfirmOpen]);
+  useDialogFocusTrap(
+    windowCloseConfirmOpen && !isQuickChatWindow,
+    "window-close-confirm-dialog",
+    () => setWindowCloseConfirmOpen(false),
+    !windowCloseSubmitting,
+  );
+  useDialogFocusTrap(
+    Boolean(revertConfirmTurnId) && !isQuickChatWindow,
+    "revert-turn-confirm-dialog",
+    () => setRevertConfirmTurnId(null),
+    !revertSubmitting,
+  );
+  useDialogFocusTrap(
+    Boolean(fullAccessConfirmScope) && !isQuickChatWindow,
+    "full-access-confirm-dialog",
+    () => setFullAccessConfirmScope(null),
+    true,
+  );
+  useDialogFocusTrap(
+    Boolean(themedDialog),
+    "app-themed-dialog",
+    () => closeThemedDialog(false),
+    true,
+  );
 
   useEffect(() => {
     let cancelled = false;
@@ -5764,12 +5939,22 @@ const AppWorkspace: React.FC = () => {
               const field = isSummary ? "summary" : "content";
               const parts = Array.isArray(item[field]) ? [...item[field]] : [];
               parts[index] = (parts[index] || "") + delta;
-              return { ...item, type: "reasoning", [field]: parts };
+              return {
+                ...item,
+                type: "reasoning",
+                startedAt: typeof item.startedAt === "number" ? item.startedAt : Date.now(),
+                status: item.status ?? "inProgress",
+                [field]: parts,
+              };
             }));
           } else {
             const delta = params?.delta || params?.text || "";
             setTurns((prev) => mergeTimelineItem(prev, eventTurnId, params?.itemId, (item) => ({
-              ...item, type: "reasoning", text: (item.text || "") + delta,
+              ...item,
+              type: "reasoning",
+              startedAt: typeof item.startedAt === "number" ? item.startedAt : Date.now(),
+              status: item.status ?? "inProgress",
+              text: (item.text || "") + delta,
             })));
           }
         } else if (method === NOTIFICATION.ITEM_COMMAND_OUTPUT_DELTA) {
@@ -5876,6 +6061,24 @@ const AppWorkspace: React.FC = () => {
               }
               if (existing.reasoningText && !item.reasoningText) {
                 merged.reasoningText = existing.reasoningText;
+              }
+              if (method === "item/started") {
+                if (typeof merged.startedAt !== "number") {
+                  merged.startedAt = typeof existing.startedAt === "number" ? existing.startedAt : Date.now();
+                }
+                if (!merged.status) {
+                  merged.status = "inProgress";
+                }
+              } else if (method === "item/completed") {
+                if (!item.status) {
+                  merged.status = "completed";
+                }
+                if (typeof merged.durationMs !== "number" || !Number.isFinite(merged.durationMs)) {
+                  const startedAt = typeof merged.startedAt === "number" ? merged.startedAt : existing.startedAt;
+                  if (typeof startedAt === "number" && Number.isFinite(startedAt)) {
+                    merged.durationMs = Math.max(0, Date.now() - startedAt);
+                  }
+                }
               }
             }
             return merged;
@@ -6492,6 +6695,14 @@ const AppWorkspace: React.FC = () => {
       prependScrollRef.current = null;
     } else if (followTimelineRef.current) {
       pane.scrollTop = pane.scrollHeight;
+      setShowScrollToBottom((prev) => (prev ? false : prev));
+    } else {
+      const nextShow = shouldShowScrollToBottom({
+        scrollHeight: pane.scrollHeight,
+        scrollTop: pane.scrollTop,
+        clientHeight: pane.clientHeight,
+      });
+      setShowScrollToBottom((prev) => (prev === nextShow ? prev : nextShow));
     }
   }, [turns, isStreaming]);
 
@@ -6717,6 +6928,13 @@ const AppWorkspace: React.FC = () => {
   const [appshotTargetsLoading, setAppshotTargetsLoading] = useState(false);
   const [appshotTargetsError, setAppshotTargetsError] = useState<string | null>(null);
   const [appshotCapturingKey, setAppshotCapturingKey] = useState<string | null>(null);
+
+  useDialogFocusTrap(
+    appshotPickerOpen && !isQuickChatWindow,
+    "appshots-target-picker-dialog",
+    () => setAppshotPickerOpen(false),
+    !appshotCapturingKey,
+  );
 
   const refreshAppshotTargets = useCallback(async () => {
     if (!isTauriRuntime()) {
@@ -9596,9 +9814,11 @@ const AppWorkspace: React.FC = () => {
   const handleDeleteThread = useCallback(
     async (thread: ThreadSummary, e: React.MouseEvent) => {
       e.stopPropagation();
-      const confirmDelete = window.confirm(
-        `${SIDE_CHAT_COPY.deleteParentDialogTitle}\n\n"${thread.name || thread.preview || thread.id}"\n${SIDE_CHAT_COPY.deleteParentDialogDescription}`
-      );
+      const confirmDelete = await requestThemedConfirm({
+        title: SIDE_CHAT_COPY.deleteParentDialogTitle,
+        description: `“${thread.name || thread.preview || thread.id}”\n${SIDE_CHAT_COPY.deleteParentDialogDescription}`,
+        confirmLabel: "删除聊天",
+      });
       if (!confirmDelete) return;
       try {
         const cascade = await deleteThreadWithAttachedSideChats(thread.id);
@@ -9623,7 +9843,7 @@ const AppWorkspace: React.FC = () => {
         showAppToast("删除失败: " + String(err), "error");
       }
     },
-    [activeThreadId, startNewThread, showAppToast, cleanupParentSideChats]
+    [activeThreadId, startNewThread, showAppToast, cleanupParentSideChats, requestThemedConfirm]
   );
 
   const handleRevealPath = useCallback(
@@ -9672,8 +9892,22 @@ const AppWorkspace: React.FC = () => {
         setShowGitMenu(false);
       }
     };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.isComposing || event.keyCode === 229) return;
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        setShowGitMenu(false);
+        const trigger = document.querySelector<HTMLElement>(".main-top-navbar .project-branch-pill.clickable");
+        if (trigger && trigger.isConnected) trigger.focus();
+      }
+    };
     document.addEventListener("mousedown", handleOutside);
-    return () => document.removeEventListener("mousedown", handleOutside);
+    window.addEventListener("keydown", handleKeyDown, true);
+    return () => {
+      document.removeEventListener("mousedown", handleOutside);
+      window.removeEventListener("keydown", handleKeyDown, true);
+    };
   }, [showGitMenu]);
 
   const workbenchWorkspaceRoots = useMemo(() => {
@@ -9804,8 +10038,14 @@ const AppWorkspace: React.FC = () => {
     "copy-conversation-markdown": () => { if (!activeThreadId) return false; void handleThreadMenuAction("copy_markdown"); },
     "git-create-branch": () => {
       if (!activeWorkspace?.path || gitContextCwd !== activeWorkspace.path || !gitStatus?.branch) return false;
-      const name = window.prompt("请输入新分支名称:");
-      if (name?.trim()) void handleCreateBranch(name.trim());
+      void requestThemedPrompt({
+        title: "新建分支",
+        description: "输入新分支名称并立即创建检出。",
+        placeholder: "例如：feat/my-branch",
+        confirmLabel: "创建分支",
+      }).then((name) => {
+        if (name?.trim()) void handleCreateBranch(name.trim());
+      });
     },
     ...Object.fromEntries(Array.from({ length: 6 }, (_, index) => [`recent-thread-${index + 1}`, () => {
       const target = threadsRef.current[index];
@@ -10029,8 +10269,12 @@ const AppWorkspace: React.FC = () => {
       return;
     }
     if (command === "quit") {
-      const { getCurrentWindow } = await import("@tauri-apps/api/window");
-      await getCurrentWindow().close();
+      try {
+        const { getCurrentWindow } = await import("@tauri-apps/api/window");
+        await getCurrentWindow().close();
+      } catch (error) {
+        showAppToast(`无法关闭窗口：${String(error)}`, "error");
+      }
       return;
     }
     if (command === "edit-unavailable") {
@@ -10041,7 +10285,14 @@ const AppWorkspace: React.FC = () => {
       showAppToast("窗口控制仅在桌面应用中可用", "info");
       return;
     }
-    showAppToast(`暂未实现命令：${command}`, "info");
+    if (command === "window-command-error") {
+      showAppToast("窗口控制操作失败，请稍后重试", "error");
+      return;
+    }
+    if (typeof console !== "undefined") {
+      console.warn("[App] unsupported command:", command);
+    }
+    showAppToast("暂不支持此操作", "info");
   }, [applyZoom, cycleTheme, handlePickNewFolder, showAppToast, projectMoveConfirmation, runShortcutAction,
     canShowBottomPanelLauncher, bottomPanelLauncherVisible, saveBottomPanelLauncher]);
   const appCommandRef = useRef(handleAppCommand);
@@ -10272,14 +10523,18 @@ const AppWorkspace: React.FC = () => {
     return await copyThreadText(code, "✓ 已复制最后一个代码块");
   }, [copyThreadText, showAppToast]);
 
-  const handleClearCurrentThread = useCallback(() => {
+  const handleClearCurrentThread = useCallback(async () => {
     if (turns.length === 0) return;
-    const ok = window.confirm("确定要清空当前会话的消息内容并重置为新对话吗？");
+    const ok = await requestThemedConfirm({
+      title: "清空当前会话",
+      description: "确定要清空当前会话的消息内容并重置为新对话吗？",
+      confirmLabel: "清空并重置",
+    });
     if (!ok) return;
     setShowExportPopover(false);
     startNewThread();
     showAppToast("✓ 已重置并开启全新会话", "info");
-  }, [turns.length, startNewThread, showAppToast]);
+  }, [turns.length, startNewThread, showAppToast, requestThemedConfirm]);
 
   const handleClearWorkspace = useCallback(() => {
     void startNewThread(undefined, undefined, true);
@@ -10472,9 +10727,11 @@ const AppWorkspace: React.FC = () => {
           }
         },
         confirmDeleteThread: () =>
-          window.confirm(
-            `${SIDE_CHAT_COPY.deleteParentDialogTitle}\n\n"${activeThreadObj?.name || activeThreadObj?.preview || activeThreadId || ""}"\n${SIDE_CHAT_COPY.deleteParentDialogDescription}`,
-          ),
+          requestThemedConfirm({
+            title: SIDE_CHAT_COPY.deleteParentDialogTitle,
+            description: `“${activeThreadObj?.name || activeThreadObj?.preview || activeThreadId || ""}”\n${SIDE_CHAT_COPY.deleteParentDialogDescription}`,
+            confirmLabel: "删除聊天",
+          }),
         deleteThread: async (threadId) => {
           const cascade = await deleteThreadWithAttachedSideChats(threadId);
           if (!cascade.deletedParent) {
@@ -10541,6 +10798,7 @@ const AppWorkspace: React.FC = () => {
     homeCloud.active,
     activeRoute,
     cleanupParentSideChats,
+    requestThemedConfirm,
   ]);
 
   const unreadInboxCount = useMemo(
@@ -11947,7 +12205,7 @@ const AppWorkspace: React.FC = () => {
             }
           }}
         >
-          <div className="top-nav-left">
+          <div className="top-nav-left" style={{ minWidth: 0, flex: "1 1 auto" }}>
             {activeRoute === "chatgpt-thread" ? <span className="thread-header-title">{visibleChatConversation?.title ?? "新聊天"}</span> : activeRoute === "thread" && activeThreadId ? (
               <>
                 {editingThreadTitle ? (
@@ -12013,6 +12271,7 @@ const AppWorkspace: React.FC = () => {
                   className="project-branch-pill clickable"
                   role="button"
                   tabIndex={0}
+                  aria-haspopup="menu"
                   aria-expanded={showGitMenu}
                   onClick={() => setShowGitMenu((v) => !v)}
                   onKeyDown={(e) => {
@@ -12021,31 +12280,38 @@ const AppWorkspace: React.FC = () => {
                       setShowGitMenu((v) => !v);
                     }
                   }}
-                  title="点击展开 Git 快捷操作菜单"
-                  style={{ position: "relative" }}
+                  title={`当前分支：${gitStatus.branch}（点击展开 Git 快捷操作菜单）`}
+                  style={{ position: "relative", maxWidth: 140, minWidth: 0, flexShrink: 1 }}
                 >
                   <BranchIcon size={13} />
-                  <span>{gitStatus.branch} ⌄</span>
+                  <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", minWidth: 0 }}>{gitStatus.branch}</span>
+                  {typeof ChevronDownIcon === "function" ? <ChevronDownIcon size={12} /> : null}
 
                   {showGitMenu && (
                     <div
                       className="git-actions-menu"
+                      role="menu"
+                      aria-label="Git 快捷操作"
                       onClick={(e) => e.stopPropagation()}
                     >
                       <button
                         type="button"
+                        role="menuitem"
                         className="git-menu-item"
                         onClick={() => {
                           setShowRightDrawer(true);
                           setShowGitMenu(false);
                         }}
                       >
-                        <span>📝 查看变更与提交 (Commit)</span>
+                        <DiffIcon size={14} />
+                        <span>提交更改</span>
                       </button>
                       <button
                         type="button"
+                        role="menuitem"
                         className="git-menu-item"
                         onClick={async () => {
+                          setShowGitMenu(false);
                           try {
                             if (!gitPreferencesState.ready) throw Error("Git 设置尚未读取，请先打开设置重新读取。");
                             await tauriInvoke("git_push_changes", {
@@ -12057,23 +12323,31 @@ const AppWorkspace: React.FC = () => {
                           } catch (e) {
                             showAppToast(`推送失败: ${String(e)}`, "error");
                           }
-                          setShowGitMenu(false);
                         }}
                       >
-                        <span>推送更改 (git push ↑)</span>
+                        <ArrowUpSortIcon size={14} />
+                        <span>推送到远程</span>
                       </button>
                       <button
                         type="button"
+                        role="menuitem"
                         className="git-menu-item"
                         onClick={() => {
-                          const bName = prompt("请输入新分支名称:");
-                          if (bName?.trim()) {
-                            handleCreateBranch(bName.trim());
-                          }
                           setShowGitMenu(false);
+                          void requestThemedPrompt({
+                            title: "新建分支",
+                            description: "输入新分支名称并立即创建检出。",
+                            placeholder: "例如：feat/my-branch",
+                            confirmLabel: "创建分支",
+                          }).then((bName) => {
+                            if (bName?.trim()) {
+                              void handleCreateBranch(bName.trim());
+                            }
+                          });
                         }}
                       >
-                        <span>🌿 创建并检出新分支</span>
+                        <BranchIcon size={14} />
+                        <span>新建分支…</span>
                       </button>
                     </div>
                   )}
@@ -12085,10 +12359,13 @@ const AppWorkspace: React.FC = () => {
                     style={{
                       color: "var(--accent-blue)",
                       background: "rgba(58,131,247,0.12)",
+                      maxWidth: 120,
+                      minWidth: 0,
+                      flexShrink: 1,
                     }}
                   >
                     <WorktreeIcon size={13} />
-                    <span>工作树隔离</span>
+                    <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", minWidth: 0 }}>工作树隔离</span>
                   </div>
                 )}
               </>
@@ -12106,7 +12383,7 @@ const AppWorkspace: React.FC = () => {
           </div>
 
           {/* Top Right Panel Toggle Icons & Summary / Thread Actions (Official 26.1120) */}
-          {!isCloudChatRoute && activeRoute !== "chatgpt-thread" && <div className="top-nav-right">
+          {!isCloudChatRoute && activeRoute !== "chatgpt-thread" && <div className="top-nav-right" style={{ flexShrink: 0 }}>
             <ThreadHeaderToolbar
               route={activeRoute}
               activeThreadId={activeThreadId}
@@ -12196,7 +12473,10 @@ const AppWorkspace: React.FC = () => {
         {pinnedSummaryVisible && activeRoute === "thread" && (
           <div className="pinned-summary-banner">
             <div className="pinned-summary-left">
-              <span className="pinned-summary-title">📌 置顶摘要：</span>
+              <span className="pinned-summary-title" style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                <PinIcon size={14} />
+                <span>置顶摘要：</span>
+              </span>
               <span className="pinned-summary-text">
                 {activeThreadObj?.name || activeThreadObj?.preview || "当前正在进行的代码构建与协作任务"}
               </span>
@@ -12218,8 +12498,9 @@ const AppWorkspace: React.FC = () => {
                 style={{ width: 22, height: 22 }}
                 onClick={() => setPinnedSummaryVisible(false)}
                 title="隐藏置顶摘要条"
+                aria-label="隐藏置顶摘要条"
               >
-                ✕
+                <CloseIcon size={14} />
               </button>
             </div>
           </div>
@@ -12230,8 +12511,8 @@ const AppWorkspace: React.FC = () => {
           <div className={`sandbox-notice-banner ${activeRoute === "home" && !activeThreadId && turns.length === 0 ? "home-compact-pill" : ""}`}>
             <span className="sandbox-notice-text">
               {activeRoute === "home" && !activeThreadId && turns.length === 0
-                ? `Windows 沙箱未就绪（${sandboxNotice}）`
-                : `⚠️ Windows 沙箱未就绪（${sandboxNotice}）：Codex 命令将在降级模式下执行。`}
+                ? `Windows 沙箱未就绪（${formatWindowsSandboxNotice(sandboxNotice)}）`
+                : `Windows 沙箱未就绪（${formatWindowsSandboxNotice(sandboxNotice)}）：Codex 命令将在降级模式下执行。`}
             </span>
             <button
               type="button"
@@ -12398,10 +12679,15 @@ const AppWorkspace: React.FC = () => {
             onNavigateScheduled={() => setActiveRoute("scheduled")}
             onMarkAllRead={markAllInboxRead}
             onClearAll={() => {
-              if (window.confirm("确定要清空收件箱中的全部通知吗？")) {
+              void requestThemedConfirm({
+                title: "清空收件箱",
+                description: "确定要清空收件箱中的全部通知吗？",
+                confirmLabel: "全部清空",
+              }).then((confirmed) => {
+                if (!confirmed) return;
                 if (!inboxHydrated) inboxHydrationChangesRef.current.cleared = true;
                 setInboxItems([]);
-              }
+              });
             }}
             onDeleteItem={(id, e) => {
               e.stopPropagation();
@@ -12957,9 +13243,6 @@ const AppWorkspace: React.FC = () => {
                   const userItems = turn.items.filter(
                     (i) => i.type === "userMessage" || i.type === "user"
                   );
-                  const thoughts = turn.items.filter(
-                    (i) => i.type === "reasoning" || i.type === "thought"
-                  );
 
                   const knownNonMessageTypes = new Set([
                     "userMessage",
@@ -13003,11 +13286,38 @@ const AppWorkspace: React.FC = () => {
                   );
                   const planItems = turn.items.filter((i) => i.type === "plan");
 
-                  const isCurrentlyThinking =
-                    isStreaming &&
-                    turn.status === "running" &&
-                    thoughts.length > 0 &&
-                    messages.length === 0;
+                  let lastSubstantiveItemIdx = -1;
+                  for (let idx = turn.items.length - 1; idx >= 0; idx--) {
+                    const t = turn.items[idx]?.type;
+                    if (
+                      t !== "userMessage" &&
+                      t !== "user" &&
+                      t !== "patchAutoReviewDenial" &&
+                      t !== "hookPrompt" &&
+                      t !== "modelRerouted"
+                    ) {
+                      lastSubstantiveItemIdx = idx;
+                      break;
+                    }
+                  }
+                  const activeThinkingItemIdx = (() => {
+                    if (!isStreaming || turn.status !== "running" || lastSubstantiveItemIdx < 0) {
+                      return -1;
+                    }
+                    const tail = turn.items[lastSubstantiveItemIdx];
+                    if (tail.type !== "reasoning" && tail.type !== "thought") return -1;
+                    if (
+                      tail.status === "completed" ||
+                      tail.status === "failed" ||
+                      tail.status === "interrupted" ||
+                      tail.status === "cancelled" ||
+                      tail.status === "aborted" ||
+                      tail.status === "declined"
+                    ) {
+                      return -1;
+                    }
+                    return lastSubstantiveItemIdx;
+                  })();
 
                   const turnHookStats = computeTurnHookStats(turn.hookRuns);
                   const deferPlansAfterFooter =
@@ -13120,13 +13430,20 @@ const AppWorkspace: React.FC = () => {
                       );
                   const renderThought = (item: TurnItem, itemIdx: number) => {
                     const reasoningText = extractReasoningText(item);
-                    if (!reasoningText.trim() && !isCurrentlyThinking) return null;
+                    const itemIsThinking = itemIdx === activeThinkingItemIdx;
+                    if (!reasoningText.trim() && !itemIsThinking) return null;
+                    const itemDurationMs =
+                      typeof item.durationMs === "number" && Number.isFinite(item.durationMs)
+                        ? item.durationMs
+                        : typeof item.completedAt === "number" && typeof item.startedAt === "number"
+                          ? Math.max(0, item.completedAt - item.startedAt)
+                          : turnDurationMs;
                     return (
                       <ReasoningActivityBlock
                         key={item.id || itemIdx}
                         text={reasoningText}
-                        isThinking={isCurrentlyThinking}
-                        durationMs={turnDurationMs}
+                        isThinking={itemIsThinking}
+                        durationMs={itemDurationMs}
                         renderContent={(content) => (
                           <MarkdownView
                             content={content}
@@ -13467,6 +13784,9 @@ const AppWorkspace: React.FC = () => {
           void handleRespondServerRequestError(id, message, generation);
         }}
         onOpenSideChatFile={openPreviewFile}
+        onRevealInExplorer={handleRevealFileInExplorer}
+        onReadFileContents={handleReadFileContents}
+        onOpenExternalUrl={handleOpenExternalUrl}
         subagents={derivedSubagentRows}
         subagentRecords={childThreadsStore}
         subagentLookup={subagentLookup}
@@ -14030,6 +14350,91 @@ const AppWorkspace: React.FC = () => {
                 onClick={() => setAppshotPickerOpen(false)}
               >
                 取消
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {themedDialog && (
+        <div
+          className="settings-confirm-backdrop"
+          role="presentation"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) {
+              closeThemedDialog(false);
+            }
+          }}
+        >
+          <div
+            id="app-themed-dialog"
+            className="settings-confirm-dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="app-themed-dialog-title"
+            aria-describedby={themedDialog.description ? "app-themed-dialog-desc" : undefined}
+          >
+            <h4 id="app-themed-dialog-title">{themedDialog.title}</h4>
+            {themedDialog.description && (
+              <p
+                id="app-themed-dialog-desc"
+                style={{
+                  margin: "6px 0 12px",
+                  fontSize: 13,
+                  lineHeight: 1.5,
+                  color: "var(--text-secondary)",
+                  whiteSpace: "pre-line",
+                }}
+              >
+                {themedDialog.description}
+              </p>
+            )}
+            {themedDialog.kind === "prompt" && (
+              <input
+                id="app-themed-dialog-input"
+                type="text"
+                value={themedDialogInput}
+                placeholder={themedDialog.placeholder}
+                autoFocus
+                onFocus={(event) => {
+                  if (themedDialog.initialValue) event.currentTarget.select();
+                }}
+                onChange={(event) => setThemedDialogInput(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+                  if (event.key === "Enter") {
+                    event.preventDefault();
+                    if (themedDialogInput.trim()) closeThemedDialog(true);
+                  }
+                }}
+                style={{
+                  width: "100%",
+                  boxSizing: "border-box",
+                  padding: "8px 10px",
+                  marginTop: themedDialog.description ? 2 : 10,
+                  borderRadius: 8,
+                  border: "1px solid var(--border-default)",
+                  background: "var(--bg-input)",
+                  color: "var(--text-primary)",
+                  fontSize: 13,
+                }}
+              />
+            )}
+            <div className="settings-confirm-actions">
+              <button
+                type="button"
+                className="settings-confirm-cancel"
+                autoFocus={themedDialog.kind === "confirm"}
+                onClick={() => closeThemedDialog(false)}
+              >
+                {themedDialog.cancelLabel ?? "取消"}
+              </button>
+              <button
+                type="button"
+                className="settings-confirm-submit"
+                disabled={themedDialog.kind === "prompt" && !themedDialogInput.trim()}
+                onClick={() => closeThemedDialog(true)}
+              >
+                {themedDialog.confirmLabel ?? "确认"}
               </button>
             </div>
           </div>

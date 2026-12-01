@@ -27,8 +27,6 @@
   background: var(--inbox-surface);
   color: var(--text-primary);
   scrollbar-gutter: stable;
-  scrollbar-width: thin;
-  scrollbar-color: var(--inbox-scrollbar) transparent;
 }
 
 [data-theme="light"] .inbox-activity-view {

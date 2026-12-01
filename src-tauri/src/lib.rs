@@ -3201,6 +3201,7 @@ pub fn run() {
                         window.app_handle().state::<computer_use::ComputerUseState>().emergency_stop();
                         window.app_handle().state::<voice::VoiceState>().destroy_voice_recording();
                         pets::destroy_mini_pet_window(window.app_handle());
+                        quick_chat::destroy_quick_chat_window(window.app_handle());
                         builtin_browser::destroy_all_browser_tabs(window.app_handle());
                     }
                     _ => (),
@@ -3552,6 +3553,7 @@ pub fn run() {
                     eprintln!("Cannot stop Appshots on exit: {error}");
                 }
                 app.state::<AppState>().chatgpt_service.invalidate();
+                app.state::<AppState>().app_server.shutdown_best_effort();
             }
         });
 }

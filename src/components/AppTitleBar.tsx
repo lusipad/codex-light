@@ -30,7 +30,7 @@ const MENU_SECTIONS: Array<{ id: string; label: string; entries: MenuEntry[] }> 
     label: "文件",
     entries: [
       { type: "item", id: "new-chat", label: "新聊天", shortcut: "Ctrl+N" },
-      { type: "item", id: "new-standalone-chat", label: "新建无项目聊天", shortcut: "Ctrl+Alt+O" },
+      { type: "item", id: "new-standalone-chat", label: "新建独立聊天", shortcut: "Ctrl+Alt+O" },
       { type: "item", id: "open-workspace", label: "打开文件夹…", shortcut: "Ctrl+O" },
       { type: "separator" },
       { type: "item", id: "settings", label: "设置…", shortcut: "Ctrl+," },
@@ -56,13 +56,13 @@ const MENU_SECTIONS: Array<{ id: string; label: string; entries: MenuEntry[] }> 
     id: "view",
     label: "视图",
     entries: [
-      { type: "item", id: "toggle-sidebar", label: "切换侧边栏", shortcut: "Ctrl+B" },
+      { type: "item", id: "toggle-sidebar", label: "显示/隐藏侧边栏", shortcut: "Ctrl+B" },
       { type: "item", id: "toggle-terminal", label: "打开终端", shortcut: "Ctrl+`" },
       { type: "item", id: "toggle-bottom-panel", label: "显示/隐藏底部面板", shortcut: "Ctrl+J" },
-      { type: "item", id: "toggle-changes", label: "切换变更面板", shortcut: "Ctrl+Alt+B" },
+      { type: "item", id: "toggle-changes", label: "显示/隐藏“变更”面板", shortcut: "Ctrl+Alt+B" },
       { type: "separator" },
-      { type: "item", id: "command-palette", label: "命令面板", shortcut: "Ctrl+K" },
-      { type: "item", id: "file-search", label: "搜索文件", shortcut: "Ctrl+P" },
+      { type: "item", id: "command-palette", label: "打开命令菜单", shortcut: "Ctrl+K" },
+      { type: "item", id: "file-search", label: "搜索文件…", shortcut: "Ctrl+P" },
       { type: "separator" },
       { type: "item", id: "reload", label: "重新加载", shortcut: "Ctrl+R" },
       { type: "item", id: "zoom-in", label: "放大", shortcut: "Ctrl++" },
@@ -307,11 +307,16 @@ export const AppTitleBar: React.FC<AppTitleBarProps> = ({
       onCommand("window-unavailable");
       return;
     }
-    const { getCurrentWindow } = await import("@tauri-apps/api/window");
-    const appWindow = getCurrentWindow();
-    if (command === "minimize") await appWindow.minimize();
-    else if (command === "maximize") await appWindow.toggleMaximize();
-    else await appWindow.close();
+    try {
+      const { getCurrentWindow } = await import("@tauri-apps/api/window");
+      const appWindow = getCurrentWindow();
+      if (command === "minimize") await appWindow.minimize();
+      else if (command === "maximize") await appWindow.toggleMaximize();
+      else await appWindow.close();
+    } catch (error) {
+      console.error(`[AppTitleBar] window command "${command}" failed:`, error);
+      onCommand("window-command-error");
+    }
   };
 
   return (
@@ -331,7 +336,8 @@ export const AppTitleBar: React.FC<AppTitleBarProps> = ({
               className="app-titlebar-icon app-titlebar-sidebar-toggle"
               onClick={onToggleSidebar}
               aria-label={sidebarCollapsed ? "展开侧边栏" : "隐藏侧边栏"}
-              title={sidebarCollapsed ? "展开侧边栏 (Ctrl+B)" : "隐藏侧边栏 (Ctrl+B)"}
+              data-tooltip={sidebarCollapsed ? "展开侧边栏" : "隐藏侧边栏"}
+              data-tooltip-shortcut="Ctrl+B"
             >
               <SidebarLeftIcon size={16} />
             </button>
@@ -447,7 +453,7 @@ export const AppTitleBar: React.FC<AppTitleBarProps> = ({
             onClick={onBack}
             disabled={!canGoBack}
             aria-label="返回"
-            title="返回"
+            data-tooltip="返回"
           >
             <ArrowLeftIcon size={15} />
           </button>
@@ -457,7 +463,7 @@ export const AppTitleBar: React.FC<AppTitleBarProps> = ({
             onClick={onForward}
             disabled={!canGoForward}
             aria-label="前进"
-            title="前进"
+            data-tooltip="前进"
           >
             <ArrowRightIcon size={15} />
           </button>
@@ -476,7 +482,8 @@ export const AppTitleBar: React.FC<AppTitleBarProps> = ({
           }}
           aria-label="显示标签页"
           aria-pressed={tabsVisible}
-          title="显示标签页 (Ctrl+Alt+B)"
+          data-tooltip="显示标签页"
+          data-tooltip-shortcut="Ctrl+Alt+B"
         >
           <RightPanelIcon size={16} />
         </button>

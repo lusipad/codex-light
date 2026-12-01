@@ -103,7 +103,7 @@ fn resize_preserving_bottom_right(window: &WebviewWindow, width: f64, height: f6
     Ok(())
 }
 
-fn main_window_additional_browser_args(windows: &[tauri::utils::config::WindowConfig]) -> Option<&str> {
+pub(crate) fn main_window_additional_browser_args(windows: &[tauri::utils::config::WindowConfig]) -> Option<&str> {
     windows
         .iter()
         .find(|w| w.label == "main")

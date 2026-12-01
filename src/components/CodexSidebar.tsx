@@ -378,6 +378,33 @@ export const CodexSidebar: React.FC<CodexSidebarProps> = ({
   }, [showProjectsInRecents]);
   const [renamingThread, setRenamingThread] = useState<ThreadSummary | null>(null);
   const [renamingCloudChat, setRenamingCloudChat] = useState<CloudRecentChat | null>(null);
+  const [pendingDeleteSection, setPendingDeleteSection] = useState<{
+    section: ThreadSection;
+    affectedCount: number;
+  } | null>(null);
+  const deleteSectionPreviousFocusRef = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    if (!pendingDeleteSection) return;
+    deleteSectionPreviousFocusRef.current =
+      typeof document !== "undefined" && document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.isComposing || event.keyCode === 229) return;
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        setPendingDeleteSection(null);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown, true);
+      const previous = deleteSectionPreviousFocusRef.current;
+      if (previous?.isConnected) previous.focus({ preventScroll: true });
+      deleteSectionPreviousFocusRef.current = null;
+    };
+  }, [pendingDeleteSection]);
   const cloudTitleButtons = useRef(new Map<string, HTMLButtonElement>());
   const renameCloudTarget = renamingCloudChat && cloudRecentChats?.find(chat =>
     chat.session.threadId === renamingCloudChat.session.threadId &&
@@ -932,13 +959,16 @@ export const CodexSidebar: React.FC<CodexSidebarProps> = ({
     }
   };
 
-  const handleDeleteSection = async (section: ThreadSection) => {
+  const handleDeleteSection = (section: ThreadSection) => {
     if (sectionBusy) return;
     const affected = threads.filter((t) => sectionIdOfThread(t) === section.id);
-    const confirmed = window.confirm(
-      `删除分区「${section.name}」？\n其中的 ${affected.length} 个聊天将移出该分区（不会删除聊天）。`
-    );
-    if (!confirmed) return;
+    setPendingDeleteSection({ section, affectedCount: affected.length });
+  };
+
+  const confirmDeleteSection = async (section: ThreadSection) => {
+    if (sectionBusy) return;
+    setPendingDeleteSection(null);
+    const affected = threads.filter((t) => sectionIdOfThread(t) === section.id);
 
     setSectionBusy(true);
     let moveFailures = 0;
@@ -1726,6 +1756,7 @@ export const CodexSidebar: React.FC<CodexSidebarProps> = ({
                 });
               } else if (event.key === "Escape" && modeSwitcherOpen) {
                 event.preventDefault();
+                event.stopPropagation();
                 closeModeSwitcher(true);
               }
             }}
@@ -1825,6 +1856,15 @@ export const CodexSidebar: React.FC<CodexSidebarProps> = ({
             placeholder="搜索聊天或任务..."
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+              if (e.key === "Escape") {
+                e.preventDefault();
+                e.stopPropagation();
+                setSearchQuery("");
+                setShowSearchInput(false);
+              }
+            }}
             autoFocus
           />
         </div>
@@ -2401,6 +2441,51 @@ export const CodexSidebar: React.FC<CodexSidebarProps> = ({
             </footer>
           </form>
         </dialog>,
+        document.body,
+      )}
+      {pendingDeleteSection && createPortal(
+        <div
+          className="settings-confirm-backdrop"
+          role="presentation"
+          onClick={(event) => {
+            if (event.target === event.currentTarget && !sectionBusy) {
+              setPendingDeleteSection(null);
+            }
+          }}
+        >
+          <div
+            className="settings-confirm-dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="sidebar-delete-section-title"
+          >
+            <h4 id="sidebar-delete-section-title">
+              删除分区「{pendingDeleteSection.section.name}」？
+            </h4>
+            <p>
+              其中的 {pendingDeleteSection.affectedCount} 个聊天将移出该分区（不会删除聊天）。
+            </p>
+            <div className="settings-confirm-actions">
+              <button
+                type="button"
+                className="settings-confirm-cancel"
+                autoFocus
+                disabled={sectionBusy}
+                onClick={() => setPendingDeleteSection(null)}
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                className="settings-confirm-submit"
+                disabled={sectionBusy}
+                onClick={() => void confirmDeleteSection(pendingDeleteSection.section)}
+              >
+                删除分区
+              </button>
+            </div>
+          </div>
+        </div>,
         document.body,
       )}
       {dragVisual && createPortal(

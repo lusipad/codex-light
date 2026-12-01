@@ -4,22 +4,31 @@ import "./SidebarResizeHandle.css";
 
 // Sidebar collapse remounts the handle while an earlier native write may still be running.
 let pendingSave = Promise.resolve();
-let cachedWidth = 340;
+let cachedWidth: number | null = null;
 const canUseNativeState = () => (typeof isTauriRuntime === "function" ? isTauriRuntime() : true);
+const getDefaultSidebarWidth = () => {
+  const viewportWidth =
+    typeof window !== "undefined" && Number.isFinite(window.innerWidth)
+      ? window.innerWidth
+      : 1280;
+  return viewportWidth <= 1100 ? 300 : 340;
+};
 
 export function SidebarResizeHandle({ onError, contextual = false }: {
   onError?: (message: string, type: "error") => void;
   contextual?: boolean;
 }) {
   const minimum = contextual ? 290 : 240;
+  const initialWidth = cachedWidth ?? getDefaultSidebarWidth();
   const handle = useRef<HTMLDivElement>(null);
-  const preferredWidth = useRef(cachedWidth);
+  const preferredWidth = useRef(initialWidth);
+  const hasExplicitWidth = useRef(cachedWidth !== null);
   const edited = useRef(false);
   const active = useRef(true);
   const drag = useRef<{ pointerId: number; x: number; width: number; preferred: number } | null>(null);
   const reportError = useRef(onError);
   reportError.current = onError;
-  const [width, setWidth] = useState(cachedWidth);
+  const [width, setWidth] = useState(initialWidth);
   const [maximum, setMaximum] = useState(520);
   const [error, setError] = useState("");
 
@@ -29,6 +38,14 @@ export function SidebarResizeHandle({ onError, contextual = false }: {
     const max = Math.max(minimum, Math.min(520, shellWidth - 240));
     const next = Math.max(minimum, Math.min(value, max));
     sidebar?.style.setProperty("--sidebar-width", `${next}px`);
+    if (typeof document !== "undefined" && document.documentElement) {
+      document.documentElement.style.setProperty("--sidebar-width", `${next}px`);
+      if (next < 310) {
+        document.documentElement.setAttribute("data-sidebar-narrow", "true");
+      } else {
+        document.documentElement.removeAttribute("data-sidebar-narrow");
+      }
+    }
     setWidth(next);
     setMaximum(max);
     return next;
@@ -78,7 +95,10 @@ export function SidebarResizeHandle({ onError, contextual = false }: {
     active.current = true;
     let cancelled = false;
     const sidebar = handle.current?.parentElement;
+    const rootEl = typeof document !== "undefined" ? document.documentElement : null;
     const original = sidebar?.style.getPropertyValue("--sidebar-width") ?? "";
+    const originalRoot = rootEl?.style.getPropertyValue("--sidebar-width") ?? "";
+    const originalNarrow = rootEl?.getAttribute("data-sidebar-narrow") ?? null;
     applyWidth(preferredWidth.current);
     if (canUseNativeState()) {
       pendingSave.then(() => {
@@ -89,6 +109,7 @@ export function SidebarResizeHandle({ onError, contextual = false }: {
         if (typeof value === "number" && Number.isFinite(value)) {
           const normalized = Math.max(240, Math.min(520, value));
           cachedWidth = normalized;
+          hasExplicitWidth.current = true;
           preferredWidth.current = normalized;
           applyWidth(preferredWidth.current);
         }
@@ -119,6 +140,9 @@ export function SidebarResizeHandle({ onError, contextual = false }: {
     };
     const resize = () => {
       cancelDrag();
+      if (!hasExplicitWidth.current && !edited.current) {
+        preferredWidth.current = getDefaultSidebarWidth();
+      }
       applyWidth(preferredWidth.current);
     };
     window.addEventListener("pointermove", move);
@@ -142,6 +166,12 @@ export function SidebarResizeHandle({ onError, contextual = false }: {
       window.removeEventListener("resize", resize);
       if (original) sidebar?.style.setProperty("--sidebar-width", original);
       else sidebar?.style.removeProperty("--sidebar-width");
+      if (rootEl) {
+        if (originalRoot) rootEl.style.setProperty("--sidebar-width", originalRoot);
+        else rootEl.style.removeProperty("--sidebar-width");
+        if (originalNarrow !== null) rootEl.setAttribute("data-sidebar-narrow", originalNarrow);
+        else rootEl.removeAttribute("data-sidebar-narrow");
+      }
     };
   }, [contextual]);
 
@@ -153,6 +183,7 @@ export function SidebarResizeHandle({ onError, contextual = false }: {
         if (event.button !== 0 || !event.isPrimary) return;
         event.preventDefault();
         edited.current = true;
+        hasExplicitWidth.current = true;
         drag.current = { pointerId: event.pointerId, x: event.clientX, width, preferred: preferredWidth.current };
         event.currentTarget.setPointerCapture(event.pointerId);
       }}
@@ -164,6 +195,7 @@ export function SidebarResizeHandle({ onError, contextual = false }: {
         if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
         event.preventDefault();
         edited.current = true;
+        hasExplicitWidth.current = true;
         const next = applyWidth(width + (event.key === "ArrowRight" ? 10 : -10));
         if (next === width) return;
         preferredWidth.current = next;

@@ -56,8 +56,6 @@
   overflow-y: auto;
   overflow-x: hidden;
   scrollbar-gutter: stable;
-  scrollbar-width: thin;
-  scrollbar-color: var(--sites-scrollbar) transparent;
   padding: 0 24px 32px;
   box-sizing: border-box;
   container: sites-page / inline-size;

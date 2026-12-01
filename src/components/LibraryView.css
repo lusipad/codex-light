@@ -68,8 +68,6 @@
   background-color: var(--bg-main);
   color: var(--text-main);
   scrollbar-gutter: stable;
-  scrollbar-width: thin;
-  scrollbar-color: var(--library-scrollbar) transparent;
 }
 
 .library-view-container::-webkit-scrollbar {

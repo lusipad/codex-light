@@ -5,8 +5,6 @@
   color: var(--text-primary);
   overflow-x: hidden;
   scrollbar-gutter: stable;
-  scrollbar-width: thin;
-  scrollbar-color: var(--automation-scrollbar, rgba(255, 255, 255, 0.16)) transparent;
 }
 
 .full-route-view.automations-route,

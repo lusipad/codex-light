@@ -312,6 +312,15 @@
   filter: none;
 }
 
+[data-theme="light"] .public-profile-settings .primary-btn {
+  background: var(--settings-primary-btn-bg, #0d0d0d);
+  color: var(--settings-primary-btn-fg, #ffffff);
+}
+
+[data-theme="light"] .public-profile-settings .primary-btn:not(:disabled):hover {
+  background: var(--settings-primary-btn-hover-bg, rgba(13, 13, 13, 0.86));
+}
+
 /* Blocked Username Recovery Banner */
 .public-profile-blocked-card {
   display: flex;

@@ -219,6 +219,11 @@
   background: rgba(26, 28, 31, 0.04);
 }
 
+[data-theme="light"] .composer-feedback-btn.secondary:hover:not(:disabled) {
+  border-color: rgba(26, 28, 31, 0.24);
+  background: rgba(26, 28, 31, 0.09);
+}
+
 .composer-feedback-btn.ghost {
   background: transparent;
   color: var(--text-secondary);

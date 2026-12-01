@@ -74,7 +74,7 @@ function parseLocalImageFilePath(value?: string | null): string | null {
 
 function isDirectPreviewUrl(value?: string | null): boolean {
   if (!value) return false;
-  return /^(?:data:image\/(?:png|jpeg|jpg|gif|webp|avif|svg\+xml);base64,|blob:|https?:\/\/)/i.test(value);
+  return /^(?:data:image\/(?:png|jpeg|jpg|gif|webp|avif|svg\+xml);base64,|data:image\/svg\+xml(?:;charset=utf-8)?,|blob:|https?:\/\/)/i.test(value);
 }
 
 export interface ImageLightboxProps {
@@ -352,7 +352,7 @@ export const ImageLightbox: React.FC<ImageLightboxProps> = ({
   const canDownload = Boolean(
     dimensions &&
       effectiveSrc &&
-      (/^(?:data:image\/(?:png|jpeg|jpg|gif|webp|avif);base64,|blob:|https?:\/\/)/i.test(effectiveSrc) ||
+      (/^(?:data:image\/(?:png|jpeg|jpg|gif|webp|avif|svg\+xml);base64,|data:image\/svg\+xml(?:;charset=utf-8)?,|blob:|https?:\/\/)/i.test(effectiveSrc) ||
         Boolean(localPath || fsPath) ||
         Boolean(onDownload))
   );
@@ -365,7 +365,14 @@ export const ImageLightbox: React.FC<ImageLightboxProps> = ({
     try {
       if (onDownload) {
         await onDownload(effectiveSrc);
-      } else if (/^(?:data:image\/(?:png|jpeg|gif|webp|avif);base64,|blob:)/i.test(effectiveSrc)) {
+      } else if (/^data:image\/svg\+xml(?:;charset=utf-8)?(?:;base64)?,/i.test(effectiveSrc)) {
+        const anchor = document.createElement("a");
+        anchor.href = effectiveSrc;
+        const safeName = (title || "image").replace(/[\\/:*?"<>|]+/g, "_");
+        anchor.download = /\.svg$/i.test(safeName) ? safeName : `${safeName}.svg`;
+        anchor.rel = "noreferrer";
+        anchor.click();
+      } else if (/^(?:data:image\/(?:png|jpeg|jpg|gif|webp|avif);base64,|blob:)/i.test(effectiveSrc)) {
         await savePreviewImageBytes(effectiveSrc);
       } else if (localPath || fsPath) {
         await saveGeneratedImageBytes({ path: localPath || fsPath || undefined });

@@ -257,15 +257,6 @@ export const ThreadHeaderToolbar: React.FC<ThreadHeaderToolbarProps> = ({
         <div
           className="thread-header-parent-breadcrumb"
           data-testid="parent-thread-breadcrumb"
-          style={{
-            display: "inline-flex",
-            alignItems: "center",
-            gap: 6,
-            marginRight: 4,
-            minWidth: 0,
-            maxWidth: 320,
-            WebkitAppRegion: "no-drag",
-          } as React.CSSProperties}
         >
           <button
             type="button"
@@ -274,23 +265,6 @@ export const ThreadHeaderToolbar: React.FC<ThreadHeaderToolbarProps> = ({
             aria-label={parentReturnTitle}
             title={parentReturnTitle}
             onClick={() => onReturnToParentThread?.(parentThreadId)}
-            style={{
-              display: "inline-flex",
-              alignItems: "center",
-              gap: 4,
-              height: 26,
-              padding: "0 10px 0 8px",
-              borderRadius: 9999,
-              border: "1px solid var(--border-color, rgba(128, 128, 128, 0.22))",
-              background: "var(--bg-hover, rgba(128, 128, 128, 0.1))",
-              color: "var(--text-primary)",
-              fontSize: 12,
-              fontWeight: 500,
-              lineHeight: 1,
-              cursor: "pointer",
-              whiteSpace: "nowrap",
-              flex: "0 0 auto",
-            }}
           >
             <ArrowLeftIcon size={13} />
             <span>父级聊天</span>
@@ -306,34 +280,20 @@ export const ThreadHeaderToolbar: React.FC<ThreadHeaderToolbarProps> = ({
               ]
                 .filter(Boolean)
                 .join(" · ")}
-              style={{
-                display: "inline-flex",
-                alignItems: "center",
-                gap: 5,
-                fontSize: 12,
-                color: "var(--text-secondary)",
-                minWidth: 0,
-                overflow: "hidden",
-                textOverflow: "ellipsis",
-                whiteSpace: "nowrap",
-              }}
             >
               {subagentStatusInfo && (
                 <span
                   aria-hidden="true"
-                  style={{
-                    width: 6,
-                    height: 6,
-                    borderRadius: "50%",
-                    background: subagentStatusInfo.color,
-                    flex: "0 0 auto",
-                  }}
+                  className="thread-header-subagent-status-dot"
+                  style={{ background: subagentStatusInfo.color }}
                 />
               )}
-              <span style={{ color: "var(--text-primary)", fontWeight: 500 }}>
+              <span className="thread-header-subagent-name">
                 {subagentDisplayName}
               </span>
-              {subagentRole && <span>({subagentRole})</span>}
+              {subagentRole && (
+                <span className="thread-header-subagent-role">({subagentRole})</span>
+              )}
             </span>
           )}
         </div>

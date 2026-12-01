@@ -122,6 +122,34 @@ export const TooltipLayer: React.FC = () => {
       hide(true);
     };
 
+    const onFocusIn = (event: FocusEvent) => {
+      const target = event.target;
+      if (typeof Element === "undefined" || !(target instanceof Element)) return;
+      const host = findTooltipHost(target);
+      let isFocusVisible = false;
+      try {
+        isFocusVisible = target.matches(":focus-visible") || Boolean(host?.matches(":focus-visible"));
+      } catch {
+        isFocusVisible = false;
+      }
+      if (!host || !isFocusVisible) {
+        if (currentHostRef.current && !currentHostRef.current.contains(target)) {
+          hide(false);
+        }
+        return;
+      }
+      if (host === currentHostRef.current) return;
+      scheduleShow(host, false);
+    };
+
+    const onFocusOut = (event: FocusEvent) => {
+      const host = currentHostRef.current;
+      if (!host) return;
+      const related = event.relatedTarget as Node | null;
+      if (related && host.contains(related)) return;
+      hide(false);
+    };
+
     const onPointerDown = () => hide(false);
     const onKeyDown = () => hide(false);
     const onBlur = () => hide(false);
@@ -131,6 +159,8 @@ export const TooltipLayer: React.FC = () => {
     document.addEventListener("mouseover", onHoverEvent, true);
     document.addEventListener("pointerout", onLeaveEvent, true);
     document.addEventListener("mouseout", onLeaveEvent, true);
+    document.addEventListener("focusin", onFocusIn, true);
+    document.addEventListener("focusout", onFocusOut, true);
     document.addEventListener("pointerdown", onPointerDown, true);
     document.addEventListener("keydown", onKeyDown, true);
     window.addEventListener("blur", onBlur);
@@ -143,6 +173,8 @@ export const TooltipLayer: React.FC = () => {
       document.removeEventListener("mouseover", onHoverEvent, true);
       document.removeEventListener("pointerout", onLeaveEvent, true);
       document.removeEventListener("mouseout", onLeaveEvent, true);
+      document.removeEventListener("focusin", onFocusIn, true);
+      document.removeEventListener("focusout", onFocusOut, true);
       document.removeEventListener("pointerdown", onPointerDown, true);
       document.removeEventListener("keydown", onKeyDown, true);
       window.removeEventListener("blur", onBlur);

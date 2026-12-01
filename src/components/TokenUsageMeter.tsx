@@ -483,7 +483,7 @@ export const TokenUsageMeter: React.FC<TokenUsageMeterProps> = ({
             })}
             {credits && (
               <div className="token-usage-row token-usage-credits-row">
-                <span className="token-usage-row-label">Credits</span>
+                <span className="token-usage-row-label">额度</span>
                 <span className="token-usage-row-value">{creditsValue(credits)}</span>
               </div>
             )}
