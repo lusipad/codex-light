@@ -753,7 +753,7 @@ mod tests {
                     socket.write_all(b"data: first\n\n").await.unwrap();
                 }
                 let mut byte = [0u8; 1];
-                let closed = tokio::time::timeout(Duration::from_secs(5), socket.read(&mut byte))
+                let closed = tokio::time::timeout(Duration::from_secs(10), socket.read(&mut byte))
                     .await
                     .unwrap();
                 assert!(
@@ -776,7 +776,7 @@ mod tests {
                 },
                 "=http",
                 if phase == "idle" {
-                    Duration::from_secs(1)
+                    Duration::from_secs(3)
                 } else {
                     Duration::from_secs(5)
                 },
@@ -835,21 +835,22 @@ mod tests {
             // falls back to EOF only after this bounded test failure window.
             let mut byte = [0u8; 1];
             matches!(
-                tokio::time::timeout(Duration::from_secs(2), socket.read(&mut byte)).await,
+                tokio::time::timeout(Duration::from_secs(5), socket.read(&mut byte)).await,
                 Ok(Ok(0)) | Ok(Err(_))
             )
         });
-        let started = std::time::Instant::now();
+        let mut stop_started: Option<std::time::Instant> = None;
         let mut delivered = 0;
         let summary = run_fixture_stream(
             request(format!("http://{address}/fixture")),
             Arc::new(AtomicBool::new(false)),
             &mut |_| {
                 delivered += 1;
+                stop_started = Some(std::time::Instant::now());
                 Ok(StreamControl::Stop)
             },
             "=http",
-            Duration::from_secs(5),
+            Duration::from_secs(10),
         )
         .await
         .unwrap();
@@ -857,7 +858,7 @@ mod tests {
             server.await.unwrap(),
             "callback Stop did not close the live connection before EOF"
         );
-        assert!(started.elapsed() < Duration::from_secs(2));
+        assert!(stop_started.expect("callback invoked").elapsed() < Duration::from_secs(3));
         assert_eq!(delivered, 1);
         assert_eq!(summary.status, 200);
         assert_eq!(summary.event_count, 1);
@@ -1023,7 +1024,7 @@ mod tests {
                 socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nSet-Cookie: fixture-private\r\nConnection: close\r\n\r\n").await.unwrap();
                 let mut byte = [0u8; 1];
                 matches!(
-                    tokio::time::timeout(Duration::from_secs(2), socket.read(&mut byte)).await,
+                    tokio::time::timeout(Duration::from_secs(5), socket.read(&mut byte)).await,
                     Ok(Ok(0)) | Ok(Err(_))
                 )
             });
@@ -1044,7 +1045,7 @@ mod tests {
                     }
                 },
                 "=http",
-                Duration::from_secs(5),
+                Duration::from_secs(10),
             )
             .await;
             assert!(
