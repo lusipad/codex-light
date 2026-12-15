@@ -1,0 +1,526 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Codex Light — 面向 Windows 的轻量原生 Codex 客户端</title>
+    <meta
+      name="description"
+      content="Codex Light 是基于 Tauri v2、React 19 与 Rust 构建的 Windows 原生 Codex 桌面客户端，支持服务提供商临时切换（不修改 config.toml）、持久模式、无项目会话、Git Worktree 隔离与原生 PTY 终端。"
+    />
+    <meta property="og:title" content="Codex Light — 面向 Windows 的轻量原生 Codex 客户端" />
+    <meta
+      property="og:description"
+      content="基于 Tauri v2 + React 19 + Rust 直连本机 codex app-server，支持零配置临时切换服务提供商、持久模式与一体化本地工作台。"
+    />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://lusipad.github.io/codex-light/" />
+    <link rel="icon" type="image/svg+xml" href="./assets/icon.svg" />
+    <link rel="alternate icon" type="image/png" href="./assets/icon.png" />
+    <link rel="stylesheet" href="./styles.css" />
+    <script>
+      (function () {
+        try {
+          var saved = localStorage.getItem("codex-light-site-theme");
+          var prefersDark = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
+          document.documentElement.dataset.theme = saved || (prefersDark ? "dark" : "light");
+        } catch (_) {}
+      })();
+    </script>
+  </head>
+  <body>
+    <header class="site-header">
+      <div class="container header-inner">
+        <a class="brand" href="#top" aria-label="Codex Light Home">
+          <img src="./assets/icon.png" alt="" width="28" height="28" />
+          <span>Codex Light</span>
+        </a>
+
+        <nav class="header-nav" aria-label="Primary">
+          <a href="#features" data-i18n="nav.features">核心特性</a>
+          <a href="#download" data-i18n="nav.download">下载安装</a>
+          <a href="#guide" data-i18n="nav.guide">快速上手</a>
+          <a href="#faq" data-i18n="nav.faq">常见问题</a>
+          <a
+            href="https://github.com/lusipad/codex-light"
+            target="_blank"
+            rel="noopener noreferrer"
+            data-i18n="nav.github"
+          >GitHub</a>
+        </nav>
+
+        <div class="header-actions">
+          <button
+            id="lang-toggle"
+            type="button"
+            class="icon-pill"
+            aria-label="Switch language"
+            title="切换语言 / Switch language"
+          >
+            EN
+          </button>
+          <button
+            id="theme-toggle"
+            type="button"
+            class="icon-pill"
+            aria-label="Toggle theme"
+            title="切换浅色/深色主题"
+          >
+            <svg class="theme-icon theme-icon-sun" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="4"></circle>
+              <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path>
+            </svg>
+            <svg class="theme-icon theme-icon-moon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"></path>
+            </svg>
+          </button>
+          <a
+            id="header-download-btn"
+            class="btn btn-primary btn-sm"
+            href="#download"
+            data-i18n="nav.getApp"
+          >下载 Windows 版</a>
+        </div>
+      </div>
+    </header>
+
+    <main id="top">
+      <!-- Hero -->
+      <section class="hero">
+        <div class="container hero-grid">
+          <div class="hero-copy">
+            <div class="hero-badges">
+              <a
+                id="hero-version-pill"
+                class="version-pill"
+                href="https://github.com/lusipad/codex-light/releases/latest"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                <span class="version-dot" aria-hidden="true"></span>
+                <span id="hero-version-text">v0.2.1 · Windows x64</span>
+              </a>
+              <span class="meta-pill" data-i18n="hero.stack">Tauri v2 · React 19 · Rust</span>
+            </div>
+
+            <h1 class="hero-title" data-i18n="hero.title">
+              轻量原生 Windows<br />Codex 桌面工作台
+            </h1>
+            <p class="hero-subtitle" data-i18n="hero.subtitle">
+              直连本机 <code>codex app-server</code>，在一个窗口内整合多提供商会话、文件编辑、Git 差异审阅、Worktree 隔离与原生 PTY 终端。支持不改 <code>config.toml</code> 的临时切换服务提供商与官方 26.1209 持久模式。
+            </p>
+
+            <div class="hero-cta">
+              <a
+                id="hero-primary-download"
+                class="btn btn-primary btn-lg"
+                href="https://github.com/lusipad/codex-light/releases/download/v0.2.1/Codex-Light_0.2.1_x64-portable.exe"
+              >
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                  <polyline points="7 10 12 15 17 10"></polyline>
+                  <line x1="12" y1="15" x2="12" y2="3"></line>
+                </svg>
+                <span data-i18n="hero.downloadPortable">下载便携版 (.exe)</span>
+              </a>
+              <a class="btn btn-secondary btn-lg" href="#download" data-i18n="hero.allPackages">
+                查看全部安装包
+              </a>
+              <a
+                class="btn btn-ghost btn-lg"
+                href="https://github.com/lusipad/codex-light"
+                target="_blank"
+                rel="noopener noreferrer"
+                data-i18n="hero.viewSource"
+              >查看源码</a>
+            </div>
+
+            <p class="hero-footnote" data-i18n="hero.footnote">
+              需要 Windows x64、Edge WebView2 Runtime 与本机 Codex CLI · 所有制品均附带 SHA-256 校验文件
+            </p>
+          </div>
+
+          <!-- Interactive Desktop Window Preview -->
+          <div class="hero-preview" aria-label="Interactive Codex Light interface preview">
+            <div class="win-shell">
+              <div class="win-titlebar">
+                <div class="win-brand">
+                  <img src="./assets/icon.png" alt="" width="16" height="16" />
+                  <span>Codex Light</span>
+                </div>
+                <div class="win-titlebar-pills">
+                  <span class="win-chip" data-i18n="preview.project">无项目 / 本地项目</span>
+                  <span class="win-chip win-chip-subtle">26.1209</span>
+                </div>
+                <div class="win-controls" aria-hidden="true">
+                  <span></span>
+                  <span></span>
+                  <span class="win-close-dot" title="默认最小化到托盘"></span>
+                </div>
+              </div>
+
+              <div class="win-body">
+                <aside class="win-sidebar">
+                  <div class="win-side-section" data-i18n="preview.sidebarThreads">会话</div>
+                  <div class="win-side-item active" data-i18n="preview.thread1">新聊天 · 临时提供商</div>
+                  <div class="win-side-item" data-i18n="preview.thread2">Worktree · auth-fix</div>
+                  <div class="win-side-item" data-i18n="preview.thread3">代码审查 · main</div>
+                  <div class="win-side-section" data-i18n="preview.sidebarWorkbench">工作台</div>
+                  <div class="win-side-item" data-i18n="preview.diff">Git 差异 · +142 -18</div>
+                  <div class="win-side-item" data-i18n="preview.terminal">原生 PTY 终端</div>
+                </aside>
+
+                <div class="win-main">
+                  <div class="win-hero-mark">
+                    <img src="./assets/icon.png" alt="" width="40" height="40" />
+                    <div class="win-greeting" data-i18n="preview.greeting">我们要构建什么？</div>
+                  </div>
+
+                  <div class="win-status-banner" id="preview-banner">
+                    <span class="status-dot"></span>
+                    <span id="preview-banner-text" data-i18n="preview.bannerTemp">
+                      已临时切换至 DeepSeek · config.toml 未被修改
+                    </span>
+                  </div>
+
+                  <div class="win-composer">
+                    <div class="win-composer-input" data-i18n="preview.prompt">
+                      帮我审查当前分支的改动，并在隔离 Worktree 中补齐回归测试…
+                    </div>
+                    <div class="win-composer-bar">
+                      <div class="win-composer-left">
+                        <button
+                          type="button"
+                          id="preview-provider-btn"
+                          class="preview-pill active"
+                          title="点击体验临时提供商切换"
+                        >
+                          <span id="preview-provider-label">临时·DeepSeek</span>
+                        </button>
+                        <button
+                          type="button"
+                          id="preview-persistent-btn"
+                          class="preview-pill"
+                          title="点击切换持久模式示意"
+                        >
+                          <span id="preview-persistent-label" data-i18n="preview.persistentOff">持久模式：关</span>
+                        </button>
+                      </div>
+                      <div class="win-send-btn" aria-hidden="true">↑</div>
+                    </div>
+                  </div>
+                  <p class="preview-hint" data-i18n="preview.hint">
+                    ↑ 可点击上方「提供商」与「持久模式」按钮交互体验核心机制
+                  </p>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Features -->
+      <section id="features" class="section">
+        <div class="container">
+          <div class="section-head">
+            <span class="eyebrow" data-i18n="features.eyebrow">为什么选择 Codex Light</span>
+            <h2 data-i18n="features.title">为 Windows 日常开发打磨的原生体验</h2>
+            <p data-i18n="features.desc">
+              以官方 Windows Codex App 为参照，用 Rust + Tauri v2 重建壳层与本地能力，同时补齐社区高频刚需工作流。
+            </p>
+          </div>
+
+          <div class="feature-grid">
+            <article class="card feature-card feature-card-accent">
+              <div class="card-icon" aria-hidden="true">⇄</div>
+              <h3 data-i18n="features.f1.title">服务提供商切换 + 零配置临时切换</h3>
+              <p data-i18n="features.f1.desc">
+                支持官方 <code>modelProvider/list</code> 与 <code>config.toml</code> 回退。在输入框或设置页点击即可仅本次会话生效地临时切换提供商，自动刷新模型列表且<strong>绝不改写 <code>config.toml</code></strong>；需要长期切换时再显式点击「设为默认」。
+              </p>
+            </article>
+
+            <article class="card feature-card">
+              <div class="card-icon" aria-hidden="true">⚡</div>
+              <h3 data-i18n="features.f2.title">Tauri v2 + Rust 轻量原生</h3>
+              <p data-i18n="features.f2.desc">
+                使用系统原生 WebView2 替代内置 Chromium，由 Rust 后端直连 <code>codex app-server</code>、Git 与 Windows PTY，提供单文件便携版与标准安装程序。
+              </p>
+            </article>
+
+            <article class="card feature-card">
+              <div class="card-icon" aria-hidden="true">∞</div>
+              <h3 data-i18n="features.f3.title">同步官方 26.1209 持久模式</h3>
+              <p data-i18n="features.f3.desc">
+                支持持久模式（<code>/persistent</code>）、<code>Pro</code> 推理档、自定义推理强度集合、持久轮次计时/休眠活动卡片与 Diff 测试文件自动折叠。
+              </p>
+            </article>
+
+            <article class="card feature-card">
+              <div class="card-icon" aria-hidden="true">⎇</div>
+              <h3 data-i18n="features.f4.title">首页「无项目」与 Git Worktree 隔离</h3>
+              <p data-i18n="features.f4.desc">
+                既可以在首页直接选择「无项目」发起轻量对话（持久化无项目归属、保留草稿），也能为每个任务一键创建独立 Git Worktree，多分支并行不冲突。
+              </p>
+            </article>
+
+            <article class="card feature-card">
+              <div class="card-icon" aria-hidden="true">⊞</div>
+              <h3 data-i18n="features.f5.title">一体化本地开发工作台</h3>
+              <p data-i18n="features.f5.desc">
+                内置项目文件树与代码编辑器（含外部修改冲突保护）、Unified/Split 差异审阅与行内批注、多标签原生终端、多标签侧边聊天与子代理追踪。
+              </p>
+            </article>
+
+            <article class="card feature-card">
+              <div class="card-icon" aria-hidden="true">❐</div>
+              <h3 data-i18n="features.f6.title">Windows 原生细节打磨</h3>
+              <p data-i18n="features.f6.desc">
+                多分辨率 Codex Light 应用图标、浅色/深色主题令牌、27 个完整设置分区，以及右上角关闭默认最小化到系统托盘（设置中可随时切换为最小化到任务栏或退出）。
+              </p>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <!-- Downloads -->
+      <section id="download" class="section section-alt">
+        <div class="container">
+          <div class="section-head">
+            <span class="eyebrow" data-i18n="download.eyebrow">获取 Codex Light</span>
+            <h2 data-i18n="download.title">下载 Windows x64 最新版本</h2>
+            <p id="release-meta-line" data-i18n="download.desc">
+              当前版本 <strong id="release-version-label">v0.2.1</strong> · 由 GitHub Actions 自动构建并附带 SHA-256 校验和。
+            </p>
+          </div>
+
+          <div class="download-grid">
+            <article class="card download-card download-card-recommended">
+              <div class="download-top">
+                <span class="tag tag-accent" data-i18n="download.recommended">推荐 · 免安装</span>
+                <span class="file-size" data-asset-size="portable-exe"></span>
+              </div>
+              <h3 data-i18n="download.portableExe.title">单文件便携版 (.exe)</h3>
+              <p data-i18n="download.portableExe.desc">
+                下载后双击直接启动，无需安装，适合快速体验或随身 U 盘携带。
+              </p>
+              <a
+                class="btn btn-primary"
+                data-asset-link="portable-exe"
+                href="https://github.com/lusipad/codex-light/releases/download/v0.2.1/Codex-Light_0.2.1_x64-portable.exe"
+                data-i18n="download.btnDownload"
+              >立即下载</a>
+            </article>
+
+            <article class="card download-card">
+              <div class="download-top">
+                <span class="tag" data-i18n="download.portableZip.tag">绿色解压</span>
+                <span class="file-size" data-asset-size="portable-zip"></span>
+              </div>
+              <h3 data-i18n="download.portableZip.title">便携压缩包 (.zip)</h3>
+              <p data-i18n="download.portableZip.desc">
+                解压后运行根目录的 <code>Codex-Light.exe</code>，包内已附带主题与第三方许可证。
+              </p>
+              <a
+                class="btn btn-secondary"
+                data-asset-link="portable-zip"
+                href="https://github.com/lusipad/codex-light/releases/download/v0.2.1/Codex-Light_0.2.1_windows-x64.zip"
+                data-i18n="download.btnDownload"
+              >立即下载</a>
+            </article>
+
+            <article class="card download-card">
+              <div class="download-top">
+                <span class="tag" data-i18n="download.nsis.tag">常规安装</span>
+                <span class="file-size" data-asset-size="nsis"></span>
+              </div>
+              <h3 data-i18n="download.nsis.title">NSIS 安装程序 (-setup.exe)</h3>
+              <p data-i18n="download.nsis.desc">
+                标准 Windows 安装向导，自动创建桌面与开始菜单快捷方式。
+              </p>
+              <a
+                class="btn btn-secondary"
+                data-asset-link="nsis"
+                href="https://github.com/lusipad/codex-light/releases/download/v0.2.1/Codex-Light_0.2.1_x64-setup.exe"
+                data-i18n="download.btnDownload"
+              >立即下载</a>
+            </article>
+
+            <article class="card download-card">
+              <div class="download-top">
+                <span class="tag" data-i18n="download.msi.tag">Windows 安装包</span>
+                <span class="file-size" data-asset-size="msi"></span>
+              </div>
+              <h3 data-i18n="download.msi.title">MSI 安装程序 (.msi)</h3>
+              <p data-i18n="download.msi.desc">
+                沿用原升级标识，适合标准化静默部署或从旧版 MSI 原位升级。
+              </p>
+              <a
+                class="btn btn-secondary"
+                data-asset-link="msi"
+                href="https://github.com/lusipad/codex-light/releases/download/v0.2.1/Codex-Light_0.2.1_x64_en-US.msi"
+                data-i18n="download.btnDownload"
+              >立即下载</a>
+            </article>
+          </div>
+
+          <div class="verify-strip">
+            <span data-i18n="download.extraLabel">校验与合规文件：</span>
+            <a
+              data-asset-link="sha256"
+              href="https://github.com/lusipad/codex-light/releases/download/v0.2.1/SHA256SUMS.txt"
+            >SHA256SUMS.txt</a>
+            <span>·</span>
+            <a
+              data-asset-link="licenses"
+              href="https://github.com/lusipad/codex-light/releases/download/v0.2.1/Codex-Light_0.2.1_licenses.zip"
+              data-i18n="download.licensesZip"
+            >第三方许可证 (_licenses.zip)</a>
+            <span>·</span>
+            <a
+              id="all-releases-link"
+              href="https://github.com/lusipad/codex-light/releases"
+              target="_blank"
+              rel="noopener noreferrer"
+              data-i18n="download.allReleases"
+            >全部历史版本</a>
+          </div>
+        </div>
+      </section>
+
+      <!-- Quick Start Guide -->
+      <section id="guide" class="section">
+        <div class="container">
+          <div class="section-head">
+            <span class="eyebrow" data-i18n="guide.eyebrow">快速上手</span>
+            <h2 data-i18n="guide.title">3 分钟完成环境准备与配置</h2>
+            <p data-i18n="guide.desc">
+              Codex Light 复用你本机的 Codex CLI 与配置目录，无需重复登录或迁移数据。
+            </p>
+          </div>
+
+          <div class="steps-grid">
+            <article class="card step-card">
+              <div class="step-num">01</div>
+              <h3 data-i18n="guide.s1.title">确认本机 Codex CLI 可用</h3>
+              <p data-i18n="guide.s1.desc">
+                在 PowerShell 中安装并验证 <code>codex app-server</code>（本地文件、Git 与终端也可脱离账号独立使用）。
+              </p>
+              <div class="code-box">
+                <pre><code>npm install -g @openai/codex
+codex app-server --help</code></pre>
+                <button type="button" class="copy-btn" data-copy="npm install -g @openai/codex&#10;codex app-server --help" data-i18n="guide.copy">复制</button>
+              </div>
+            </article>
+
+            <article class="card step-card">
+              <div class="step-num">02</div>
+              <h3 data-i18n="guide.s2.title">零配置临时切换服务提供商</h3>
+              <p data-i18n="guide.s2.desc">
+                在 <code>~/.codex/config.toml</code> 或「设置 → 模型提供商」配置好自定义提供商后，在首页模型选择器点击目标提供商即可临时切换，顶部显示 <code>临时·提供商</code>，全程不改写 <code>config.toml</code>。
+              </p>
+              <div class="code-box">
+                <pre><code># 示例：仅声明提供商，不必修改默认 model_provider
+[model_providers.deepseek]
+name = "DeepSeek"
+base_url = "https://api.deepseek.com/v1"
+env_key = "DEEPSEEK_API_KEY"</code></pre>
+                <button
+                  type="button"
+                  class="copy-btn"
+                  data-copy='[model_providers.deepseek]&#10;name = "DeepSeek"&#10;base_url = "https://api.deepseek.com/v1"&#10;env_key = "DEEPSEEK_API_KEY"'
+                  data-i18n="guide.copy"
+                >复制</button>
+              </div>
+            </article>
+
+            <article class="card step-card">
+              <div class="step-num">03</div>
+              <h3 data-i18n="guide.s3.title">从源码本地运行或打包</h3>
+              <p data-i18n="guide.s3.desc">
+                准备 Node.js 20+、Rust MSVC 工具链与 Windows SDK 后，可直接启动开发模式或构建安装包。
+              </p>
+              <div class="code-box">
+                <pre><code>git clone https://github.com/lusipad/codex-light.git
+cd codex-light
+npm ci
+npm run tauri dev</code></pre>
+                <button
+                  type="button"
+                  class="copy-btn"
+                  data-copy="git clone https://github.com/lusipad/codex-light.git&#10;cd codex-light&#10;npm ci&#10;npm run tauri dev"
+                  data-i18n="guide.copy"
+                >复制</button>
+              </div>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <!-- FAQ -->
+      <section id="faq" class="section section-alt">
+        <div class="container faq-wrap">
+          <div class="section-head">
+            <span class="eyebrow" data-i18n="faq.eyebrow">常见问题</span>
+            <h2 data-i18n="faq.title">使用前你可能关心的问题</h2>
+          </div>
+
+          <div class="faq-list">
+            <details class="faq-item" open>
+              <summary data-i18n="faq.q1.q">临时切换服务提供商真的不会修改 config.toml 吗？</summary>
+              <p data-i18n="faq.q1.a">
+                是的。临时切换仅保存在应用内存中，通过协议参数向 <code>model/list</code> 与新会话的 <code>thread/start</code> 传入 <code>modelProvider</code>，并在临时覆盖生效期间跳过默认模型配置写入；只有你主动点击「设为默认」时才会写入 <code>config.toml</code>。重启应用后会自动恢复默认提供商。
+              </p>
+            </details>
+
+            <details class="faq-item">
+              <summary data-i18n="faq.q2.q">启动后提示找不到 codex CLI 怎么办？</summary>
+              <p data-i18n="faq.q2.a">
+                请先在 PowerShell 中运行 <code>where.exe codex</code> 确认可执行文件路径，然后将环境变量 <code>CODEX_CLI_PATH</code> 设为该完整路径（或在设置中配置自定义 CLI 路径）并重启应用。
+              </p>
+            </details>
+
+            <details class="faq-item">
+              <summary data-i18n="faq.q3.q">为什么点右上角关闭按钮应用没有直接退出？</summary>
+              <p data-i18n="faq.q3.a">
+                从 <code>v0.2.1</code> 起，右上角关闭按钮默认最小化到 Windows 系统托盘，避免误关正在运行的持久任务或终端；你可以在「设置 → 常规 → 关闭按钮行为」中改为「最小化到任务栏」或「直接退出应用」，也可以通过托盘菜单右键退出。
+              </p>
+            </details>
+
+            <details class="faq-item">
+              <summary data-i18n="faq.q4.q">旧版 Codex Native 用户如何升级到 Codex Light？</summary>
+              <p data-i18n="faq.q4.a">
+                MSI 安装包沿用原升级标识、应用数据目录保持不变。如果你之前使用的是旧版 NSIS（<code>-setup.exe</code>），建议先退出并卸载旧版（<strong>切勿勾选「删除应用数据」</strong>），再安装新版 Codex Light。
+              </p>
+            </details>
+
+            <details class="faq-item">
+              <summary data-i18n="faq.q5.q">为什么部分云端或消费级入口显示为置灰不可用？</summary>
+              <p data-i18n="faq.q5.a">
+                Codex Light 坚持诚实呈现真实能力：依赖 OpenAI 云端服务、远端 OAuth 授权或特定账号权限的入口会按官方原槽位展示实际状态，不会以本地假数据或占位响应冒充执行成功。
+              </p>
+            </details>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="site-footer">
+      <div class="container footer-inner">
+        <div class="footer-brand">
+          <img src="./assets/icon.png" alt="" width="22" height="22" />
+          <span>Codex Light</span>
+          <span class="footer-sep">·</span>
+          <span data-i18n="footer.note">非官方社区开源客户端，基于本机 codex app-server 构建</span>
+        </div>
+        <div class="footer-links">
+          <a href="https://github.com/lusipad/codex-light" target="_blank" rel="noopener noreferrer">GitHub</a>
+          <a href="https://github.com/lusipad/codex-light/releases" target="_blank" rel="noopener noreferrer">Releases</a>
+          <a href="https://github.com/lusipad/codex-light/blob/master/CHANGELOG.md" target="_blank" rel="noopener noreferrer" data-i18n="footer.changelog">更新日志</a>
+          <a href="https://github.com/lusipad/codex-light/issues" target="_blank" rel="noopener noreferrer" data-i18n="footer.issues">问题反馈</a>
+        </div>
+      </div>
+    </footer>
+
+    <script src="./app.js" defer></script>
+  </body>
+</html>
