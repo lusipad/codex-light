@@ -26,7 +26,22 @@ type UnmountFlushRecord = {
 };
 const unmountFlushes = new Map<string, UnmountFlushRecord>();
 
-export function CodeReviewSettings({ state, providerScope = "local" }: { state: CodeReviewPreferencesState; providerScope?: string }) {
+export interface CodeReviewTogglePreference {
+  enabled: boolean;
+  saving: boolean;
+  error: string;
+  onChange: (value: boolean) => void;
+}
+
+export function CodeReviewSettings({
+  state,
+  providerScope = "local",
+  collapseTestFiles,
+}: {
+  state: CodeReviewPreferencesState;
+  providerScope?: string;
+  collapseTestFiles?: CodeReviewTogglePreference;
+}) {
   const current = useRef(state);
   current.current = state;
   const scopeRef = useRef(providerScope);
@@ -190,6 +205,30 @@ export function CodeReviewSettings({ state, providerScope = "local" }: { state: 
           </div>
         </div>
         <ReviewProviderSettings scope={providerScope} />
+        {collapseTestFiles && (
+          <div className="settings-general-row">
+            <div className="settings-general-copy">
+              <label htmlFor="code-review-collapse-test-files">默认折叠测试文件差异</label>
+              <p id="code-review-collapse-test-files-description">关闭后，打开审查时将默认展开测试文件的差异</p>
+              {collapseTestFiles.error && <p role="alert">{collapseTestFiles.error}</p>}
+            </div>
+            <div className="settings-general-control">
+              <label className="switch-control">
+                <input
+                  id="code-review-collapse-test-files"
+                  type="checkbox"
+                  role="switch"
+                  checked={collapseTestFiles.enabled}
+                  disabled={collapseTestFiles.saving}
+                  aria-label="默认折叠测试文件差异"
+                  aria-describedby="code-review-collapse-test-files-description"
+                  onChange={event => collapseTestFiles.onChange(event.target.checked)}
+                />
+                <span className="switch-slider" aria-hidden="true" />
+              </label>
+            </div>
+          </div>
+        )}
       </div>
     </section>
     <section className="code-review-instructions" aria-labelledby="code-review-instructions-heading">

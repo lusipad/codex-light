@@ -108,8 +108,8 @@ const SETTINGS_NAV_GROUPS: Array<{
   {
     groupTitle: "应用",
     items: [
-      { slug: "general-settings", label: "常规", keywords: "general editor permissions full access default permissions sandbox shell open target language locale confirm close full view 常规 权限 完整访问权限 默认权限 编辑器 应用语言 语言 关闭窗口 完整视图" },
-      { slug: "appearance", label: "外观", keywords: "appearance theme font color 外观 主题 字体 颜色" },
+      { slug: "general-settings", label: "常规", keywords: "general editor permissions full access default permissions sandbox shell open target language locale confirm close full view persistent mode reasoning effort spell check 常规 权限 完整访问权限 默认权限 编辑器 应用语言 语言 关闭窗口 完整视图 持久模式 推理级别 拼写检查" },
+      { slug: "appearance", label: "外观", keywords: "appearance theme font color focus completed responses 外观 主题 字体 颜色 聚焦" },
       { slug: "notifications", label: "通知", keywords: "notifications account ChatGPT 账户通知 desktop toast sound 本地通知 桌面通知 轮次完成 权限 问题 Dot 提示音" },
       { slug: "voice", label: "语音", keywords: "voice dictation microphone 语音 听写" },
       { slug: "agent", label: "配置", keywords: "agent model provider reasoning approval sandbox verbosity web_search instructions 模型 推理 审批 沙盒 指令" },
@@ -158,6 +158,29 @@ export interface SettingsProfileSummary {
   avatarColor?: "blue" | "purple" | "green" | "yellow" | "red" | "gray" | null;
 }
 
+export type WindowCloseBehavior = "minimizeToTray" | "minimize" | "exit";
+
+export interface GeneralWindowCloseBehaviorPreference {
+  behavior: WindowCloseBehavior;
+  saving: boolean;
+  error: string;
+  onChange: (value: WindowCloseBehavior) => void;
+}
+
+export interface GeneralReasoningEffortsPreference {
+  enabledEfforts: string[];
+  saving: boolean;
+  error: string;
+  onChange: (next: string[]) => void;
+}
+
+export interface GeneralTogglePreference {
+  enabled: boolean;
+  saving: boolean;
+  error: string;
+  onChange: (value: boolean) => void;
+}
+
 interface SettingsViewProps {
   onOpenCloudDraft?: OpenCloudDraft;
   cloudEnvironmentFocusId?: string;
@@ -179,7 +202,14 @@ interface SettingsViewProps {
   contextUsage: { visible: boolean; saving: boolean; error: string; onChange: (value: boolean) => void };
   appLanguage?: GeneralAppLanguagePreference;
   confirmBeforeClose?: GeneralConfirmBeforeClosePreference;
+  windowCloseBehavior?: GeneralWindowCloseBehaviorPreference;
   defaultFullView?: GeneralDefaultFullViewPreference;
+  reasoningEfforts?: GeneralReasoningEffortsPreference;
+  composerSpellCheck?: GeneralTogglePreference;
+  focusCompletedResponses?: GeneralTogglePreference;
+  collapseTestFiles?: GeneralTogglePreference;
+  temporaryModelProviderId?: string | null;
+  onSelectTemporaryModelProvider?: (providerId: string | null) => void;
   bottomPanelLauncher?: BottomPanelLauncherPreference;
   appServerStatus: AppServerStatus;
   models: ModelInfo[];
@@ -231,7 +261,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   composerEnterBehavior, composerEnterSaving, composerEnterError, onSetComposerEnterBehavior, followUp, contextUsage,
   appLanguage,
   confirmBeforeClose,
+  windowCloseBehavior,
   defaultFullView,
+  reasoningEfforts,
+  composerSpellCheck,
+  focusCompletedResponses,
+  collapseTestFiles,
+  temporaryModelProviderId,
+  onSelectTemporaryModelProvider,
   bottomPanelLauncher,
   appServerStatus,
   activeWorkspaceRoot = "",
@@ -730,6 +767,31 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     />
                   </div>
                 </div>
+                {windowCloseBehavior && (
+                  <div className="settings-general-row">
+                    <div className="settings-general-copy">
+                      <label htmlFor="general-window-close-behavior">点击关闭按钮时</label>
+                      <p id="general-window-close-behavior-description">
+                        选择点击主窗口右上角关闭按钮时的默认行为。可通过系统托盘图标或“文件 → 退出”彻底退出应用。
+                      </p>
+                      {windowCloseBehavior.error && <p role="alert">{windowCloseBehavior.error}</p>}
+                    </div>
+                    <div className="settings-general-control">
+                      <GeneralPreferenceSelect
+                        id="general-window-close-behavior"
+                        label="点击关闭按钮时"
+                        value={windowCloseBehavior.behavior}
+                        disabled={windowCloseBehavior.saving}
+                        options={[
+                          { value: "minimizeToTray", label: "最小化到系统托盘" },
+                          { value: "minimize", label: "最小化到任务栏" },
+                          { value: "exit", label: "退出应用" },
+                        ]}
+                        onChange={value => windowCloseBehavior.onChange(value as WindowCloseBehavior)}
+                      />
+                    </div>
+                  </div>
+                )}
                 <div className="settings-general-row">
                   <div className="settings-general-copy">
                     <label htmlFor="general-default-full-view">默认使用完整视图</label>
@@ -754,6 +816,91 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     </div>
                   </div>
                 </div>
+                {reasoningEfforts && (
+                  <>
+                    <div className="settings-general-row">
+                      <div className="settings-general-copy">
+                        <label htmlFor="general-persistent-mode">持久模式</label>
+                        <p id="general-persistent-mode-description">持续处理长时间运行的任务。你可能会更快达到使用限额。</p>
+                        {reasoningEfforts.error && <p role="alert">{reasoningEfforts.error}</p>}
+                      </div>
+                      <div className="settings-general-control">
+                        <div className="bottom-panel-launcher-setting">
+                          <label className="switch-control">
+                            <input
+                              id="general-persistent-mode"
+                              type="checkbox"
+                              role="switch"
+                              checked={reasoningEfforts.enabledEfforts.includes("persistent")}
+                              aria-label="持久模式"
+                              aria-describedby="general-persistent-mode-description"
+                              disabled={reasoningEfforts.saving}
+                              onChange={event => {
+                                const has = reasoningEfforts.enabledEfforts.includes("persistent");
+                                const next = event.target.checked
+                                  ? has
+                                    ? reasoningEfforts.enabledEfforts
+                                    : [...reasoningEfforts.enabledEfforts, "persistent"]
+                                  : reasoningEfforts.enabledEfforts.filter(e => e !== "persistent");
+                                reasoningEfforts.onChange(next);
+                              }}
+                            />
+                            <span className="switch-slider" aria-hidden="true" />
+                          </label>
+                        </div>
+                      </div>
+                    </div>
+                    <div className="settings-general-row">
+                      <div className="settings-general-copy">
+                        <span id="general-available-reasoning-efforts-label">可用推理级别</span>
+                        <p id="general-available-reasoning-efforts-description">选择要在模型选择器中显示的推理级别。可用级别因模型而异。</p>
+                      </div>
+                      <div className="settings-general-control">
+                        <div
+                          id="general-available-reasoning-efforts"
+                          className="settings-effort-chips"
+                          role="group"
+                          aria-labelledby="general-available-reasoning-efforts-label"
+                          aria-describedby="general-available-reasoning-efforts-description"
+                        >
+                          {([
+                            ["minimal", "极低"],
+                            ["low", "轻度"],
+                            ["medium", "中"],
+                            ["high", "高"],
+                            ["xhigh", "极高"],
+                            ["max", "Max"],
+                            ["ultra", "Ultra"],
+                            ["pro", "Pro"],
+                          ] as const).map(([effortId, label]) => {
+                            const active = reasoningEfforts.enabledEfforts.includes(effortId);
+                            const nonPersistentCount = reasoningEfforts.enabledEfforts.filter(e => e !== "persistent").length;
+                            const isLast = active && nonPersistentCount <= 1;
+                            return (
+                              <button
+                                key={effortId}
+                                type="button"
+                                className={`settings-effort-chip${active ? " is-active" : ""}`}
+                                aria-pressed={active}
+                                disabled={reasoningEfforts.saving || isLast}
+                                title={isLast ? "至少保留一个标准推理级别" : undefined}
+                                onClick={() => {
+                                  if (reasoningEfforts.saving || isLast) return;
+                                  const next = active
+                                    ? reasoningEfforts.enabledEfforts.filter(e => e !== effortId)
+                                    : [...reasoningEfforts.enabledEfforts, effortId];
+                                  reasoningEfforts.onChange(next);
+                                }}
+                              >
+                                {label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    </div>
+                  </>
+                )}
               </div>
             </section>
             <section className="settings-general-group" aria-labelledby="composer-preferences-heading">
@@ -776,6 +923,32 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     </div>
                   </div>
                 </div>
+                {composerSpellCheck && (
+                  <div className="settings-general-row">
+                    <div className="settings-general-copy">
+                      <label htmlFor="general-composer-spell-check">拼写检查</label>
+                      <p id="general-composer-spell-check-description">输入时为拼写错误的字词添加下划线</p>
+                      {composerSpellCheck.error && <p role="alert">{composerSpellCheck.error}</p>}
+                    </div>
+                    <div className="settings-general-control">
+                      <div className="bottom-panel-launcher-setting">
+                        <label className="switch-control">
+                          <input
+                            id="general-composer-spell-check"
+                            type="checkbox"
+                            role="switch"
+                            checked={composerSpellCheck.enabled}
+                            aria-label="拼写检查"
+                            aria-describedby="general-composer-spell-check-description"
+                            disabled={composerSpellCheck.saving}
+                            onChange={event => composerSpellCheck.onChange(event.target.checked)}
+                          />
+                          <span className="switch-slider" aria-hidden="true" />
+                        </label>
+                      </div>
+                    </div>
+                  </div>
+                )}
                 <div className="settings-general-row">
                   <div className="settings-general-copy">
                     <label htmlFor="composer-enter-behavior">发送快捷键</label>
@@ -817,7 +990,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
         {activeSection === "appearance" && (
           <div className="settings-scroll-container settings-appearance-content">
-            <AppearanceSettings state={appearanceState} onNotify={onNotify} />
+            <AppearanceSettings state={appearanceState} onNotify={onNotify} focusCompletedResponses={focusCompletedResponses} />
           </div>
         )}
 
@@ -944,6 +1117,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <GatewaysSettings
             cwd={activeWorkspaceRoot || undefined}
             connected={appServerStatus.connected}
+            temporaryProviderId={temporaryModelProviderId}
+            onSelectTemporaryProvider={onSelectTemporaryModelProvider}
             onConfigUpdated={onConfigUpdated}
             onRestartAppServer={() => onRestartAppServer()}
             onNotify={onNotify}
@@ -994,7 +1169,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         )}
 
         {/* ── SECTION: CODE REVIEW (代码审查) ── */}
-        {activeSection === "code-review" && <CodeReviewSettings state={codeReviewPreferencesState} providerScope={JSON.stringify([connectionIdentity, accountIdentity])} />}
+        {activeSection === "code-review" && <CodeReviewSettings state={codeReviewPreferencesState} providerScope={JSON.stringify([connectionIdentity, accountIdentity])} collapseTestFiles={collapseTestFiles} />}
 
         {activeSection === "computer-use" && <ComputerUseSettings onManagePlugins={() => setActiveSection("plugins-settings")} />}
         {activeSection === "appshots" && <AppshotsSettings scope={JSON.stringify([connectionIdentity, accountIdentity])} connected={appServerStatus.connected} onError={message => onNotify?.(message, "error")} onRetryEntry={onRetryAppshotsEntry} />}

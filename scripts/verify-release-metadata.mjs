@@ -16,9 +16,19 @@ function git(args) {
   assert.equal(result.status, 0, result.stderr);
   return result.stdout.trim();
 }
-for (const file of ['package.json', 'package-lock.json', 'src-tauri/tauri.conf.json', 'src-tauri/Cargo.toml', 'src-tauri/Cargo.lock', 'docs/releases/v0.2.0-preview.1.md']) {
+const pkgVersion = JSON.parse(fs.readFileSync('package.json', 'utf8')).version;
+const previewTag = `v${pkgVersion}-preview.1`;
+const previewNotes = `docs/releases/${previewTag}.md`;
+const stableTag = `v${pkgVersion}`;
+const stableNotes = `docs/releases/${stableTag}.md`;
+for (const file of ['package.json', 'package-lock.json', 'src-tauri/tauri.conf.json', 'src-tauri/Cargo.toml', 'src-tauri/Cargo.lock']) {
   fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
   fs.copyFileSync(file, path.join(dir, file));
+}
+fs.mkdirSync(path.join(dir, 'docs/releases'), { recursive: true });
+fs.writeFileSync(path.join(dir, previewNotes), `# ${previewTag}\n`);
+if (fs.existsSync(stableNotes)) {
+  fs.copyFileSync(stableNotes, path.join(dir, stableNotes));
 }
 git(['init', '--quiet']);
 git(['add', '.']);
@@ -38,17 +48,23 @@ function run(env, args = []) {
   return { status: result.status, output: fs.readFileSync(output, 'utf8'), stderr: result.stderr };
 }
 assert.equal(run({}).status, 0);
-for (const tag of ['', 'master', 'v0.1.0', 'v0.2.0/../../escape', 'v0.2.0\nnotes=bad']) {
+for (const tag of ['', 'master', 'v0.1.0', `v${pkgVersion}/../../escape`, `v${pkgVersion}\nnotes=bad`]) {
   const result = run({ CREATE_RELEASE: 'true', RELEASE_TAG: tag });
   assert.notEqual(result.status, 0); assert.equal(result.output, '');
 }
-const preview = run({ CREATE_RELEASE: 'true', RELEASE_TAG: 'v0.2.0-preview.1', RELEASE_PRERELEASE: 'false' });
+const preview = run({ CREATE_RELEASE: 'true', RELEASE_TAG: previewTag, RELEASE_PRERELEASE: 'false' });
 assert.equal(preview.status, 0, preview.stderr);
-assert.match(preview.output, /^tag=v0\.2\.0-preview\.1$/m); assert.match(preview.output, /^prerelease=true$/m);
-assert.match(preview.output, /^notes=docs\/releases\/v0\.2\.0-preview\.1.md$/m);
-assert.equal(run({ GITHUB_REF: 'refs/tags/v0.2.0-preview.1' }).status, 0);
-assert.notEqual(run({ CREATE_RELEASE: 'true', RELEASE_TAG: 'v0.2.0-preview.missing' }).status, 0, 'missing notes cannot publish');
-const publish = { CREATE_RELEASE: 'true', RELEASE_TAG: 'v0.2.0-preview.1' };
+assert.match(preview.output, new RegExp(`^tag=${previewTag.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'm'));
+assert.match(preview.output, /^prerelease=true$/m);
+assert.match(preview.output, new RegExp(`^notes=${previewNotes.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'm'));
+assert.equal(run({ GITHUB_REF: `refs/tags/${previewTag}` }).status, 0);
+if (fs.existsSync(stableNotes)) {
+  const stable = run({ GITHUB_REF: `refs/tags/${stableTag}` });
+  assert.equal(stable.status, 0, stable.stderr);
+  assert.match(stable.output, /^prerelease=false$/m);
+}
+assert.notEqual(run({ CREATE_RELEASE: 'true', RELEASE_TAG: `v${pkgVersion}-preview.missing` }).status, 0, 'missing notes cannot publish');
+const publish = { CREATE_RELEASE: 'true', RELEASE_TAG: previewTag };
 assert.notEqual(run({ ...publish, GITHUB_SHA: '' }).status, 0);
 assert.notEqual(run({ ...publish, GITHUB_SHA: first }).status, 0, 'checkout must match requested SHA');
 for (const annotated of [false, true]) {

@@ -181,3 +181,44 @@
   accent-color: var(--settings-switch-checked, var(--accent-blue, #0285ff));
   cursor: pointer;
 }
+
+.settings-effort-chips {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+  max-width: 340px;
+}
+
+.settings-effort-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--border-default);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: calc(12px * var(--font-ui-scale, 1));
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.settings-effort-chip:hover:not(:disabled) {
+  background: var(--bg-pill-hover);
+  color: var(--text-primary);
+}
+
+.settings-effort-chip.is-active {
+  background: var(--settings-segmented-active-bg, var(--bg-pill-active));
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+}
+
+.settings-effort-chip:disabled {
+  opacity: 0.5;
+  cursor: default;
+}

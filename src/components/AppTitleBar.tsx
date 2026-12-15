@@ -489,7 +489,7 @@ export const AppTitleBar: React.FC<AppTitleBarProps> = ({
         </button>
       </div>
 
-      <div className="app-window-controls">
+      <div className="app-window-controls" onMouseDown={(event) => event.stopPropagation()}>
         <button type="button" className="app-window-control" onClick={() => void runWindowCommand("minimize")} aria-label="最小化" title="最小化">
           <MinimizeIcon />
         </button>

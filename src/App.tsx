@@ -31,6 +31,12 @@ import { createReviewResults, type ReviewRun } from "./reviewResults";
 import { useGitPreferences } from "./gitPreferences";
 import { useWorkspaceOpenTargets } from "./workspaceOpenTargets";
 import { loadModelCatalog } from "./modelCatalog";
+import {
+  loadModelProviders,
+  resolveEffectiveModelProvider,
+  setDefaultModelProvider,
+  type ModelProviderCatalogSnapshot,
+} from "./modelProviders";
 import { useModelSelection } from "./modelSelection";
 import { executionThreadConfig, readThreadExecutionPolicy, resolveConfiguredExecutionPolicy, resolvePresetExecutionPolicy, type ExecutionPolicy } from "./executionPolicy";
 import { configRead, configRequirementsRead } from "./config";
@@ -137,7 +143,16 @@ import { createShortcutMatcher, shortcutEventAllowed, SHORTCUTS, effectiveBindin
 import { useKeyboardPreferences } from "./keyboardPreferences";
 import { installNativeMenuHandler, installTrayHandler } from "./nativeShell";
 import { playNotificationChime } from "./sound";
-import { findModel, getDefaultModel, getPickerModels, modelRequestName, type ModelConfiguration } from "./modelCapabilities";
+import {
+  DEFAULT_ENABLED_REASONING_EFFORTS,
+  ENABLED_REASONING_EFFORTS_KEY,
+  findModel,
+  getDefaultModel,
+  getPickerModels,
+  modelRequestName,
+  normalizeEnabledReasoningEfforts,
+  type ModelConfiguration,
+} from "./modelCapabilities";
 import {
   AppServerStatus,
   ArchiveDeleteResult,
@@ -339,6 +354,11 @@ const ACTIVITY_SCHEDULED_KEY = "sidebar-priority-show-scheduled-v1";
 const LOCALE_OVERRIDE_KEY = "localeOverride";
 const CONFIRM_BEFORE_CLOSE_KEY = "confirm-before-close";
 const DEFAULT_WORKSPACE_FULL_VIEW_KEY = "default-workspace-full-view";
+const WINDOW_CLOSE_BEHAVIOR_KEY = "window-close-behavior";
+const HOME_PROJECTLESS_KEY = "home-projectless";
+const COMPOSER_SPELL_CHECK_KEY = "composer-spell-check";
+const FOCUS_COMPLETED_RESPONSES_KEY = "focus-completed-responses";
+const CODE_REVIEW_COLLAPSE_TEST_FILES_KEY = "code-review-collapse-test-files";
 const COMPOSER_PLAIN_TEXT_MODE_KEY = "codex:composer-plain-text-mode:v1";
 const RAIL_ONLY_MAIN_ROUTES = new Set<MainViewRoute>([
   "settings",
@@ -1382,6 +1402,28 @@ const AppWorkspace: React.FC = () => {
   const [modelsError, setModelsError] = useState<string | null>(null);
   const modelCatalogRevisionRef = useRef(0);
   useEffect(() => () => { modelCatalogRevisionRef.current += 1; }, []);
+  const [modelProviderCatalog, setModelProviderCatalog] = useState<ModelProviderCatalogSnapshot>({
+    providers: [{ id: "openai", name: "OpenAI", baseUrl: null, isBuiltin: true, canEdit: false, settingsType: "openai" }],
+    defaultProviderId: "openai",
+    managedProviderId: null,
+    canChangeDefault: true,
+    source: "config",
+  });
+  const [temporaryModelProvider, setTemporaryModelProvider] = useState<string | null>(null);
+  const modelProviderRevisionRef = useRef(0);
+  useEffect(() => () => { modelProviderRevisionRef.current += 1; }, []);
+  const providerResolution = useMemo(
+    () =>
+      resolveEffectiveModelProvider({
+        temporaryProviderId: temporaryModelProvider,
+        defaultProviderId: modelProviderCatalog.defaultProviderId,
+        managedProviderId: modelProviderCatalog.managedProviderId,
+      }),
+    [temporaryModelProvider, modelProviderCatalog.defaultProviderId, modelProviderCatalog.managedProviderId]
+  );
+  const temporaryModelProviderRef = useRef<string | null>(null);
+  temporaryModelProviderRef.current = providerResolution.isTemporary ? providerResolution.effectiveProviderId : null;
+  const modelListProviderRef = useRef<string | null>(null);
   const [, setConfigOverview] = useState<CodexConfigOverview | null>(null);
 
   // Workspaces & Git State
@@ -1422,6 +1464,11 @@ const AppWorkspace: React.FC = () => {
   const confirmBeforeClosePendingRef = useRef(true);
   const confirmBeforeCloseRef = useRef<ConfirmBeforeCloseMode>("keyboardOnly");
   confirmBeforeCloseRef.current = confirmBeforeClose;
+  const [windowCloseBehavior, setWindowCloseBehavior] = useState<"minimizeToTray" | "minimize" | "exit">("minimizeToTray");
+  const [windowCloseBehaviorSaving, setWindowCloseBehaviorSaving] = useState(false);
+  const [windowCloseBehaviorError, setWindowCloseBehaviorError] = useState("");
+  const windowCloseBehaviorRef = useRef<"minimizeToTray" | "minimize" | "exit">("minimizeToTray");
+  windowCloseBehaviorRef.current = windowCloseBehavior;
   const [windowCloseConfirmOpen, setWindowCloseConfirmOpen] = useState(false);
   const [windowCloseDontAskAgain, setWindowCloseDontAskAgain] = useState(false);
   const [windowCloseSubmitting, setWindowCloseSubmitting] = useState(false);
@@ -1504,6 +1551,20 @@ const AppWorkspace: React.FC = () => {
   const [defaultWorkspaceFullViewSaving, setDefaultWorkspaceFullViewSaving] = useState(true);
   const [defaultWorkspaceFullViewError, setDefaultWorkspaceFullViewError] = useState("");
   const defaultWorkspaceFullViewPendingRef = useRef(true);
+  const [enabledReasoningEfforts, setEnabledReasoningEfforts] = useState<string[]>([...DEFAULT_ENABLED_REASONING_EFFORTS]);
+  const [enabledReasoningEffortsSaving, setEnabledReasoningEffortsSaving] = useState(false);
+  const [enabledReasoningEffortsError, setEnabledReasoningEffortsError] = useState("");
+  const [composerSpellCheck, setComposerSpellCheck] = useState(true);
+  const [composerSpellCheckSaving, setComposerSpellCheckSaving] = useState(false);
+  const [composerSpellCheckError, setComposerSpellCheckError] = useState("");
+  const [focusCompletedResponses, setFocusCompletedResponses] = useState(true);
+  const focusCompletedResponsesRef = useRef(true);
+  focusCompletedResponsesRef.current = focusCompletedResponses;
+  const [focusCompletedResponsesSaving, setFocusCompletedResponsesSaving] = useState(false);
+  const [focusCompletedResponsesError, setFocusCompletedResponsesError] = useState("");
+  const [collapseTestFiles, setCollapseTestFiles] = useState(false);
+  const [collapseTestFilesSaving, setCollapseTestFilesSaving] = useState(false);
+  const [collapseTestFilesError, setCollapseTestFilesError] = useState("");
   const [workbenchChatSession, setWorkbenchChatSession] = useState(0);
   const appliedFullViewSessionRef = useRef(-1);
   const [reviewLastResult, setReviewLastResult] = useState<string | null>(null);
@@ -1563,6 +1624,12 @@ const AppWorkspace: React.FC = () => {
   const [sidebarCreatedThread, setSidebarCreatedThread] = useState<Pick<ThreadSummary, "id" | "cwd" | "projectId"> | null>(null);
   const pendingNewThreadProjectRef = useRef<SidebarLocalProject | null>(null);
   const pendingProjectlessRef = useRef(false);
+  const homeProjectlessPrefRef = useRef(false);
+  const [, setHomeProjectlessTick] = useState(0);
+  const persistHomeProjectless = useCallback((next: boolean) => {
+    homeProjectlessPrefRef.current = next;
+    void tauriInvoke("desktop_state_set", { key: HOME_PROJECTLESS_KEY, value: next }).catch(() => {});
+  }, []);
   const [pinnedThreadIds, setPinnedThreadIds] = useState<string[]>([]);
   const threadPinRevisionRef = useRef(0);
   const [pinnedProjectIds, setPinnedProjectIds] = useState<string[] | null>(null);
@@ -2796,6 +2863,8 @@ const AppWorkspace: React.FC = () => {
     threadId: activeThreadId, cwd: activeThreadId ? activeWorkspace?.path : homeWorkspace?.path,
     authMethod: accountInfo?.account?.type ?? null,
     accountIdentity: modelAccountIdentity,
+    enabledReasoningEfforts: typeof enabledReasoningEfforts !== "undefined" ? enabledReasoningEfforts : undefined,
+    temporaryModelProvider: typeof temporaryModelProvider !== "undefined" ? temporaryModelProvider : null,
   });
   const {
     selectedModelId, defaultModelSelected, reasoningEffort, fastMode,
@@ -4950,13 +5019,32 @@ const AppWorkspace: React.FC = () => {
     setModelsLoading(true);
     setModelsError(null);
     try {
-      const list = await loadModelCatalog();
+      const providerArg = typeof modelListProviderRef !== "undefined" ? modelListProviderRef.current : null;
+      const list = providerArg ? await loadModelCatalog(providerArg) : await loadModelCatalog();
       if (revision !== modelCatalogRevisionRef.current) return;
       setModels(list);
     } catch (error) {
       if (revision === modelCatalogRevisionRef.current) setModelsError(`读取模型失败：${String(error)}`);
     } finally {
       if (revision === modelCatalogRevisionRef.current) setModelsLoading(false);
+    }
+  }, []);
+
+  const refreshModelProviders = useCallback(async (cwdOverride?: string) => {
+    const revision = ++modelProviderRevisionRef.current;
+    try {
+      const snapshot = await loadModelProviders(cwdOverride);
+      if (revision !== modelProviderRevisionRef.current) return;
+      setModelProviderCatalog(snapshot);
+      setTemporaryModelProvider((prev) => {
+        if (!prev) return null;
+        if (snapshot.managedProviderId) return null;
+        if (prev === snapshot.defaultProviderId) return null;
+        if (!snapshot.providers.some((p) => p.id === prev)) return null;
+        return prev;
+      });
+    } catch (error) {
+      console.warn("loadModelProviders failed:", error);
     }
   }, []);
 
@@ -5006,6 +5094,47 @@ const AppWorkspace: React.FC = () => {
     }
   }, []);
 
+  const handleSelectTemporaryModelProvider = useCallback((providerId: string | null) => {
+    if (modelProviderCatalog.managedProviderId) {
+      showAppToast("服务提供商由组织策略管理，无法临时切换。", "info");
+      return;
+    }
+    const trimmed = providerId?.trim() || null;
+    const normalized = !trimmed || trimmed === modelProviderCatalog.defaultProviderId ? null : trimmed;
+    setTemporaryModelProvider(normalized);
+    temporaryModelProviderRef.current = normalized;
+    const targetName =
+      modelProviderCatalog.providers.find((p) => p.id === (normalized || modelProviderCatalog.defaultProviderId))?.name ||
+      normalized ||
+      modelProviderCatalog.defaultProviderId;
+    if (normalized) {
+      showAppToast(`已临时切换服务提供商至「${targetName}」（未修改配置文件）`, "info");
+    } else {
+      showAppToast(`已恢复默认服务提供商「${targetName}」`, "info");
+    }
+  }, [modelProviderCatalog, showAppToast]);
+
+  const handleSetDefaultModelProvider = useCallback(async (providerId: string) => {
+    const trimmed = providerId.trim();
+    if (!trimmed) return;
+    try {
+      await setDefaultModelProvider(trimmed);
+      setTemporaryModelProvider(null);
+      temporaryModelProviderRef.current = null;
+      modelListProviderRef.current = null;
+      await Promise.all([
+        refreshModelProviders(activeWorkspace?.path || undefined),
+        refreshConfigOverview(),
+      ]);
+      await modelSelection.refreshPreferences();
+      await refreshModels();
+      const targetName = modelProviderCatalog.providers.find((p) => p.id === trimmed)?.name || trimmed;
+      showAppToast(`已将「${targetName}」设为默认服务提供商（已写入配置）`, "success");
+    } catch (error) {
+      showAppToast(`设置默认服务提供商失败：${String(error)}`, "error");
+    }
+  }, [activeWorkspace?.path, modelProviderCatalog.providers, modelSelection, refreshConfigOverview, refreshModelProviders, refreshModels, showAppToast]);
+
   const refreshRateLimits = useCallback(async () => {
     try {
       const limits = await callAppServer<any>("account/rateLimits/read", {});
@@ -5042,7 +5171,7 @@ const AppWorkspace: React.FC = () => {
   const gitPreferencesState = useGitPreferences();
   const codeReviewPreferencesState = useCodeReviewPreferences();
   const externalImportsState = useExternalImports(async () => {
-    await Promise.all([refreshConfigOverview(), refreshModels(), refreshThreads()]);
+    await Promise.all([refreshConfigOverview(), refreshModelProviders(), refreshModels(), refreshThreads()]);
   });
   const notificationContextRef = useRef({ route: activeRoute, ready: false });
   const notificationAccountRef = useRef<string | null>(null);
@@ -5336,6 +5465,18 @@ const AppWorkspace: React.FC = () => {
       if (disposed) return;
       const stop = await getCurrentWindow().onCloseRequested((event) => {
         if (allowWindowCloseRef.current) return;
+        if (!isThreadWindow) {
+          const behavior = windowCloseBehaviorRef.current;
+          if (behavior === "minimizeToTray" || behavior === "minimize") {
+            event.preventDefault();
+            void tauriInvoke("window_minimize_or_hide", { toTray: behavior === "minimizeToTray" })
+              .catch(() => getCurrentWindow().minimize())
+              .catch((error) => {
+                showAppToast(`无法最小化窗口：${String(error)}`, "error");
+              });
+            return;
+          }
+        }
         if (confirmBeforeCloseRef.current === "always") {
           event.preventDefault();
           setWindowCloseDontAskAgain(false);
@@ -5352,7 +5493,7 @@ const AppWorkspace: React.FC = () => {
       disposed = true;
       unlisten?.();
     };
-  }, [isQuickChatWindow]);
+  }, [isQuickChatWindow, isThreadWindow, showAppToast]);
 
   useEffect(() => {
     if (isQuickChatWindow) return;
@@ -5405,6 +5546,116 @@ const AppWorkspace: React.FC = () => {
     () => closeThemedDialog(false),
     true,
   );
+
+  useEffect(() => {
+    let cancelled = false;
+    tauriInvoke("desktop_state_get", { key: WINDOW_CLOSE_BEHAVIOR_KEY }).then(value => {
+      if (cancelled) return;
+      if (value === "minimizeToTray" || value === "minimize" || value === "exit") {
+        windowCloseBehaviorRef.current = value;
+        setWindowCloseBehavior(value);
+      }
+    }).catch(() => {});
+    tauriInvoke("desktop_state_get", { key: HOME_PROJECTLESS_KEY }).then(value => {
+      if (cancelled || value !== true) return;
+      homeProjectlessPrefRef.current = true;
+      if (activeRouteRef.current === "home" && !activeThreadIdRef.current) {
+        pendingProjectlessRef.current = true;
+        setHomeProjectlessTick(n => n + 1);
+      }
+    }).catch(() => {});
+    tauriInvoke("desktop_state_get", { key: ENABLED_REASONING_EFFORTS_KEY }).then(value => {
+      if (!cancelled && Array.isArray(value)) {
+        setEnabledReasoningEfforts(normalizeEnabledReasoningEfforts(value));
+      }
+    }).catch(() => {});
+    tauriInvoke("desktop_state_get", { key: COMPOSER_SPELL_CHECK_KEY }).then(value => {
+      if (!cancelled && typeof value === "boolean") setComposerSpellCheck(value);
+    }).catch(() => {});
+    tauriInvoke("desktop_state_get", { key: FOCUS_COMPLETED_RESPONSES_KEY }).then(value => {
+      if (!cancelled && typeof value === "boolean") setFocusCompletedResponses(value);
+    }).catch(() => {});
+    tauriInvoke("desktop_state_get", { key: CODE_REVIEW_COLLAPSE_TEST_FILES_KEY }).then(value => {
+      if (!cancelled && typeof value === "boolean") setCollapseTestFiles(value);
+    }).catch(() => {});
+    return () => { cancelled = true; };
+  }, []);
+
+  const handleSetWindowCloseBehavior = useCallback(async (value: "minimizeToTray" | "minimize" | "exit") => {
+    setWindowCloseBehaviorSaving(true);
+    setWindowCloseBehaviorError("");
+    try {
+      await tauriInvoke("desktop_state_set", { key: WINDOW_CLOSE_BEHAVIOR_KEY, value });
+      const saved = await tauriInvoke("desktop_state_get", { key: WINDOW_CLOSE_BEHAVIOR_KEY });
+      if (saved !== value) throw new Error("保存后读回不一致");
+      windowCloseBehaviorRef.current = value;
+      setWindowCloseBehavior(value);
+    } catch {
+      setWindowCloseBehaviorError("无法更新关闭按钮偏好设置");
+    } finally {
+      setWindowCloseBehaviorSaving(false);
+    }
+  }, []);
+
+  const handleSetEnabledReasoningEfforts = useCallback(async (next: string[]) => {
+    const normalized = normalizeEnabledReasoningEfforts(next);
+    setEnabledReasoningEffortsSaving(true);
+    setEnabledReasoningEffortsError("");
+    try {
+      await tauriInvoke("desktop_state_set", { key: ENABLED_REASONING_EFFORTS_KEY, value: normalized });
+      const saved = await tauriInvoke("desktop_state_get", { key: ENABLED_REASONING_EFFORTS_KEY });
+      setEnabledReasoningEfforts(normalizeEnabledReasoningEfforts(saved));
+    } catch {
+      setEnabledReasoningEffortsError("无法更新推理级别偏好设置");
+    } finally {
+      setEnabledReasoningEffortsSaving(false);
+    }
+  }, []);
+
+  const handleSetComposerSpellCheck = useCallback(async (value: boolean) => {
+    setComposerSpellCheckSaving(true);
+    setComposerSpellCheckError("");
+    try {
+      await tauriInvoke("desktop_state_set", { key: COMPOSER_SPELL_CHECK_KEY, value });
+      const saved = await tauriInvoke("desktop_state_get", { key: COMPOSER_SPELL_CHECK_KEY });
+      if (saved !== value) throw new Error("保存后读回不一致");
+      setComposerSpellCheck(value);
+    } catch {
+      setComposerSpellCheckError("未能保存拼写检查偏好设置");
+    } finally {
+      setComposerSpellCheckSaving(false);
+    }
+  }, []);
+
+  const handleSetFocusCompletedResponses = useCallback(async (value: boolean) => {
+    setFocusCompletedResponsesSaving(true);
+    setFocusCompletedResponsesError("");
+    try {
+      await tauriInvoke("desktop_state_set", { key: FOCUS_COMPLETED_RESPONSES_KEY, value });
+      const saved = await tauriInvoke("desktop_state_get", { key: FOCUS_COMPLETED_RESPONSES_KEY });
+      if (saved !== value) throw new Error("保存后读回不一致");
+      setFocusCompletedResponses(value);
+    } catch {
+      setFocusCompletedResponsesError("未能保存响应聚焦偏好设置");
+    } finally {
+      setFocusCompletedResponsesSaving(false);
+    }
+  }, []);
+
+  const handleSetCollapseTestFiles = useCallback(async (value: boolean) => {
+    setCollapseTestFilesSaving(true);
+    setCollapseTestFilesError("");
+    try {
+      await tauriInvoke("desktop_state_set", { key: CODE_REVIEW_COLLAPSE_TEST_FILES_KEY, value });
+      const saved = await tauriInvoke("desktop_state_get", { key: CODE_REVIEW_COLLAPSE_TEST_FILES_KEY });
+      if (saved !== value) throw new Error("保存后读回不一致");
+      setCollapseTestFiles(value);
+    } catch {
+      setCollapseTestFilesError("未能保存测试文件折叠偏好设置");
+    } finally {
+      setCollapseTestFilesSaving(false);
+    }
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -5563,6 +5814,7 @@ const AppWorkspace: React.FC = () => {
         setAppServerStatus(st);
         if (st.connected) {
           void restoreReviewResults();
+          void refreshModelProviders();
           refreshModels();
           refreshThreads();
           refreshPendingRequests();
@@ -5594,6 +5846,7 @@ const AppWorkspace: React.FC = () => {
         }
         if (status.connected) {
           void restoreReviewResults();
+          void refreshModelProviders();
           refreshModels();
           refreshThreads();
           refreshPendingRequests();
@@ -5795,6 +6048,18 @@ const AppWorkspace: React.FC = () => {
             if (eventTurnId) finishedTurnIdsRef.current.add(eventTurnId);
             turnLifecycleRef.current += 1;
             if (!activeTurnIdRef.current || activeTurnIdRef.current === eventTurnId) setIsStreaming(false);
+            if (focusCompletedResponsesRef.current && document.hasFocus()) {
+              requestAnimationFrame(() => {
+                const active = document.activeElement as HTMLElement | null;
+                if (active && (active.tagName === "TEXTAREA" || active.tagName === "INPUT" || active.isContentEditable)) return;
+                const replies = document.querySelectorAll<HTMLElement>(".assistant-message-bubble");
+                const latest = replies[replies.length - 1];
+                if (latest) {
+                  if (!latest.hasAttribute("tabindex")) latest.setAttribute("tabindex", "-1");
+                  latest.focus({ preventScroll: false });
+                }
+              });
+            }
           }
           if (eventThreadId && eventTurnId && shouldNotifyTurn(params)) void notify({
             id: `turn-${JSON.stringify([eventThreadId, eventTurnId])}`, category: "turn", threadId: eventThreadId,
@@ -6079,6 +6344,12 @@ const AppWorkspace: React.FC = () => {
                     merged.durationMs = Math.max(0, Date.now() - startedAt);
                   }
                 }
+              }
+            } else if (item.type === "sleep") {
+              if (method === "item/started" && typeof merged.startedAtMs !== "number") {
+                merged.startedAtMs = typeof existing.startedAtMs === "number" ? existing.startedAtMs : Date.now();
+              } else if (method === "item/completed" && typeof merged.completedAtMs !== "number") {
+                merged.completedAtMs = Date.now();
               }
             }
             return merged;
@@ -6418,6 +6689,7 @@ const AppWorkspace: React.FC = () => {
   }, [
     refreshWorkspacesAndMeta,
     refreshConfigOverview,
+    refreshModelProviders,
     refreshModels,
     refreshThreads,
     refreshGitStatus,
@@ -6715,6 +6987,7 @@ const AppWorkspace: React.FC = () => {
     if (activeRouteRef.current === "home" || (activeRouteRef.current === "thread" && !activeThreadIdRef.current)) {
       pendingProjectlessRef.current = false;
       pendingNewThreadProjectRef.current = null;
+      if (typeof persistHomeProjectless === "function") persistHomeProjectless(false);
     }
     // Optimistic active workspace update
     const cleanPath = path.replace(/^\\\\\?\\/, "");
@@ -6772,6 +7045,7 @@ const AppWorkspace: React.FC = () => {
           fileDedupeKey(workspace.path) === fileDedupeKey(project.rootPaths[0]))) throw new Error("项目选中状态未确认");
       pendingNewThreadProjectRef.current = project;
       pendingProjectlessRef.current = false;
+      persistHomeProjectless(false);
       setWorkspaces(selected.workspaces);
       setSidebarProjectMembership(selected.projectMembership);
     } catch (error) {
@@ -6810,6 +7084,7 @@ const AppWorkspace: React.FC = () => {
         if (activeRouteRef.current === "home" || (activeRouteRef.current === "thread" && !activeThreadIdRef.current)) {
           pendingProjectlessRef.current = false;
           pendingNewThreadProjectRef.current = null;
+          if (typeof persistHomeProjectless === "function") persistHomeProjectless(false);
         }
         setWorkspaces(updated);
         setProjectsRefreshToken((value) => value + 1);
@@ -7094,6 +7369,8 @@ const AppWorkspace: React.FC = () => {
           retireAppshotCapture(`${executionIdentityRef.current}:home`);
           pendingNewThreadProjectRef.current = project ?? null;
           pendingProjectlessRef.current = projectless;
+          if (typeof setHomeProjectlessTick === "function") setHomeProjectlessTick(n => n + 1);
+          if ((projectless || project || workspacePath) && typeof persistHomeProjectless === "function") persistHomeProjectless(projectless);
           setPermissionModes(previous => Object.fromEntries(Object.entries(previous).filter(([key]) => !key.includes(":draft:"))));
         }
         threadRequestRef.current += 1;
@@ -7169,9 +7446,10 @@ const AppWorkspace: React.FC = () => {
     return () => { if (workNewChatFactory.current === prepare) workNewChatFactory.current = null; };
   }, [modelAccountIdentity, readAppshotWorkAccess, commitNewThreadNavigation, homeCloud.setActive]);
 
-  const startNewThread = useCallback(async (workspacePath?: string, project?: SidebarLocalProject, projectless = false): Promise<void> => {
+  const startNewThread = useCallback(async (workspacePath?: string, project?: SidebarLocalProject, projectless?: boolean): Promise<void> => {
+    const resolvedProjectless = projectless ?? (!workspacePath && !project && typeof homeProjectlessPrefRef !== "undefined" && homeProjectlessPrefRef.current);
     const apply = async () => {
-      await commitNewThreadNavigation(workspacePath, project, projectless);
+      await commitNewThreadNavigation(workspacePath, project, resolvedProjectless);
     };
     if (personalizationNavigationGuardRef.current?.(() => { void apply(); }) === false) return;
     await apply();
@@ -7843,9 +8121,12 @@ const AppWorkspace: React.FC = () => {
         if (quickReview) prompt = buildQuickReviewPrompt(prompt, req.instructions?.trim());
         let threadId = inline ? currentId : null;
         if (!threadId) {
+          const temporaryProvider =
+            typeof temporaryModelProviderRef !== "undefined" ? temporaryModelProviderRef.current : null;
           const threadRes = await callAppServer<any>("thread/start", {
             cwd,
             model: configuration.model,
+            ...(temporaryProvider ? { modelProvider: temporaryProvider } : {}),
             approvalPolicy,
             approvalsReviewer,
             sandbox,
@@ -8421,11 +8702,14 @@ const AppWorkspace: React.FC = () => {
 
       if (!currentThreadId) {
         if (preparedWork && draftPolicyTicket !== committedWorkDraftPolicy.current) throw Error("发送前权限或项目已变化，输入已保留，请重新发送。");
+        const temporaryProvider =
+          typeof temporaryModelProviderRef !== "undefined" ? temporaryModelProviderRef.current : null;
         const startParams = {
           cwd: targetCwd || undefined,
           codexNativeScheduleTool: true,
           ...projectStartParams,
           model: configuration.model,
+          ...(temporaryProvider ? { modelProvider: temporaryProvider } : {}),
           approvalPolicy,
           approvalsReviewer,
           sandbox: sandboxMode,
@@ -8446,7 +8730,12 @@ const AppWorkspace: React.FC = () => {
         const bindCreatedThread = () => {
           pendingNewThreadProjectRef.current = null;
           pendingProjectlessRef.current = false;
-          setSidebarCreatedThread({ id: createdThreadId, cwd: targetCwd || undefined, projectId: startRes?.thread?.projectId });
+          setSidebarCreatedThread({ id: createdThreadId, cwd: targetCwd || undefined, projectId: projectless ? null : startRes?.thread?.projectId });
+          if (projectless) {
+            void tauriInvoke<SidebarProjectMembership>("thread_mark_projectless", { threadId: createdThreadId })
+              .then(membership => { if (membership) setSidebarProjectMembership(membership); })
+              .catch(() => {});
+          }
           moveHomeAttachmentsToThread(createdThreadId);
           moveHomeAppshotsToThread(createdThreadId);
           moveHomePromptToThread(createdThreadId);
@@ -8864,10 +9153,13 @@ const AppWorkspace: React.FC = () => {
           const projectStartParams = projectless ? { projectId: null, runtimeWorkspaceRoots: undefined } : threadStartProjectParams(pendingProject, targetCwd || undefined);
           const execution = await resolveExecutionContext(null, targetCwd || undefined, projectStartParams.runtimeWorkspaceRoots ?? (targetCwd ? [targetCwd] : []));
           if (!isCurrent()) return;
+          const temporaryProvider =
+            typeof temporaryModelProviderRef !== "undefined" ? temporaryModelProviderRef.current : null;
           const startRes = await callAppServer<any>("thread/start", {
             cwd: targetCwd || undefined,
             ...projectStartParams,
             model: configuration.model,
+            ...(temporaryProvider ? { modelProvider: temporaryProvider } : {}),
             approvalPolicy: execution.policy.approvalPolicy,
             approvalsReviewer: execution.policy.approvalsReviewer,
             sandbox: execution.policy.sandbox,
@@ -8880,6 +9172,11 @@ const AppWorkspace: React.FC = () => {
           hydrateThreadModel(threadId, { ...startRes, ...configuration });
           pendingNewThreadProjectRef.current = null;
           pendingProjectlessRef.current = false;
+          if (projectless && threadId) {
+            void tauriInvoke<SidebarProjectMembership>("thread_mark_projectless", { threadId })
+              .then(membership => { if (membership) setSidebarProjectMembership(membership); })
+              .catch(() => {});
+          }
           moveHomePromptToThread(threadId);
           activeThreadIdRef.current = threadId;
           if (targetCwd) setWorkspaceHints(previous => ({ ...previous, [threadId!]: targetCwd }));
@@ -9884,6 +10181,28 @@ const AppWorkspace: React.FC = () => {
   activeThreadCwdRef.current = activeThreadObj?.cwd || "";
   activeWorkspacePathRef.current = activeWorkspace?.path || "";
 
+  const activeThreadProviderId = activeThreadId ? (activeThreadObj?.modelProvider?.trim() || null) : null;
+  const activeModelListProvider = activeThreadId
+    ? activeThreadProviderId && activeThreadProviderId !== modelProviderCatalog.defaultProviderId
+      ? activeThreadProviderId
+      : null
+    : providerResolution.isTemporary
+      ? providerResolution.effectiveProviderId
+      : null;
+  modelListProviderRef.current = activeModelListProvider;
+  const lastFetchedModelListProviderRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!appServerStatus.connected) return;
+    if (lastFetchedModelListProviderRef.current === activeModelListProvider) return;
+    lastFetchedModelListProviderRef.current = activeModelListProvider;
+    void refreshModels();
+  }, [activeModelListProvider, appServerStatus.connected, refreshModels]);
+
+  const openModelProviderSettings = useCallback(() => {
+    setSettingsInitialSection("gateways");
+    setActiveRoute("settings");
+  }, []);
+
   useEffect(() => {
     if (!showGitMenu) return;
     const handleOutside = (event: MouseEvent) => {
@@ -10270,9 +10589,11 @@ const AppWorkspace: React.FC = () => {
     }
     if (command === "quit") {
       try {
+        allowWindowCloseRef.current = true;
         const { getCurrentWindow } = await import("@tauri-apps/api/window");
         await getCurrentWindow().close();
       } catch (error) {
+        allowWindowCloseRef.current = false;
         showAppToast(`无法关闭窗口：${String(error)}`, "error");
       }
       return;
@@ -10537,8 +10858,16 @@ const AppWorkspace: React.FC = () => {
   }, [turns.length, startNewThread, showAppToast, requestThemedConfirm]);
 
   const handleClearWorkspace = useCallback(() => {
+    if (activeRouteRef.current === "home" && !activeThreadIdRef.current) {
+      pendingNewThreadProjectRef.current = null;
+      pendingProjectlessRef.current = true;
+      setShowHomeProjectPopover(false);
+      setHomeProjectlessTick(n => n + 1);
+      persistHomeProjectless(true);
+      return;
+    }
     void startNewThread(undefined, undefined, true);
-  }, [startNewThread]);
+  }, [startNewThread, persistHomeProjectless]);
 
   const handleResetModelToDefault = useCallback(() => {
     const defaultModel = getDefaultModel(models, modelSelection.eligibilityContext);
@@ -11285,6 +11614,28 @@ const AppWorkspace: React.FC = () => {
     ]
   );
 
+  const activePersistentTurnStatus = useMemo(() => {
+    if (!isStreaming || reasoningEffort !== "persistent") return null;
+    for (let idx = turns.length - 1; idx >= 0; idx -= 1) {
+      const turn = turns[idx];
+      if (!turn || turn.status !== "running") continue;
+      const lastItem = turn.items[turn.items.length - 1];
+      if (lastItem?.type === "sleep" && lastItem.completedAtMs == null) {
+        return {
+          isSleeping: true,
+          startedAtMs: typeof lastItem.startedAtMs === "number" ? lastItem.startedAtMs : turn.startedAt ?? null,
+          durationMs: typeof lastItem.durationMs === "number" ? lastItem.durationMs : null,
+        };
+      }
+      return {
+        isSleeping: false,
+        startedAtMs: typeof turn.startedAt === "number" ? turn.startedAt : null,
+        durationMs: null,
+      };
+    }
+    return { isSleeping: false, startedAtMs: null, durationMs: null };
+  }, [isStreaming, reasoningEffort, turns]);
+
   const projectName =
     homeWorkspace?.label?.trim() ||
     (homeWorkspace?.path ? baseNameFsPath(homeWorkspace.path) || homeWorkspace.path : null);
@@ -11684,6 +12035,8 @@ const AppWorkspace: React.FC = () => {
       onDictationRecorded={voicePreferencesState.recordDictation}
       composerEnterBehavior={composerEnterBehavior}
       followUpMode={followUpMode}
+      spellCheck={composerSpellCheck}
+      persistentTurnStatus={activePersistentTurnStatus}
       hookReviewIndicator={threadHookReviewIndicator}
       contextUsageIndicator={contextUsageVisible && activeThreadId
         ? <ComposerContextUsage key={activeThreadId} usage={tokenUsage} /> : undefined}
@@ -11725,6 +12078,20 @@ const AppWorkspace: React.FC = () => {
       selectedModelId={activeWorkRestore ? "" : activeWorkContext ? activeWorkContext.model ?? "" : selectedModelId}
       modelReadOnlyReason={loadingThread ? "正在读取会话配置。" : null}
       modelDisplayLabel={activeWorkRestore ? "会话配置未就绪" : null}
+      modelProviders={activeWorkRestore || activeWorkContext || typeof modelProviderCatalog === "undefined" ? undefined : modelProviderCatalog.providers}
+      activeModelProviderId={typeof activeThreadProviderId !== "undefined" && activeThreadProviderId ? activeThreadProviderId : typeof providerResolution !== "undefined" ? providerResolution.effectiveProviderId : undefined}
+      defaultModelProviderId={typeof modelProviderCatalog !== "undefined" ? modelProviderCatalog.defaultProviderId : undefined}
+      isTemporaryModelProvider={!activeThreadId && typeof providerResolution !== "undefined" && providerResolution.isTemporary}
+      providerReadOnlyReason={
+        activeThreadId
+          ? "当前聊天已绑定服务提供商，新建聊天可切换其他提供商"
+          : typeof modelProviderCatalog !== "undefined" && modelProviderCatalog.managedProviderId
+            ? "服务提供商由组织策略管理"
+            : null
+      }
+      onSelectTemporaryModelProvider={typeof handleSelectTemporaryModelProvider !== "undefined" ? handleSelectTemporaryModelProvider : undefined}
+      onSetDefaultModelProvider={typeof modelProviderCatalog !== "undefined" && modelProviderCatalog.canChangeDefault && typeof handleSetDefaultModelProvider !== "undefined" ? handleSetDefaultModelProvider : undefined}
+      onOpenModelProviderSettings={typeof openModelProviderSettings !== "undefined" ? openModelProviderSettings : undefined}
       defaultModelSelected={activeWorkRestore || activeWorkContext ? false : defaultModelSelected}
       onSelectModel={activeWorkContext ? (id, useDefault) => {
         const model = useDefault ? getDefaultModel(models, modelSelection.eligibilityContext) : findModel(models, id);
@@ -12927,11 +13294,41 @@ const AppWorkspace: React.FC = () => {
                 error: confirmBeforeCloseError,
                 onChange: value => void handleSetConfirmBeforeClose(value),
               }}
+              windowCloseBehavior={{
+                behavior: windowCloseBehavior,
+                saving: windowCloseBehaviorSaving,
+                error: windowCloseBehaviorError,
+                onChange: value => void handleSetWindowCloseBehavior(value),
+              }}
               defaultFullView={{
                 enabled: defaultWorkspaceFullView,
                 saving: defaultWorkspaceFullViewSaving,
                 error: defaultWorkspaceFullViewError,
                 onChange: value => void handleSetDefaultWorkspaceFullView(value),
+              }}
+              reasoningEfforts={{
+                enabledEfforts: enabledReasoningEfforts,
+                saving: enabledReasoningEffortsSaving,
+                error: enabledReasoningEffortsError,
+                onChange: next => void handleSetEnabledReasoningEfforts(next),
+              }}
+              composerSpellCheck={{
+                enabled: composerSpellCheck,
+                saving: composerSpellCheckSaving,
+                error: composerSpellCheckError,
+                onChange: value => void handleSetComposerSpellCheck(value),
+              }}
+              focusCompletedResponses={{
+                enabled: focusCompletedResponses,
+                saving: focusCompletedResponsesSaving,
+                error: focusCompletedResponsesError,
+                onChange: value => void handleSetFocusCompletedResponses(value),
+              }}
+              collapseTestFiles={{
+                enabled: collapseTestFiles,
+                saving: collapseTestFilesSaving,
+                error: collapseTestFilesError,
+                onChange: value => void handleSetCollapseTestFiles(value),
               }}
               appServerStatus={appServerStatus}
               models={getPickerModels(models)}
@@ -12947,7 +13344,9 @@ const AppWorkspace: React.FC = () => {
                   customCliPath: cliPath || null,
                 })
               }
-              onConfigUpdated={async () => { await refreshConfigOverview(); await modelSelection.refreshPreferences(); await refreshModels(); }}
+              temporaryModelProviderId={providerResolution.isTemporary ? providerResolution.effectiveProviderId : null}
+              onSelectTemporaryModelProvider={handleSelectTemporaryModelProvider}
+              onConfigUpdated={async () => { await refreshConfigOverview(); if (typeof refreshModelProviders !== "undefined") await refreshModelProviders(typeof activeWorkspace !== "undefined" ? activeWorkspace?.path || undefined : undefined); await modelSelection.refreshPreferences(); await refreshModels(); }}
               onNavigateRoute={(r) => {
                 if (r === "plugins" || r === "skills") setPluginDirectoryMode("browse");
                 setActiveRoute(r);
@@ -13054,6 +13453,8 @@ const AppWorkspace: React.FC = () => {
                 onDictationRecorded={voicePreferencesState.recordDictation}
                 composerEnterBehavior={composerEnterBehavior}
                 followUpMode={followUpMode}
+                spellCheck={composerSpellCheck}
+                persistentTurnStatus={homeCloud.active ? null : activePersistentTurnStatus}
                 hookReviewIndicator={!homeCloud.active && !(productMode === "chatgpt" || (!!workHomeSession && workHomeModels.isWorkModel === false)) && appServerStatus.connected ? (
                   <ComposerHookReview
                     cwd={homeWorkspace?.path || null}
@@ -13113,6 +13514,14 @@ const AppWorkspace: React.FC = () => {
               defaultModelSelected={workHomeSession ? false : defaultModelSelected}
               modelReadOnlyReason={null}
               modelDisplayLabel={workHomeSession && workMessagePreparation?.status !== "ready" ? "Work 模型未就绪" : null}
+              modelProviders={workHomeSession || homeCloud.active || typeof modelProviderCatalog === "undefined" ? undefined : modelProviderCatalog.providers}
+              activeModelProviderId={typeof providerResolution !== "undefined" ? providerResolution.effectiveProviderId : undefined}
+              defaultModelProviderId={typeof modelProviderCatalog !== "undefined" ? modelProviderCatalog.defaultProviderId : undefined}
+              isTemporaryModelProvider={!workHomeSession && !homeCloud.active && typeof providerResolution !== "undefined" && providerResolution.isTemporary}
+              providerReadOnlyReason={typeof modelProviderCatalog !== "undefined" && modelProviderCatalog.managedProviderId ? "服务提供商由组织策略管理" : null}
+              onSelectTemporaryModelProvider={typeof handleSelectTemporaryModelProvider !== "undefined" ? handleSelectTemporaryModelProvider : undefined}
+              onSetDefaultModelProvider={typeof modelProviderCatalog !== "undefined" && modelProviderCatalog.canChangeDefault && typeof handleSetDefaultModelProvider !== "undefined" ? handleSetDefaultModelProvider : undefined}
+              onOpenModelProviderSettings={typeof openModelProviderSettings !== "undefined" ? openModelProviderSettings : undefined}
               onSelectModel={handleSelectComposerModel}
               reasoningEffort={workHomeSession && workMessagePreparation?.status === "ready" ? workMessagePreparation.reasoningEffort ?? "" : reasoningEffort}
               onSelectReasoningEffort={setReasoningEffort}
@@ -13655,6 +14064,7 @@ const AppWorkspace: React.FC = () => {
                 {turnDiffFiles.length > 0 && (
                   <TurnDiffPanel
                     files={turnDiffFiles}
+                    collapseTestFiles={collapseTestFiles}
                     onOpenFile={(filePath) => {
                       openPreviewFile(filePath);
                     }}

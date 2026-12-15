@@ -33,6 +33,16 @@ export interface TurnDiffPanelProps {
   reverted?: boolean;
   revertPending?: boolean;
   defaultInlineExpanded?: boolean;
+  collapseTestFiles?: boolean;
+}
+
+export function isTestFilePath(filePath: string): boolean {
+  const norm = filePath.replace(/\\/g, "/").toLowerCase();
+  return (
+    /(?:^|\/)(?:__tests__|tests?|specs?)\//.test(norm) ||
+    /\.(?:test|spec)\.[a-z0-9]+$/.test(norm) ||
+    /(?:_test|_spec)\.[a-z0-9]+$/.test(norm)
+  );
 }
 
 type DiffLineType = "add" | "del" | "hunk" | "meta" | "ctx";
@@ -202,6 +212,7 @@ export const TurnDiffPanel: React.FC<TurnDiffPanelProps> = ({
   reverted = false,
   revertPending = false,
   defaultInlineExpanded = false,
+  collapseTestFiles = false,
 }) => {
   const [expandedKeys, setExpandedKeys] = useState<string[]>([]);
   const [showAllFiles, setShowAllFiles] = useState(false);
@@ -228,13 +239,15 @@ export const TurnDiffPanel: React.FC<TurnDiffPanelProps> = ({
     const validKeys = new Set(parsedFiles.map((entry) => entry.key));
     setExpandedKeys((prev) => {
       if (defaultInlineExpanded && prev.length === 0 && parsedFiles.length > 0) {
-        return parsedFiles.map((entry) => entry.key);
+        return parsedFiles
+          .filter((entry) => !(collapseTestFiles && isTestFilePath(entry.file.path)))
+          .map((entry) => entry.key);
       }
       if (prev.length === 0) return prev;
       const next = prev.filter((key) => validKeys.has(key));
       return next.length === prev.length ? prev : next;
     });
-  }, [parsedFiles, defaultInlineExpanded]);
+  }, [parsedFiles, defaultInlineExpanded, collapseTestFiles]);
 
   const totalAdditions = useMemo(
     () => parsedFiles.reduce((sum, entry) => sum + entry.additions, 0),

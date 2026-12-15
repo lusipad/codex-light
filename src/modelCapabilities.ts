@@ -1,6 +1,69 @@
 import type { ModelConfiguration, ModelInfo, ModelReasoningOption, ModelServiceTier } from "./types";
 export type { ModelConfiguration } from "./types";
 
+/**
+ * Official 26.1209 (`dl1g` + `WPra` + `186717`) reasoning effort catalog and persistence key.
+ */
+export const ALL_REASONING_EFFORTS = [
+  "none",
+  "minimal",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+  "max",
+  "ultra",
+  "pro",
+  "persistent",
+] as const;
+
+export const STANDARD_REASONING_EFFORTS = [
+  "none",
+  "minimal",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+  "max",
+  "ultra",
+  "pro",
+] as const;
+
+export const DEFAULT_ENABLED_REASONING_EFFORTS = [
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+  "ultra",
+  "pro",
+  "persistent",
+] as const;
+
+export const ENABLED_REASONING_EFFORTS_KEY = "enabled-reasoning-efforts";
+
+export function normalizeEnabledReasoningEfforts(value: unknown): string[] {
+  if (!Array.isArray(value)) return [...DEFAULT_ENABLED_REASONING_EFFORTS];
+  const allowed = new Set<string>(ALL_REASONING_EFFORTS);
+  const seen = new Set<string>();
+  const normalized: string[] = [];
+  for (const item of value) {
+    if (typeof item === "string" && allowed.has(item) && !seen.has(item)) {
+      seen.add(item);
+      normalized.push(item);
+    }
+  }
+  return normalized.length > 0 ? normalized : [...DEFAULT_ENABLED_REASONING_EFFORTS];
+}
+
+export function isPersistentModeEnabled(efforts?: readonly string[] | null): boolean {
+  if (!efforts) return true;
+  return efforts.includes("persistent");
+}
+
+export function modelSupportsPersistent(model?: ModelInfo | null, context: ModelEligibilityContext = {}): boolean {
+  return getSupportedEfforts(model, context).some(option => option.reasoningEffort === "persistent");
+}
+
 export interface ModelEligibilityContext {
   configuredModel?: string | null;
   additionalAvailableModels?: readonly string[];

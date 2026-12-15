@@ -707,3 +707,46 @@
   opacity: 0.35;
   cursor: not-allowed;
 }
+
+/* Official 26.1209 Persistent Mode active turn status pill */
+.composer-persistent-timer {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  align-self: flex-start;
+  margin: 0 0 6px 8px;
+  padding: 2px 10px;
+  border-radius: 9999px;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 18px;
+  user-select: none;
+  white-space: nowrap;
+}
+
+.composer-persistent-timer.is-working {
+  color: var(--color-text-persistent, #6d28d9);
+  background: rgba(109, 40, 217, 0.08);
+}
+
+[data-theme="dark"] .composer-persistent-timer.is-working {
+  background: rgba(221, 214, 254, 0.12);
+}
+
+.composer-persistent-timer.is-sleeping {
+  color: var(--text-secondary);
+  background: var(--bg-pill);
+}
+
+.composer-persistent-timer-icon {
+  flex-shrink: 0;
+}
+
+@keyframes composerPersistentPulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.55; transform: scale(0.94); }
+}
+
+.composer-persistent-timer-icon.is-animated {
+  animation: composerPersistentPulse 1.8s ease-in-out infinite;
+}

@@ -328,6 +328,12 @@ function renderItemIcon(item: AutocompleteItem): React.ReactNode {
       return <FeedbackMessageIcon />;
     case "fast":
       return <BoltFastIcon />;
+    case "persistent":
+      return (
+        <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M5.1 10.6a2.6 2.6 0 1 1 0-5.2c1.45 0 2.35 1.15 2.9 2.6.55 1.45 1.45 2.6 2.9 2.6a2.6 2.6 0 1 0 0-5.2c-1.45 0-2.35 1.15-2.9 2.6-.55 1.45-1.45 2.6-2.9 2.6Z" />
+        </svg>
+      );
     case "reasoning":
       return <BrainIcon size={15} />;
     case "pet":
@@ -1283,6 +1289,35 @@ export function getSubmenuAutocompleteItems(
         }));
     }
 
+    case "persistent": {
+      const models = (ctx?.models ?? []).filter((m) => {
+        if (!Array.isArray(m.supportedReasoningEfforts)) return false;
+        const supports = m.supportedReasoningEfforts.some((entry) =>
+          (typeof entry === "string" ? entry : entry.reasoningEffort) === "persistent"
+        );
+        if (!supports) return false;
+        if (!q) return true;
+        const label = (m.displayName || m.model || m.id || "").toLowerCase();
+        return label.includes(q) || (m.model || m.id || "").toLowerCase().includes(q);
+      });
+      return models.map((m) => {
+        const modelId = m.model || m.id;
+        return {
+          id: `persistent:${modelId}`,
+          type: "submenu-option" as const,
+          icon: "persistent" as const,
+          title: m.displayName || modelId,
+          subtitle: "以持久模式运行",
+          insertText: "",
+          action: "select_model",
+          checked:
+            (ctx?.selectedModelId === modelId || ctx?.selectedModelId === m.id) &&
+            ctx?.reasoningEffort === "persistent",
+          payload: { modelId, reasoningEffort: "persistent", useDefaultModel: false },
+        };
+      });
+    }
+
     case "project": {
       const workspaces = ctx?.workspaces ?? [];
       const labelCounts = new Map<string, number>();
@@ -1316,12 +1351,12 @@ export function getSubmenuAutocompleteItems(
         });
       }
 
-      if (!q || "无 不在任何项目中工作 none".includes(q)) {
+      if (!q || "无 无项目 不在任何项目中工作 none no project".includes(q)) {
         items.push({
           id: "project:none",
           type: "submenu-option",
           icon: "chat",
-          title: "无",
+          title: "无项目",
           subtitle: "不在任何项目中工作",
           insertText: "",
           action: "select_project",

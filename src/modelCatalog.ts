@@ -1,14 +1,34 @@
 import { callAppServer } from "./bridge";
 import type { ModelInfo } from "./types";
 
-export async function loadModelCatalog(): Promise<ModelInfo[]> {
+export async function loadModelCatalog(modelProvider?: string | null): Promise<ModelInfo[]> {
+  const trimmedProvider = typeof modelProvider === "string" && modelProvider.trim() ? modelProvider.trim() : null;
   const models = new Map<string, ModelInfo>();
   const cursors = new Set<string>();
   let cursor: string | null = null;
+  let useProviderParam = Boolean(trimmedProvider);
   do {
-    const page: { data: ModelInfo[]; nextCursor?: string | null } = await callAppServer("model/list", {
-      cursor, includeHidden: true, limit: 100,
-    });
+    let page: { data: ModelInfo[]; nextCursor?: string | null };
+    try {
+      page = await callAppServer("model/list", {
+        cursor,
+        includeHidden: true,
+        limit: 100,
+        ...(useProviderParam && trimmedProvider ? { modelProvider: trimmedProvider } : {}),
+      });
+    } catch (error) {
+      const msg = String(error || "").toLowerCase();
+      if (useProviderParam && (msg.includes("unknown field") || msg.includes("invalid params") || msg.includes("modelprovider"))) {
+        useProviderParam = false;
+        page = await callAppServer("model/list", {
+          cursor,
+          includeHidden: true,
+          limit: 100,
+        });
+      } else {
+        throw error;
+      }
+    }
     if (!Array.isArray(page?.data)) throw Error("模型目录返回格式无效");
     for (const model of page.data) {
       if (!model || typeof model.id !== "string" || !model.id.trim()

@@ -296,6 +296,32 @@ export interface ComposerBoxProps {
     text: string;
     durationMs: number;
   }) => void;
+  /** Official 26.1209 Persistent mode active turn status (Working / Sleeping). */
+  persistentTurnStatus?: {
+    isSleeping: boolean;
+    startedAtMs: number | null;
+    durationMs?: number | null;
+  } | null;
+  /** Official 26.1209 `composer-spell-check` preference (default true). */
+  spellCheck?: boolean;
+  /** Model providers catalog & temporary/default provider switching. */
+  modelProviders?: Array<{ id: string; name: string; baseUrl?: string | null; isBuiltin?: boolean }>;
+  activeModelProviderId?: string;
+  defaultModelProviderId?: string;
+  isTemporaryModelProvider?: boolean;
+  providerReadOnlyReason?: string | null;
+  onSelectTemporaryModelProvider?: (providerId: string | null) => void;
+  onSetDefaultModelProvider?: (providerId: string) => void | Promise<void>;
+  onOpenModelProviderSettings?: () => void;
+}
+
+function formatPersistentClock(ms: number): string {
+  const totalSec = Math.max(0, Math.floor(ms / 1000));
+  const hours = Math.floor(totalSec / 3600);
+  const mins = Math.floor((totalSec % 3600) / 60);
+  const secs = totalSec % 60;
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return hours > 0 ? `${hours}:${pad(mins)}:${pad(secs)}` : `${pad(mins)}:${pad(secs)}`;
 }
 
 const PERMISSION_OPTIONS: Array<{
@@ -443,7 +469,24 @@ export const ComposerBox: React.FC<ComposerBoxProps> = ({
   textareaRef,
   voicePreferences,
   onDictationRecorded,
+  persistentTurnStatus = null,
+  spellCheck = true,
+  modelProviders,
+  activeModelProviderId,
+  defaultModelProviderId,
+  isTemporaryModelProvider,
+  providerReadOnlyReason,
+  onSelectTemporaryModelProvider,
+  onSetDefaultModelProvider,
+  onOpenModelProviderSettings,
 }) => {
+  const [persistentNowMs, setPersistentNowMs] = useState(() => Date.now());
+  useEffect(() => {
+    if (!persistentTurnStatus) return;
+    setPersistentNowMs(Date.now());
+    const id = window.setInterval(() => setPersistentNowMs(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, [persistentTurnStatus?.isSleeping, persistentTurnStatus?.startedAtMs, persistentTurnStatus?.durationMs]);
   const internalTextareaRef = useRef<HTMLTextAreaElement | null>(null);
   const actualTextareaRef = textareaRef || internalTextareaRef;
   const hasAppshotAttachmentHandler = typeof onAddAttachedFiles === "function";
@@ -1354,6 +1397,15 @@ export const ComposerBox: React.FC<ComposerBoxProps> = ({
         ? fastTierResolutionForSlash.reason ?? "当前账号或模型不支持此速度档"
         : null;
 
+    const persistentModels = models
+      .filter((m) =>
+        Array.isArray(m.supportedReasoningEfforts) &&
+        m.supportedReasoningEfforts.some(
+          (entry) => (typeof entry === "string" ? entry : entry.reasoningEffort) === "persistent"
+        )
+      )
+      .map((m) => ({ id: m.model || m.id, displayName: m.displayName || m.model || m.id }));
+
     return {
       variant,
       hasActiveThread: hasActiveThread ?? variant === "thread",
@@ -1376,6 +1428,8 @@ export const ComposerBox: React.FC<ComposerBoxProps> = ({
       modelsAvailable: models.length > 0 || !modelsError,
       reasoningEffort,
       supportedReasoningEfforts: supportedEffortsForMenu,
+      enabledReasoningEfforts: modelEligibilityContext?.enabledReasoningEfforts,
+      persistentModels,
       permissionMode: resolvedPermissionMode,
       autoReviewDenials,
       guardianDenialCount: guardianDenialCount ?? autoReviewDenials?.length ?? 0,
@@ -1569,6 +1623,21 @@ export const ComposerBox: React.FC<ComposerBoxProps> = ({
       if (autocompleteMode === "slash") onPromptInputChange("");
       closeAutocomplete();
       onTogglePlanMode();
+      return;
+    }
+    if (item.action === "enable_persistent_mode") {
+      if (autocompleteMode === "slash") onPromptInputChange("");
+      closeAutocomplete();
+      if (planMode) onTogglePlanMode();
+      if (onSelectConfiguration) {
+        onSelectConfiguration({
+          model: activeModelForMenu?.model || activeModelForMenu?.id || selectedModelId,
+          reasoningEffort: "persistent",
+          serviceTier: serviceTier ?? null,
+        });
+      } else {
+        onSelectReasoningEffort("persistent");
+      }
       return;
     }
     if (item.action === "open_goal_dialog") {
@@ -2430,15 +2499,47 @@ export const ComposerBox: React.FC<ComposerBoxProps> = ({
                       onChange={(event) => setProjectQuery(event.target.value)}
                       onKeyDown={(event) => {
                         if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229 || event.repeat) return;
-                        if (event.key === "Enter" && filteredWorkspaces.length > 0) {
-                          event.preventDefault();
-                          event.stopPropagation();
-                          onSelectWorkspace(filteredWorkspaces[0].path);
-                          closeComposerMenu();
+                        if (event.key === "Enter") {
+                          if (filteredWorkspaces.length > 0) {
+                            event.preventDefault();
+                            event.stopPropagation();
+                            onSelectWorkspace(filteredWorkspaces[0].path);
+                            closeComposerMenu();
+                          } else if (
+                            onClearWorkspace &&
+                            (!projectQuery.trim() || "无项目 不在项目中工作 no project none".includes(projectQuery.trim().toLocaleLowerCase()))
+                          ) {
+                            event.preventDefault();
+                            event.stopPropagation();
+                            closeComposerMenu();
+                            onClearWorkspace();
+                          }
                         }
                       }}
                     />
                   </div>
+                  {onClearWorkspace && (!projectQuery.trim() || "无项目 不在项目中工作 no project none".includes(projectQuery.trim().toLocaleLowerCase())) && (
+                    <button
+                      type="button"
+                      role="menuitemradio"
+                      aria-checked={!activeWorkspace}
+                      title="不在项目中工作"
+                      className={`popover-menu-item ${!activeWorkspace ? "selected" : ""}`}
+                      onClick={() => {
+                        closeComposerMenu();
+                        onClearWorkspace();
+                      }}
+                    >
+                      <div className="popover-item-body">
+                        <div className="popover-item-header">
+                          <CircleX size={14} aria-hidden="true" />
+                          <span className="popover-item-title">无项目</span>
+                        </div>
+                        <span className="popover-item-desc">不在项目中工作</span>
+                      </div>
+                      {!activeWorkspace && <CheckIcon size={13} />}
+                    </button>
+                  )}
                   {filteredWorkspaces.map((ws) => {
                     const normWs = ws.path.replace(/^\\\\\?\\/, "").replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
                     const normActive = (activeWorkspace?.path || "").replace(/^\\\\\?\\/, "").replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
@@ -2471,26 +2572,10 @@ export const ComposerBox: React.FC<ComposerBoxProps> = ({
                       </button>
                     );
                   })}
-                  {filteredWorkspaces.length === 0 && (
+                  {filteredWorkspaces.length === 0 && !(onClearWorkspace && (!projectQuery.trim() || "无项目 不在项目中工作 no project none".includes(projectQuery.trim().toLocaleLowerCase()))) && (
                     <div role="status" className="popover-section-label">未找到项目</div>
                   )}
                   <div className="popover-divider" />
-                  {activeWorkspace && onClearWorkspace && (
-                    <button
-                      type="button"
-                      role="menuitem"
-                      className="popover-menu-item"
-                      onClick={() => {
-                        closeComposerMenu();
-                        onClearWorkspace();
-                      }}
-                    >
-                      <div className="popover-item-header">
-                        <CloseIcon size={13} />
-                        <span className="popover-item-title">不在项目中工作</span>
-                      </div>
-                    </button>
-                  )}
                   <button
                     type="button"
                     role="menuitem"
@@ -2758,6 +2843,40 @@ export const ComposerBox: React.FC<ComposerBoxProps> = ({
       {/* Home ONLY: Top subtle UtilityBarSlot canopy (`912488#UtilityBarSlot`) */}
       {!chatgptMode && utilityBarVisible && variant === "home" && renderUtilityBar("home-top")}
 
+      {/* Official 26.1209 Persistent Mode active turn status pill (Working / Sleeping) */}
+      {!cloudActive && persistentTurnStatus && (
+        <div
+          className={`composer-persistent-timer ${persistentTurnStatus.isSleeping ? "is-sleeping" : "is-working"}`}
+          data-testid="composer-persistent-timer"
+          role="timer"
+          aria-live="off"
+        >
+          <svg
+            width="14"
+            height="14"
+            viewBox="0 0 16 16"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.5"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            className={`composer-persistent-timer-icon ${persistentTurnStatus.isSleeping ? "" : "is-animated"}`}
+            aria-hidden="true"
+          >
+            <path d="M5.1 10.6a2.6 2.6 0 1 1 0-5.2c1.45 0 2.35 1.15 2.9 2.6.55 1.45 1.45 2.6 2.9 2.6a2.6 2.6 0 1 0 0-5.2c-1.45 0-2.35 1.15-2.9 2.6-.55 1.45-1.45 2.6-2.9 2.6Z" />
+          </svg>
+          <span>
+            {persistentTurnStatus.isSleeping
+              ? persistentTurnStatus.startedAtMs != null && persistentTurnStatus.durationMs != null
+                ? `休眠中 ${formatPersistentClock(persistentTurnStatus.startedAtMs + persistentTurnStatus.durationMs - persistentNowMs)}`
+                : "休眠中"
+              : persistentTurnStatus.startedAtMs != null
+                ? `持续运行中 ${formatPersistentClock(persistentNowMs - persistentTurnStatus.startedAtMs)}`
+                : "持续运行中"}
+          </span>
+        </div>
+      )}
+
       {/* Optional Queued Messages Tray tightly coupled above the card */}
       {!cloudActive && queuedTray}
 
@@ -2951,8 +3070,11 @@ export const ComposerBox: React.FC<ComposerBoxProps> = ({
             ref={actualTextareaRef}
             className={`composer-textarea${hasRichDecorations ? " is-rich-overlay" : ""}`}
             rows={2}
+            spellCheck={spellCheck}
             placeholder={
-              !cloudActive && planMode
+              !cloudActive && persistentTurnStatus?.isSleeping
+                ? "发送消息以唤醒 Codex"
+                : !cloudActive && planMode
                 ? "描述你的任务以制定计划…"
                 : variant === "home"
                 ? "随心输入"
@@ -3156,6 +3278,14 @@ export const ComposerBox: React.FC<ComposerBoxProps> = ({
               onSelectModel={onSelectModel}
               onSelectReasoningEffort={onSelectReasoningEffort}
               onToggleFastMode={onToggleFastMode}
+              modelProviders={modelProviders}
+              activeModelProviderId={activeModelProviderId}
+              defaultModelProviderId={defaultModelProviderId}
+              isTemporaryModelProvider={isTemporaryModelProvider}
+              providerReadOnlyReason={providerReadOnlyReason}
+              onSelectTemporaryModelProvider={onSelectTemporaryModelProvider}
+              onSetDefaultModelProvider={onSetDefaultModelProvider}
+              onOpenModelProviderSettings={onOpenModelProviderSettings}
             />)}
 
             {/* Mic / Voice Dictation Button */}

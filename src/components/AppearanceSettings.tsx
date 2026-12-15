@@ -310,7 +310,18 @@ function ThemeCard({ state, variant, advanced = false, showTitle, editRevision, 
   </section>;
 }
 
-export const AppearanceSettings: React.FC<{ state: AppearanceState; onNotify?: (message: string, type: "success") => void }> = ({ state, onNotify }) => {
+export interface AppearanceTogglePreference {
+  enabled: boolean;
+  saving: boolean;
+  error: string;
+  onChange: (value: boolean) => void;
+}
+
+export const AppearanceSettings: React.FC<{
+  state: AppearanceState;
+  onNotify?: (message: string, type: "success") => void;
+  focusCompletedResponses?: AppearanceTogglePreference;
+}> = ({ state, onNotify, focusCompletedResponses }) => {
   const [advanced, setAdvanced] = useState(false);
   const [separateModes, setSeparateModes] = useState(false);
   const [resetting, setResetting] = useState(false);
@@ -402,6 +413,25 @@ export const AppearanceSettings: React.FC<{ state: AppearanceState; onNotify?: (
               <span className="switch-slider" aria-hidden="true" />
             </label>
           </div>
+          {focusCompletedResponses && (
+            <div className="appearance-setting-row">
+              <div><label htmlFor="appearance-focus-completed-responses">回复完成时自动聚焦</label>
+                <p id="appearance-focus-completed-responses-description">在聊天中等待时，于回复完成后自动将焦点移至回复开头</p>
+                {focusCompletedResponses.error && <p role="alert">{focusCompletedResponses.error}</p>}</div>
+              <label className="switch-control">
+                <input
+                  type="checkbox"
+                  role="switch"
+                  id="appearance-focus-completed-responses"
+                  checked={focusCompletedResponses.enabled}
+                  disabled={focusCompletedResponses.saving}
+                  aria-describedby="appearance-focus-completed-responses-description"
+                  onChange={event => focusCompletedResponses.onChange(event.target.checked)}
+                />
+                <span className="switch-slider" aria-hidden="true" />
+              </label>
+            </div>
+          )}
         </div>
         <div className="appearance-variant-cards">
           {variants.map(variant => <ThemeCard key={variant} state={controlsState} variant={variant} advanced showTitle={separateModes} editRevision={themeRevisions.current[variant]} />)}

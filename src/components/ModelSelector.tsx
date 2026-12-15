@@ -21,6 +21,14 @@ function ResetDefaultIcon({ size = 14 }: { size?: number }) {
   );
 }
 
+function PersistentLoopIcon({ size = 14, className = "" }: { size?: number; className?: string }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
+      <path d="M5.1 10.6a2.6 2.6 0 1 1 0-5.2c1.45 0 2.35 1.15 2.9 2.6.55 1.45 1.45 2.6 2.9 2.6a2.6 2.6 0 1 0 0-5.2c-1.45 0-2.35 1.15-2.9 2.6-.55 1.45-1.45 2.6-2.9 2.6Z" />
+    </svg>
+  );
+}
+
 export const EFFORT_LABELS: Record<string, string> = {
   none: "无",
   minimal: "极低",
@@ -31,12 +39,20 @@ export const EFFORT_LABELS: Record<string, string> = {
   xhigh: "极高",
   max: "Max",
   ultra: "Ultra",
+  pro: "Pro",
   persistent: "持续",
 };
 
 function formatModelName(model?: ModelInfo): string {
   const name = model?.displayName || model?.id || "默认";
   return name;
+}
+
+export interface ModelProviderChoice {
+  id: string;
+  name: string;
+  baseUrl?: string | null;
+  isBuiltin?: boolean;
 }
 
 export interface ModelSelectorProps {
@@ -66,6 +82,14 @@ export interface ModelSelectorProps {
   onSelectServiceTier?: (tier: string | null) => void;
   onSelectConfiguration?: (configuration: ModelConfiguration, useDefault?: boolean) => void;
   onResetToDefault?: () => void;
+  modelProviders?: ModelProviderChoice[];
+  activeModelProviderId?: string;
+  defaultModelProviderId?: string;
+  isTemporaryModelProvider?: boolean;
+  providerReadOnlyReason?: string | null;
+  onSelectTemporaryModelProvider?: (providerId: string | null) => void;
+  onSetDefaultModelProvider?: (providerId: string) => void | Promise<void>;
+  onOpenModelProviderSettings?: () => void;
 }
 
 export const ModelSelector: React.FC<ModelSelectorProps> = ({
@@ -95,8 +119,27 @@ export const ModelSelector: React.FC<ModelSelectorProps> = ({
   onSelectServiceTier,
   onSelectConfiguration,
   onResetToDefault,
+  modelProviders = [],
+  activeModelProviderId,
+  defaultModelProviderId,
+  isTemporaryModelProvider = false,
+  providerReadOnlyReason = null,
+  onSelectTemporaryModelProvider,
+  onSetDefaultModelProvider,
+  onOpenModelProviderSettings,
 }) => {
-  const [view, setView] = useState<"compact" | "models" | "recent">("compact");
+  const [view, setView] = useState<"compact" | "models" | "recent" | "providers">("compact");
+  const activeProviderEntry = useMemo(
+    () =>
+      modelProviders.find((p) => p.id === activeModelProviderId) ||
+      (activeModelProviderId
+        ? { id: activeModelProviderId, name: activeModelProviderId === "openai" ? "OpenAI" : activeModelProviderId, isBuiltin: activeModelProviderId === "openai" }
+        : null),
+    [modelProviders, activeModelProviderId],
+  );
+  const showProviderControls = Boolean(
+    modelProviders.length > 0 && (onSelectTemporaryModelProvider || onOpenModelProviderSettings),
+  );
   useEffect(() => { if (readOnlyReason && open) onOpenChange(false); }, [readOnlyReason, open, onOpenChange]);
   const [query, setQuery] = useState("");
   const [stagedEffort, setStagedEffort] = useState<{ modelKey: string; effort: string } | null>(null);
@@ -340,7 +383,7 @@ export const ModelSelector: React.FC<ModelSelectorProps> = ({
     if (event.key === "Escape") {
       event.preventDefault();
       event.stopPropagation();
-      if (typeof view !== "undefined" && view === "models" && (typeof recentOpen === "undefined" || !recentOpen)) {
+      if (typeof view !== "undefined" && (view === "models" || view === "providers") && (typeof recentOpen === "undefined" || !recentOpen)) {
         setView("compact");
         requestAnimationFrame(() => {
           const compactBtn = menuRef.current?.querySelector<HTMLButtonElement>(".model-compact-current");
@@ -409,9 +452,20 @@ export const ModelSelector: React.FC<ModelSelectorProps> = ({
             {showFastTriggerBolt && (
               <FastBoltIcon size={13} className="model-selector-fast-icon" />
             )}
+            {activeEffort?.reasoningEffort === "persistent" && (
+              <PersistentLoopIcon size={13} className="model-selector-persistent-icon" />
+            )}
+            {isTemporaryModelProvider && activeProviderEntry && (
+              <span className="model-selector-provider-badge" data-testid="composer-temp-provider-badge" title={`当前临时使用提供商：${activeProviderEntry.name}（未修改配置文件）`}>
+                临时·{activeProviderEntry.name}
+              </span>
+            )}
             <span className="model-selector-name">{formatModelName(activeModel)}</span>
             {activeEffort && (
-              <span className="model-selector-effort">
+              <span
+                className="model-selector-effort"
+                data-reasoning-effort={activeEffort.reasoningEffort}
+              >
                 {EFFORT_LABELS[activeEffort.reasoningEffort] || activeEffort.reasoningEffort}
               </span>
             )}
@@ -425,10 +479,10 @@ export const ModelSelector: React.FC<ModelSelectorProps> = ({
         <div
           ref={menuRef}
           id={menuId}
-          className={`composer-popover-menu bottom-right model-selector-popover ${view === "models" ? "model-list-view" : showingRecent ? "model-recent-view" : "model-compact-view"}`}
+          className={`composer-popover-menu bottom-right model-selector-popover ${view === "models" || view === "providers" ? "model-list-view" : showingRecent ? "model-recent-view" : "model-compact-view"}`}
           role="menu"
           tabIndex={-1}
-          aria-label={showingRecent ? "最近模型" : view === "models" ? "选择模型" : "模型与推理强度"}
+          aria-label={showingRecent ? "最近模型" : view === "providers" ? "选择服务提供商" : view === "models" ? "选择模型" : "模型与推理强度"}
           aria-busy={selectionPending}
           data-model-picker-view={showingRecent ? "recent" : view}
         >
@@ -504,7 +558,13 @@ export const ModelSelector: React.FC<ModelSelectorProps> = ({
 
                 <div className="model-compact-center">
                   {activeEffort && (
-                    <span className="model-compact-effort-badge">
+                    <span
+                      className="model-compact-effort-badge"
+                      data-reasoning-effort={activeEffort.reasoningEffort}
+                    >
+                      {activeEffort.reasoningEffort === "persistent" && (
+                        <PersistentLoopIcon size={12} className="model-selector-persistent-icon" />
+                      )}
                       {EFFORT_LABELS[activeEffort.reasoningEffort] || activeEffort.reasoningEffort}
                     </span>
                   )}
@@ -595,7 +655,139 @@ export const ModelSelector: React.FC<ModelSelectorProps> = ({
                     }}
                   />
                 </label>
+                {activeEffort?.reasoningEffort === "persistent" && (
+                  <div className="model-persistent-hint" role="note">
+                    持续处理长时间运行的任务，可能会更快达到使用限额。
+                  </div>
+                )}
+                {showProviderControls && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="model-provider-compact-row"
+                    aria-label="切换服务提供商"
+                    title={providerReadOnlyReason || "点击切换服务提供商（支持临时切换，不修改配置文件）"}
+                    disabled={unavailable || Boolean(providerReadOnlyReason && !onOpenModelProviderSettings)}
+                    onClick={() => {
+                      setView("providers");
+                      requestAnimationFrame(() => {
+                        const first = menuRef.current?.querySelector<HTMLButtonElement>(".model-provider-choice:not(:disabled)");
+                        (first ?? menuRef.current)?.focus({ preventScroll: true });
+                      });
+                    }}
+                  >
+                    <span className="model-provider-compact-label">提供商</span>
+                    <span className="model-provider-compact-value">
+                      <span>{activeProviderEntry?.name || "OpenAI"}</span>
+                      {isTemporaryModelProvider && <span className="model-provider-temp-tag">临时</span>}
+                      <ChevronRightIcon size={12} />
+                    </span>
+                  </button>
+                )}
               </div>
+            </>
+          ) : view === "providers" ? (
+            <>
+              <div className="model-list-header">
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="model-list-back"
+                  aria-label="返回"
+                  onClick={() => {
+                    setView("compact");
+                    requestAnimationFrame(() => {
+                      const compactBtn = menuRef.current?.querySelector<HTMLButtonElement>(".model-compact-current");
+                      (compactBtn ?? menuRef.current)?.focus({ preventScroll: true });
+                    });
+                  }}
+                >
+                  <ArrowLeftIcon size={13} />
+                  <span>返回</span>
+                </button>
+                <div className="model-list-heading">服务提供商</div>
+                {isTemporaryModelProvider && onSelectTemporaryModelProvider && !providerReadOnlyReason && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="model-provider-restore-btn"
+                    onClick={() => {
+                      onSelectTemporaryModelProvider(null);
+                      setView("compact");
+                    }}
+                  >
+                    恢复默认
+                  </button>
+                )}
+              </div>
+              <div className="model-provider-hint" role="note">
+                {providerReadOnlyReason || "点击即可临时切换，不修改 config.toml"}
+              </div>
+              <div className="model-choice-list">
+                {modelProviders.map((provider) => {
+                  const isCurrent = provider.id === (activeModelProviderId || defaultModelProviderId || "openai");
+                  const isDefault = provider.id === (defaultModelProviderId || "openai");
+                  return (
+                    <div key={provider.id} className={`model-provider-item-row ${isCurrent ? "selected" : ""}`}>
+                      <button
+                        type="button"
+                        role="menuitemradio"
+                        aria-checked={isCurrent}
+                        disabled={unavailable || Boolean(providerReadOnlyReason) || !onSelectTemporaryModelProvider}
+                        title={provider.baseUrl || (provider.isBuiltin ? "内置提供商" : provider.id)}
+                        className={`popover-menu-item model-choice model-provider-choice ${isCurrent ? "selected" : ""}`}
+                        onClick={() => {
+                          if (!onSelectTemporaryModelProvider || providerReadOnlyReason) return;
+                          onSelectTemporaryModelProvider(isDefault ? null : provider.id);
+                          setView("compact");
+                        }}
+                      >
+                        <div className="popover-item-body">
+                          <span className="popover-item-title">
+                            {provider.name}
+                            {isDefault && <span className="model-provider-default-tag">默认</span>}
+                            {isCurrent && isTemporaryModelProvider && <span className="model-provider-temp-tag">临时</span>}
+                          </span>
+                          <span className="popover-item-desc">
+                            {provider.baseUrl || (provider.isBuiltin ? "内置提供商" : provider.id)}
+                          </span>
+                        </div>
+                        {isCurrent && <CheckIcon size={13} />}
+                      </button>
+                      {!isDefault && onSetDefaultModelProvider && !providerReadOnlyReason && (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          className="model-provider-set-default-btn"
+                          title="写入 config.toml 设为默认服务提供商"
+                          disabled={unavailable}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            void onSetDefaultModelProvider(provider.id);
+                            setView("compact");
+                          }}
+                        >
+                          设为默认
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+              {onOpenModelProviderSettings && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="popover-menu-item model-provider-manage-btn"
+                  onClick={() => {
+                    closeMenu();
+                    onOpenModelProviderSettings();
+                  }}
+                >
+                  <span className="popover-item-title">管理服务提供商…</span>
+                  <ChevronRightIcon size={12} />
+                </button>
+              )}
             </>
           ) : (
             <>

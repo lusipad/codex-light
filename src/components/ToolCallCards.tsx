@@ -373,7 +373,9 @@ export function formatSystemEventText(evt: TurnItem, hookText?: string): string 
   }
   if (evt.type === "sleep") {
     const dur = formatCompactDurationInline(evt.durationMs);
-    return dur ? `等待操作完成 · ${dur}` : "等待操作完成";
+    const active = evt.completedAtMs == null && evt.startedAtMs != null;
+    if (active) return dur ? `休眠中 · ${dur}` : "休眠中";
+    return dur ? `已完成休眠 · ${dur}` : "已完成休眠";
   }
   if (evt.type === "modelRerouted") {
     const model = typeof evt.toModel === "string" && evt.toModel.trim() ? evt.toModel.trim() : "";

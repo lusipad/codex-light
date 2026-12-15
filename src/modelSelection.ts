@@ -62,10 +62,10 @@ export class ModelTurnLedger {
 interface ScopeSelection { configuration: ModelConfiguration; useDefault: boolean; tierKnown?: boolean }
 export interface ThreadHydrationToken { mutationRevision: number; requestRevision: number; accountIdentity?: string; accountRevision?: number }
 export interface ModelThreadSettings { model?: string | null; effort?: string | null; serviceTier?: string | null }
-interface Options { models: ModelInfo[]; connected: boolean; modelsLoading?: boolean; threadId?: string | null; cwd?: string | null; authMethod?: string | null; accountIdentity?: string }
+interface Options { models: ModelInfo[]; connected: boolean; modelsLoading?: boolean; threadId?: string | null; cwd?: string | null; authMethod?: string | null; accountIdentity?: string; enabledReasoningEfforts?: readonly string[]; temporaryModelProvider?: string | null }
 
 export function useModelSelection(options: Options) {
-  const { models, connected, modelsLoading = false, threadId, cwd, authMethod, accountIdentity = authMethod || "" } = options;
+  const { models, connected, modelsLoading = false, threadId, cwd, authMethod, accountIdentity = authMethod || "", enabledReasoningEfforts, temporaryModelProvider = null } = options;
   const [storedPreferences, setPreferences] = useState<ModelPreferences | null>(null);
   const [preferencesEpoch, setPreferencesEpoch] = useState(-1);
   const [selections, setSelections] = useState<Record<string, ScopeSelection>>({});
@@ -88,9 +88,9 @@ export function useModelSelection(options: Options) {
   }
   const accountRevision = identityEpoch.current.revision;
   const preferences = preferencesEpoch === accountRevision ? storedPreferences : null;
-  const scope = threadId ? `thread:${threadId}` : `draft:${cwd || ""}`;
-  const current = useRef({ scope, connected, modelsLoading, preferences, models, authMethod, cwd, threadId, accountIdentity, accountRevision });
-  current.current = { scope, connected, modelsLoading, preferences, models, authMethod, cwd, threadId, accountIdentity, accountRevision };
+  const scope = threadId ? `thread:${threadId}` : `draft:${cwd || ""}${temporaryModelProvider ? `:provider:${temporaryModelProvider}` : ""}`;
+  const current = useRef({ scope, connected, modelsLoading, preferences, models, authMethod, cwd, threadId, accountIdentity, accountRevision, temporaryModelProvider });
+  current.current = { scope, connected, modelsLoading, preferences, models, authMethod, cwd, threadId, accountIdentity, accountRevision, temporaryModelProvider };
 
   const refreshPreferences = useCallback(async () => {
     const revision = ++requestRevision.current;
@@ -118,10 +118,12 @@ export function useModelSelection(options: Options) {
   useEffect(() => { if (!connected) setSelections({}); }, [connected]);
   useEffect(() => { setSelections({}); setSelectionError(""); }, [accountIdentity]);
 
+  const effectiveProvider = temporaryModelProvider || (typeof preferences?.config.model_provider === "string" ? preferences.config.model_provider : "openai");
   const eligibilityContext: ModelEligibilityContext = { configuredModel: !threadId && selections[scope]?.useDefault
     ? preferences?.defaults.model : selections[scope]?.configuration.model || preferences?.defaults.model, authMethod,
-    isCustomModelProvider: typeof preferences?.config.model_provider === "string" && preferences.config.model_provider !== "openai",
-    hasConfiguredModelCatalog: typeof preferences?.config.model_catalog_json === "string" };
+    isCustomModelProvider: effectiveProvider !== "openai",
+    hasConfiguredModelCatalog: typeof preferences?.config.model_catalog_json === "string",
+    enabledReasoningEfforts };
   const serviceTierAccess = getServiceTierAccess(preferences, authMethod);
   const fallback = getDefaultModel(models, eligibilityContext);
   const defaultModelName = preferences?.defaults.model || fallback?.model || fallback?.id || "";
@@ -166,7 +168,7 @@ export function useModelSelection(options: Options) {
       if (target.threadId) {
         await callAppServer("thread/settings/update", { threadId: target.threadId, model: desired.configuration.model,
           effort: desired.configuration.reasoningEffort, serviceTier: desired.configuration.serviceTier });
-      } else if (persistAsDefault) {
+      } else if (persistAsDefault && !target.temporaryModelProvider) {
         if (!target.preferences) throw new Error("尚未读取默认配置版本");
         const saved = await tauriInvoke<ModelPreferences>("model_preferences_write_default", { cwd: target.cwd || undefined,
           expectedVersion: target.preferences.revision, configuration: useDefault ? { model: null, reasoningEffort: null, serviceTier: null } : desired.configuration });

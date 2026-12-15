@@ -2405,6 +2405,35 @@ impl DesktopStateManager {
         Ok(())
     }
 
+    pub fn mark_thread_projectless(&self, thread_id: &str, state_path: &Path) -> Result<Value, String> {
+        let trimmed = thread_id.trim();
+        if trimmed.is_empty() {
+            return Err("thread_id 不能为空".into());
+        }
+        let mut guard = self.state_map.lock().unwrap();
+        let mut next = guard.clone();
+        if let Some(assignments) = next
+            .get_mut("thread-project-assignments")
+            .and_then(Value::as_object_mut)
+        {
+            assignments.remove(trimmed);
+        }
+        let projectless = next
+            .entry("projectless-thread-ids")
+            .or_insert_with(|| json!([]));
+        if !projectless.is_array() {
+            *projectless = json!([]);
+        }
+        let items = projectless.as_array_mut().unwrap();
+        if !items.iter().any(|id| id.as_str() == Some(trimmed)) {
+            items.push(json!(trimmed));
+        }
+        persist_state_map(&next, state_path)?;
+        *guard = next;
+        drop(guard);
+        Ok(self.sidebar_project_membership())
+    }
+
     fn persist_project_move_error(
         &self, thread_id: &str, state_path: &Path, error: Option<String>,
     ) -> Result<(), String> {
@@ -4767,5 +4796,35 @@ mod project_appearances_tests {
         assert!(!path.exists());
 
         let _ = fs::remove_dir(&directory);
+    }
+
+    #[test]
+    fn mark_thread_projectless_persists_and_clears_assignment() {
+        let dir = std::env::temp_dir().join(format!("codex-mark-projectless-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("global-state.json");
+        let manager = manager_with(json!({
+            "thread-project-assignments": { "t-1": { "projectId": "p-1" } },
+            "projectless-thread-ids": ["t-existing"]
+        }));
+
+        assert!(manager.mark_thread_projectless("   ", &path).is_err());
+
+        let membership = manager.mark_thread_projectless("t-1", &path).unwrap();
+        let ids = membership["projectlessThreadIds"].as_array().unwrap();
+        assert!(ids.contains(&json!("t-existing")));
+        assert!(ids.contains(&json!("t-1")));
+        assert!(membership["threadProjectAssignments"].as_object().unwrap().get("t-1").is_none());
+
+        // Calling again must deduplicate
+        let membership2 = manager.mark_thread_projectless("t-1", &path).unwrap();
+        assert_eq!(membership2["projectlessThreadIds"].as_array().unwrap().len(), 2);
+
+        // Disk persistence round-trip
+        let saved: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(saved["projectless-thread-ids"], json!(["t-existing", "t-1"]));
+        assert!(saved["thread-project-assignments"].get("t-1").is_none());
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

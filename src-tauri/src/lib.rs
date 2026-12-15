@@ -1576,6 +1576,28 @@ async fn thread_project_move_commit(
 }
 
 #[tauri::command]
+fn window_minimize_or_hide(
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+    to_tray: bool,
+) -> Result<(), String> {
+    if to_tray && app.tray_by_id(menu::TRAY_ICON_ID).is_some() {
+        window.hide().map_err(|error| error.to_string())
+    } else {
+        window.minimize().map_err(|error| error.to_string())
+    }
+}
+
+#[tauri::command]
+fn thread_mark_projectless(
+    state: State<'_, AppState>,
+    thread_id: String,
+) -> Result<Value, String> {
+    let state_path = state::desktop_global_state_path();
+    state.desktop_state.mark_thread_projectless(&thread_id, &state_path)
+}
+
+#[tauri::command]
 async fn thread_project_move_reconcile(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -3359,6 +3381,8 @@ pub fn run() {
             thread_project_move_prepare,
             thread_project_move_commit,
             thread_project_move_reconcile,
+            thread_mark_projectless,
+            window_minimize_or_hide,
             pick_folder_dialog,
             pick_project_source_folders,
             pick_files_dialog,

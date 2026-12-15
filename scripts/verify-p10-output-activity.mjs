@@ -612,7 +612,7 @@ const iconStubs = new Proxy(
   assert.equal(formatSystemEventText({ type: "contextCompaction" }), "上下文已自动压缩");
   assert.equal(formatSystemEventText({ type: "enteredReviewMode" }), "已进入代码审查模式");
   assert.equal(formatSystemEventText({ type: "exitedReviewMode" }), "已退出代码审查模式");
-  assert.equal(formatSystemEventText({ type: "sleep", durationMs: 5000 }), "等待操作完成 · 5s");
+  assert.equal(formatSystemEventText({ type: "sleep", durationMs: 5000 }), "已完成休眠 · 5s");
 
   const sysTree = harness.render(SystemEventActivityRow, {
     item: { id: "s1", type: "contextCompaction" },

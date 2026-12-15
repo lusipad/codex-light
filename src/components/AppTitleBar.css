@@ -22,8 +22,13 @@ html:root {
 .app-titlebar [popover],
 .app-window-controls,
 .app-window-control,
-.app-window-control svg {
+.app-window-control svg,
+.app-window-control * {
   -webkit-app-region: no-drag;
+}
+
+.app-window-control svg {
+  pointer-events: none;
 }
 
 /* Official 26.1120 leading span: aligns [|] at x=8 (52px rail) and < > at x=270/304 (340px sidebar) */
@@ -208,6 +213,8 @@ html:root {
 }
 
 .app-window-controls {
+  position: relative;
+  z-index: 2;
   display: flex;
   align-items: stretch;
   height: 100%;

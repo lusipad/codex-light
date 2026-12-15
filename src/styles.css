@@ -58,6 +58,8 @@
 
   --accent-blue: var(--palette-accent-blue, #3a83f7);
   --accent-green: #10a37f;
+  --color-persistent-solid: #6d28d9;
+  --color-text-persistent: #ddd6fe;
   --accent-amber: #f59e0b;
   --accent-red: #ef4444;
 
@@ -118,6 +120,8 @@
 
   --scrollbar-thumb: rgba(26, 28, 31, 0.14);
   --scrollbar-thumb-hover: rgba(26, 28, 31, 0.26);
+  --color-persistent-solid: #6d28d9;
+  --color-text-persistent: #6d28d9;
 }
 
 [data-theme="dark"] { color-scheme: dark; }

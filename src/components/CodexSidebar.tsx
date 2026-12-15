@@ -837,6 +837,15 @@ export const CodexSidebar: React.FC<CodexSidebarProps> = ({
     setOrganizeMode(mode);
     localStorage.setItem("codex_sidebar_organize_mode", mode);
   };
+  const hasAnyExpandedProject = sidebarProjects.ordinary.some((group) => expandedProjects[group.key] !== false);
+  const toggleCollapseAllProjects = () => {
+    const nextExpanded = !hasAnyExpandedProject;
+    setExpandedProjects((prev) => {
+      const next = { ...prev };
+      for (const group of sidebarProjects.ordinary) next[group.key] = nextExpanded;
+      return next;
+    });
+  };
   const organizeItems: ThreadActionItem[] = [
     {
       id: "organize-sidebar", label: "整理侧边栏",
@@ -2122,6 +2131,18 @@ export const CodexSidebar: React.FC<CodexSidebarProps> = ({
             项目
           </span>
           <div className="sidebar-section-tools">
+            {organizeMode === "project" && sidebarProjects.ordinary.length > 0 && (
+              <button
+                type="button"
+                className="sidebar-mini-tool-btn"
+                data-action="collapse-all-projects"
+                onClick={toggleCollapseAllProjects}
+                aria-label={hasAnyExpandedProject ? "全部折叠项目" : "全部展开项目"}
+                title={hasAnyExpandedProject ? "全部折叠项目" : "全部展开项目"}
+              >
+                {hasAnyExpandedProject ? <ChevronDownIcon size={12} /> : <ChevronRightIcon size={12} />}
+              </button>
+            )}
             <ThreadActionsMenu
               items={projectOrganizeItems}
               triggerAriaLabel="项目侧边栏选项"

@@ -160,6 +160,7 @@ export interface ThreadSummary {
   updatedAt?: number;
   recencyAt?: number | null;
   model?: string | null;
+  modelProvider?: string | null;
   status?: { type: string; activeFlags?: string[] } | string;
   /** 会话所属自定义分区（`thread/list` 的 `section` 对象），null 表示未分组。 */
   section?: string | { id: string; name?: string; appearance?: unknown } | null;

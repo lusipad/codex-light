@@ -164,6 +164,10 @@ function mount({ maximized = false, pendingListen = false, pendingQuery = false,
 }
 {
   const appSource = fs.readFileSync("src/App.tsx", "utf8");
+  const defaultCap = JSON.parse(fs.readFileSync("src-tauri/capabilities/default.json", "utf8"));
+  assert.ok(defaultCap.permissions.includes("core:window:allow-hide"), "default.json must grant core:window:allow-hide for minimize-to-tray");
+  assert.ok(appSource.includes('WINDOW_CLOSE_BEHAVIOR_KEY = "window-close-behavior"'), "App.tsx must persist window-close-behavior");
+  assert.ok(appSource.includes('tauriInvoke("window_minimize_or_hide"'), "App.tsx must route main window close to window_minimize_or_hide by default");
   const confirmCloseMatch = appSource.match(/const handleConfirmWindowClose = useCallback\(async \(\) => \{[\s\S]*?\}, \[windowCloseDontAskAgain/);
   assert.ok(confirmCloseMatch, "src/App.tsx must define handleConfirmWindowClose");
   assert.ok(

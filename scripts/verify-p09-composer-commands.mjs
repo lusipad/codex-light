@@ -179,6 +179,7 @@ const memoriesDialogMod = loadTsModule("src/components/ComposerMemoriesDialog.ts
     "model",
     "reasoning",
     "fast",
+    "persistent",
     "goal",
     "project",
     "chat",
@@ -283,6 +284,7 @@ console.log("PASS 1: All 28 official slash commands present, zero fake inserts, 
       "反馈",
       "在项目中使用 Work",
       "快速",
+      "持久模式",
       "推理",
       "智能伙伴",
       "模型",
@@ -493,7 +495,7 @@ console.log("PASS 3: Unified `+`/`@` popover (zero @电脑/recentThreads) & `$` 
   const projectSub = autoMod.getSubmenuAutocompleteItems("project", "", subCtx);
   assert.equal(projectSub[0].subtitle, "D:/a/app", "duplicate project label disambiguates with path");
   assert.equal(projectSub[2].subtitle, undefined, "unique project label omits verbose path");
-  assert.equal(projectSub[3].title, "无", "project submenu includes projectless option");
+  assert.equal(projectSub[3].title, "无项目", "project submenu includes projectless option");
 
   assert.equal(autoMod.getSubmenuAutocompleteItems("fork", "", subCtx).length, 2);
   assert.equal(autoMod.getSubmenuAutocompleteItems("review", "", subCtx).length, 2);

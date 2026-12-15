@@ -19,6 +19,7 @@ export type SlashSubmenuId =
   | "mcp"
   | "model"
   | "reasoning"
+  | "persistent"
   | "project"
   | "fork"
   | "review"
@@ -36,6 +37,7 @@ export type SlashCommandIconId =
   | "model"
   | "reasoning"
   | "fast"
+  | "persistent"
   | "goal"
   | "folder"
   | "chat"
@@ -113,6 +115,8 @@ export interface SlashCommandContext {
   modelsAvailable?: boolean;
   reasoningEffort?: string | null;
   supportedReasoningEfforts?: ReadonlyArray<string | { reasoningEffort: string; description?: string }>;
+  enabledReasoningEfforts?: ReadonlyArray<string>;
+  persistentModels?: ReadonlyArray<{ id: string; displayName?: string }>;
   permissionMode?: "custom" | "ask" | "auto" | "full";
   autoReviewDenials?: ReadonlyArray<AutoReviewDenialItem>;
   guardianDenialCount?: number;
@@ -163,6 +167,7 @@ export const OFFICIAL_REASONING_EFFORT_LABELS: Readonly<Record<string, string>> 
   xhigh: "极高",
   max: "Max",
   ultra: "Ultra",
+  pro: "Pro",
   persistent: "持续",
 };
 
@@ -356,10 +361,21 @@ const RAW_OFFICIAL_SLASH_COMMANDS: SlashCommand[] = [
     requiresEmptyComposer: false,
   },
   {
+    id: "persistent",
+    command: "/persistent",
+    title: "持久模式",
+    description: "持续处理长时间运行的任务",
+    kind: "action",
+    action: "enable_persistent_mode",
+    aliases: ["persistent", "persistent mode", "持久", "持续", "持久模式"],
+    icon: "persistent",
+    requiresEmptyComposer: false,
+  },
+  {
     id: "goal",
     command: "/goal",
     title: "目标",
-    description: "设置要持续追求的目标",
+    description: "使用持久模式或目标跟踪持续推进长时间任务",
     kind: "action",
     action: "open_goal_dialog",
     aliases: ["goal", "目标"],
@@ -721,6 +737,36 @@ export function getContextualSlashCommands(ctx?: SlashCommandContext): SlashComm
         if (ctx.serviceTierDisabledReason) {
           cmd.disabled = true;
           cmd.disabledReason = ctx.serviceTierDisabledReason;
+        }
+        break;
+      }
+      case "persistent": {
+        const persistentAllowed =
+          !ctx.enabledReasoningEfforts || ctx.enabledReasoningEfforts.includes("persistent");
+        const currentSupportsPersistent = Boolean(
+          ctx.supportedReasoningEfforts?.some((entry) =>
+            (typeof entry === "string" ? entry : entry.reasoningEffort) === "persistent"
+          )
+        );
+        const persistentModels = ctx.persistentModels ?? [];
+        visible = isLocal && !isSideChat;
+        if (!persistentAllowed) {
+          cmd.disabled = true;
+          cmd.disabledReason = "请在“常规”设置中开启持久模式";
+        } else if (currentSupportsPersistent) {
+          cmd.description =
+            ctx.reasoningEffort === "persistent"
+              ? "已处于持久模式 · 持续处理长时间运行的任务"
+              : "持续处理长时间运行的任务";
+          cmd.hasSubmenu = false;
+          cmd.submenuId = undefined;
+        } else if (persistentModels.length > 0) {
+          cmd.description = "选择支持持久模式的模型";
+          cmd.hasSubmenu = true;
+          cmd.submenuId = "persistent";
+        } else {
+          cmd.disabled = true;
+          cmd.disabledReason = "当前账号或模型目录暂未提供支持持久模式的模型";
         }
         break;
       }

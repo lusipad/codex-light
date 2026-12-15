@@ -1,12 +1,15 @@
 import React, { useCallback, useEffect, useId, useRef, useState } from "react";
 import { Check, Ellipsis, Plus, RotateCw } from "lucide-react";
 import { configBatchWrite, configRead, configRequirementsRead, type ConfigEdit } from "../config";
+import { setDefaultModelProvider } from "../modelProviders";
 import { GeneralPreferenceSelect } from "./GeneralPreferenceSelect";
 import "./GatewaysSettings.css";
 
 export interface GatewaysSettingsProps {
   cwd?: string;
   connected?: boolean;
+  temporaryProviderId?: string | null;
+  onSelectTemporaryProvider?: (providerId: string | null) => void;
   onConfigUpdated?: () => void;
   onRestartAppServer?: () => void | Promise<unknown>;
   onNotify?: (message: string, type?: "success" | "error") => void;
@@ -61,6 +64,8 @@ function readManagedModelProvider(requirements: unknown): string | null {
 export const GatewaysSettings: React.FC<GatewaysSettingsProps> = ({
   cwd,
   connected = true,
+  temporaryProviderId = null,
+  onSelectTemporaryProvider,
   onConfigUpdated,
   onRestartAppServer,
   onNotify,
@@ -187,12 +192,10 @@ export const GatewaysSettings: React.FC<GatewaysSettingsProps> = ({
     setOpenMenuId(null);
     setBusy(true);
     try {
-      await configBatchWrite(
-        [{ keyPath: "model_provider", value: targetId, mergeStrategy: "replace" }],
-        { reloadUserConfig: true }
-      );
+      await setDefaultModelProvider(targetId);
       if (!mounted.current) return;
       setActiveProvider(targetId);
+      onSelectTemporaryProvider?.(null);
       setRestartNeeded(true);
       onConfigUpdated?.();
     } catch {
@@ -203,6 +206,13 @@ export const GatewaysSettings: React.FC<GatewaysSettingsProps> = ({
       if (mounted.current) setBusy(false);
     }
   };
+
+  const temporaryActive = Boolean(temporaryProviderId && temporaryProviderId !== activeProvider);
+  const temporaryProviderName = temporaryActive
+    ? temporaryProviderId === "openai"
+      ? "OpenAI"
+      : providers.find(p => p.id === temporaryProviderId)?.name || temporaryProviderId
+    : null;
 
   const handleSaveDraft = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -324,6 +334,21 @@ export const GatewaysSettings: React.FC<GatewaysSettingsProps> = ({
 
   return (
     <div className="settings-scroll-container gateways-settings" data-testid="gateways-settings">
+      {temporaryActive && onSelectTemporaryProvider && (
+        <div className="gateways-restart-banner" role="status" data-testid="gateways-temp-banner">
+          <div className="gateways-restart-copy">
+            <strong>当前正在临时使用「{temporaryProviderName}」</strong>
+            <span>仅对当前运行中的新聊天生效，未修改 config.toml。</span>
+          </div>
+          <button
+            type="button"
+            className="gateways-secondary-btn"
+            onClick={() => onSelectTemporaryProvider(null)}
+          >
+            恢复默认提供商
+          </button>
+        </div>
+      )}
       {effectiveRestartPending && (
         <div className="gateways-restart-banner" role="status">
           <div className="gateways-restart-copy">
@@ -393,13 +418,41 @@ export const GatewaysSettings: React.FC<GatewaysSettingsProps> = ({
                   {activeProvider === "openai" && (
                     <span className="gateways-active-pill">
                       <Check size={12} aria-hidden="true" />
-                      <span>当前</span>
+                      <span>默认</span>
+                    </span>
+                  )}
+                  {temporaryActive && temporaryProviderId === "openai" && (
+                    <span className="gateways-active-pill" data-temp-provider="true">
+                      <Check size={12} aria-hidden="true" />
+                      <span>临时使用中</span>
                     </span>
                   )}
                 </div>
                 <span className="gateways-row-subtitle">内置提供商</span>
               </div>
               <div className="gateways-row-trailing">
+                {onSelectTemporaryProvider && !isManaged && (
+                  temporaryActive && temporaryProviderId === "openai" ? (
+                    <button
+                      type="button"
+                      className="gateways-secondary-btn"
+                      disabled={!connected || busy}
+                      onClick={() => onSelectTemporaryProvider(null)}
+                    >
+                      恢复默认
+                    </button>
+                  ) : activeProvider !== "openai" ? (
+                    <button
+                      type="button"
+                      className="gateways-secondary-btn"
+                      disabled={!connected || busy}
+                      title="仅在本次会话临时使用 OpenAI，不修改 config.toml"
+                      onClick={() => onSelectTemporaryProvider("openai")}
+                    >
+                      临时使用
+                    </button>
+                  ) : null
+                )}
                 <span className="gateways-status-badge">{renderStatusText("openai")}</span>
                 <div className="gateways-menu-wrap" ref={openMenuId === "openai" ? menuContainerRef : undefined}>
                   <button
@@ -415,6 +468,19 @@ export const GatewaysSettings: React.FC<GatewaysSettingsProps> = ({
                   </button>
                   {openMenuId === "openai" && (
                     <div className="gateways-menu" role="menu" aria-label="OpenAI 的操作">
+                      {onSelectTemporaryProvider && !isManaged && activeProvider !== "openai" && (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          disabled={!connected || busy}
+                          onClick={() => {
+                            setOpenMenuId(null);
+                            onSelectTemporaryProvider("openai");
+                          }}
+                        >
+                          临时切换（不改配置）
+                        </button>
+                      )}
                       {activeProvider !== "openai" && (
                         <button
                           type="button"
@@ -423,7 +489,7 @@ export const GatewaysSettings: React.FC<GatewaysSettingsProps> = ({
                           title={isManaged ? "此设置由你的组织管理" : undefined}
                           onClick={() => void handleSwitchProvider("openai")}
                         >
-                          切换提供商
+                          设为默认（写入配置）
                         </button>
                       )}
                       <button
@@ -451,7 +517,13 @@ export const GatewaysSettings: React.FC<GatewaysSettingsProps> = ({
                       {isCurrent && (
                         <span className="gateways-active-pill">
                           <Check size={12} aria-hidden="true" />
-                          <span>当前</span>
+                          <span>默认</span>
+                        </span>
+                      )}
+                      {temporaryActive && temporaryProviderId === entry.id && (
+                        <span className="gateways-active-pill" data-temp-provider="true">
+                          <Check size={12} aria-hidden="true" />
+                          <span>临时使用中</span>
                         </span>
                       )}
                     </div>
@@ -460,6 +532,28 @@ export const GatewaysSettings: React.FC<GatewaysSettingsProps> = ({
                     </span>
                   </div>
                   <div className="gateways-row-trailing">
+                    {onSelectTemporaryProvider && !isManaged && (
+                      temporaryActive && temporaryProviderId === entry.id ? (
+                        <button
+                          type="button"
+                          className="gateways-secondary-btn"
+                          disabled={!connected || busy}
+                          onClick={() => onSelectTemporaryProvider(null)}
+                        >
+                          恢复默认
+                        </button>
+                      ) : !isCurrent ? (
+                        <button
+                          type="button"
+                          className="gateways-secondary-btn"
+                          disabled={!connected || busy}
+                          title={`仅在本次会话临时使用 ${entry.name}，不修改 config.toml`}
+                          onClick={() => onSelectTemporaryProvider(entry.id)}
+                        >
+                          临时使用
+                        </button>
+                      ) : null
+                    )}
                     <span className="gateways-status-badge">{renderStatusText(entry.id)}</span>
                     <div className="gateways-menu-wrap" ref={openMenuId === entry.id ? menuContainerRef : undefined}>
                       <button
@@ -475,6 +569,19 @@ export const GatewaysSettings: React.FC<GatewaysSettingsProps> = ({
                       </button>
                       {openMenuId === entry.id && (
                         <div className="gateways-menu" role="menu" aria-label={`${entry.name} 的操作`}>
+                          {onSelectTemporaryProvider && !isManaged && !isCurrent && (
+                            <button
+                              type="button"
+                              role="menuitem"
+                              disabled={!connected || busy}
+                              onClick={() => {
+                                setOpenMenuId(null);
+                                onSelectTemporaryProvider(entry.id);
+                              }}
+                            >
+                              临时切换（不改配置）
+                            </button>
+                          )}
                           {!isCurrent && (
                             <button
                               type="button"
@@ -483,7 +590,7 @@ export const GatewaysSettings: React.FC<GatewaysSettingsProps> = ({
                               title={isManaged ? "此设置由你的组织管理" : undefined}
                               onClick={() => void handleSwitchProvider(entry.id)}
                             >
-                              切换提供商
+                              设为默认（写入配置）
                             </button>
                           )}
                           <button
