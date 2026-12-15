@@ -305,13 +305,16 @@ export interface ComposerBoxProps {
   /** Official 26.1209 `composer-spell-check` preference (default true). */
   spellCheck?: boolean;
   /** Model providers catalog & temporary/default provider switching. */
-  modelProviders?: Array<{ id: string; name: string; baseUrl?: string | null; isBuiltin?: boolean }>;
+  modelProviders?: Array<{ id: string; name: string; baseUrl?: string | null; isBuiltin?: boolean; isEphemeral?: boolean }>;
   activeModelProviderId?: string;
   defaultModelProviderId?: string;
   isTemporaryModelProvider?: boolean;
   providerReadOnlyReason?: string | null;
   onSelectTemporaryModelProvider?: (providerId: string | null) => void;
   onSetDefaultModelProvider?: (providerId: string) => void | Promise<void>;
+  onCreateTemporaryModelProvider?: () => void;
+  onEditTemporaryModelProvider?: (providerId: string) => void;
+  onDeleteTemporaryModelProvider?: (providerId: string) => void;
   onOpenModelProviderSettings?: () => void;
 }
 
@@ -478,6 +481,9 @@ export const ComposerBox: React.FC<ComposerBoxProps> = ({
   providerReadOnlyReason,
   onSelectTemporaryModelProvider,
   onSetDefaultModelProvider,
+  onCreateTemporaryModelProvider,
+  onEditTemporaryModelProvider,
+  onDeleteTemporaryModelProvider,
   onOpenModelProviderSettings,
 }) => {
   const [persistentNowMs, setPersistentNowMs] = useState(() => Date.now());
@@ -3285,6 +3291,9 @@ export const ComposerBox: React.FC<ComposerBoxProps> = ({
               providerReadOnlyReason={providerReadOnlyReason}
               onSelectTemporaryModelProvider={onSelectTemporaryModelProvider}
               onSetDefaultModelProvider={onSetDefaultModelProvider}
+              onCreateTemporaryModelProvider={onCreateTemporaryModelProvider}
+              onEditTemporaryModelProvider={onEditTemporaryModelProvider}
+              onDeleteTemporaryModelProvider={onDeleteTemporaryModelProvider}
               onOpenModelProviderSettings={onOpenModelProviderSettings}
             />)}
 

@@ -850,12 +850,13 @@ pub fn create_worktree_prepared(
         return Err("选中的环境配置不可用，请重新读取。".into());
     }
     op.check()?;
-    let mut worktree = git::create_codex_worktree(
+    let mut worktree = git::create_codex_worktree_cancellable(
         source_cwd,
         starting_mode,
         branch_name,
         owner_thread_id,
         worktrees_root,
+        Some(&op),
     )?;
     let result = (|| {
         op.check()?;

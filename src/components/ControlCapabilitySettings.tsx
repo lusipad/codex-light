@@ -407,10 +407,25 @@ interface BrowserClearDataResult {
   profileDir: string;
 }
 
+interface BrowserUsePreferences {
+  enabled: boolean;
+  showFullUrl: boolean;
+  webmcpEnabled: boolean;
+}
+
+const DEFAULT_BROWSER_USE_PREFS: BrowserUsePreferences = {
+  enabled: false,
+  showFullUrl: false,
+  webmcpEnabled: false,
+};
+
 const BROWSER_UNAVAILABLE_TITLE = "当前 WebView2 内置浏览器暂不支持此项";
 
 export function BrowserUseSettings() {
   const [info, setInfo] = useState<BrowserServiceInfo | null>(null);
+  const [prefs, setPrefs] = useState<BrowserUsePreferences>(DEFAULT_BROWSER_USE_PREFS);
+  const [prefsReady, setPrefsReady] = useState(false);
+  const [savingPref, setSavingPref] = useState(false);
   const [loading, setLoading] = useState(true);
   const [clearing, setClearing] = useState(false);
   const [confirmClearOpen, setConfirmClearOpen] = useState(false);
@@ -427,9 +442,18 @@ export function BrowserUseSettings() {
     setLoading(true);
     setError(null);
     try {
-      const next = await tauriInvoke<BrowserServiceInfo>("browser_service_info");
+      const [next, loadedPrefs] = await Promise.all([
+        tauriInvoke<BrowserServiceInfo>("browser_service_info"),
+        tauriInvoke<BrowserUsePreferences>("browser_use_preferences_read").catch(() => DEFAULT_BROWSER_USE_PREFS),
+      ]);
       if (!mounted.current || requestEpoch.current !== ticket) return;
       setInfo(next);
+      setPrefs({
+        enabled: Boolean(loadedPrefs?.enabled),
+        showFullUrl: Boolean(loadedPrefs?.showFullUrl),
+        webmcpEnabled: Boolean(loadedPrefs?.webmcpEnabled),
+      });
+      setPrefsReady(true);
     } catch (err) {
       if (!mounted.current || requestEpoch.current !== ticket) return;
       setInfo(null);
@@ -438,6 +462,40 @@ export function BrowserUseSettings() {
       if (mounted.current && requestEpoch.current === ticket) setLoading(false);
     }
   }, []);
+
+  const updatePreference = async (patch: Partial<BrowserUsePreferences>) => {
+    if (savingPref || !info) return;
+    const prev = prefs;
+    const next: BrowserUsePreferences = { ...prev, ...patch };
+    setPrefs(next);
+    setSavingPref(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const saved = await tauriInvoke<BrowserUsePreferences>("browser_use_preferences_write", {
+        preferences: next,
+      });
+      if (!mounted.current) return;
+      setPrefs({
+        enabled: Boolean(saved?.enabled),
+        showFullUrl: Boolean(saved?.showFullUrl),
+        webmcpEnabled: Boolean(saved?.webmcpEnabled),
+      });
+      if ("enabled" in patch) {
+        setNotice(
+          saved?.enabled
+            ? "已启用 Browser Use：新建或恢复聊天时 Codex 可控制内置浏览器"
+            : "已关闭 Browser Use：Codex 将无法控制内置浏览器"
+        );
+      }
+    } catch (err) {
+      if (!mounted.current) return;
+      setPrefs(prev);
+      setError(`保存浏览器偏好失败：${String(err)}`);
+    } finally {
+      if (mounted.current) setSavingPref(false);
+    }
+  };
 
   useEffect(() => {
     mounted.current = true;
@@ -508,19 +566,23 @@ export function BrowserUseSettings() {
         <div className="cc-row">
           <div className="cc-row-copy">
             <span id="cc-browser-use-label" className="cc-row-label">Browser Use</span>
-            <p id="cc-browser-use-desc" className="cc-row-desc">让 ChatGPT 控制内置浏览器</p>
+            <p id="cc-browser-use-desc" className="cc-row-desc">
+              {prefs.enabled
+                ? "已开启：新建或恢复聊天时，Codex 可打开页面、读取元素并执行点击、输入与滚动"
+                : "让 ChatGPT 控制内置浏览器"}
+            </p>
           </div>
-          <div className="cc-row-control" title={BROWSER_UNAVAILABLE_TITLE}>
+          <div className="cc-row-control">
             <button
+              id="browser-use-enabled-switch"
               type="button"
               role="switch"
-              className="cc-switch"
+              className={`cc-switch ${prefs.enabled ? "is-checked" : ""}`}
               aria-labelledby="cc-browser-use-label"
               aria-describedby="cc-browser-use-desc"
-              aria-checked={false}
-              disabled
-              aria-disabled="true"
-              title={BROWSER_UNAVAILABLE_TITLE}
+              aria-checked={prefs.enabled}
+              disabled={loading || savingPref || !info || !prefsReady}
+              onClick={() => void updatePreference({ enabled: !prefs.enabled })}
             />
           </div>
         </div>
@@ -594,17 +656,17 @@ export function BrowserUseSettings() {
             <span id="cc-show-full-url-label" className="cc-row-label">显示完整网址</span>
             <p id="cc-show-full-url-desc" className="cc-row-desc">在地址栏中显示路径、查询参数和片段</p>
           </div>
-          <div className="cc-row-control" title={BROWSER_UNAVAILABLE_TITLE}>
+          <div className="cc-row-control">
             <button
+              id="browser-show-full-url-switch"
               type="button"
               role="switch"
-              className="cc-switch"
+              className={`cc-switch ${prefs.showFullUrl ? "is-checked" : ""}`}
               aria-labelledby="cc-show-full-url-label"
               aria-describedby="cc-show-full-url-desc"
-              aria-checked={false}
-              disabled
-              aria-disabled="true"
-              title={BROWSER_UNAVAILABLE_TITLE}
+              aria-checked={prefs.showFullUrl}
+              disabled={loading || savingPref || !info || !prefsReady}
+              onClick={() => void updatePreference({ showFullUrl: !prefs.showFullUrl })}
             />
           </div>
         </div>
@@ -970,17 +1032,17 @@ export function BrowserUseSettings() {
             <span id="cc-webmcp-label" className="cc-row-label">WebMCP</span>
             <p id="cc-webmcp-desc" className="cc-row-desc">允许 ChatGPT 发现并调用网站提供的工具（包括 WebMCP），除非你为某站点设置了其他权限</p>
           </div>
-          <div className="cc-row-control" title={BROWSER_UNAVAILABLE_TITLE}>
+          <div className="cc-row-control">
             <button
+              id="browser-webmcp-switch"
               type="button"
               role="switch"
-              className="cc-switch"
+              className={`cc-switch ${prefs.webmcpEnabled ? "is-checked" : ""}`}
               aria-labelledby="cc-webmcp-label"
               aria-describedby="cc-webmcp-desc"
-              aria-checked={false}
-              disabled
-              aria-disabled="true"
-              title={BROWSER_UNAVAILABLE_TITLE}
+              aria-checked={prefs.webmcpEnabled}
+              disabled={loading || savingPref || !info || !prefsReady}
+              onClick={() => void updatePreference({ webmcpEnabled: !prefs.webmcpEnabled })}
             />
           </div>
         </div>

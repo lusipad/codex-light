@@ -463,7 +463,7 @@ export const ArchiveView: React.FC<ArchiveViewProps> = ({
       let cursor: string | null = null;
       do {
         const res: { data: ArchivedThread[]; nextCursor?: string | null } = await callAppServer("thread/list", {
-          archived: true, limit: 100, sortKey: "updated_at", sortDirection: "desc", cursor, useStateDbOnly: true,
+          archived: true, limit: 100, modelProviders: [], sortKey: "updated_at", sortDirection: "desc", cursor, useStateDbOnly: true,
         });
         if (!isCurrent()) return;
         if (!Array.isArray(res?.data)) throw new Error("归档列表响应无效");

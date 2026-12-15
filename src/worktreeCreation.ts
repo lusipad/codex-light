@@ -27,7 +27,7 @@ export async function createEnvironmentWorktree(options: WorktreeCreationOptions
   let unlisten: (() => void) | undefined;
   signal.addEventListener("abort", cancel, { once: true });
   try {
-    if (refresh?.onProgress) {
+    if (refresh?.onProgress && typeof tauriListen === "function") {
       unlisten = await tauriListen<WorktreeCreationProgress>("worktree:create-progress", progress => {
         if (!signal.aborted && progress.operationId === operationId) refresh.onProgress?.(progress);
       });

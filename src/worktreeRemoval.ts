@@ -76,12 +76,21 @@ export async function loadWorktreeConversations(signal?: AbortSignal): Promise<W
   const pinned = new Set(metadata.pinnedThreadIds);
   const rows = new Map(threads.map(thread => [thread.id, thread]));
   // Pinned chats can be absent from the paginated visible conversation list.
-  for (const id of pinned) {
+  // Fetch in bounded parallel batches instead of serially to avoid long stalls on many pinned chats.
+  const pinnedList = [...pinned];
+  const PIN_BATCH_SIZE = 6;
+  for (let i = 0; i < pinnedList.length; i += PIN_BATCH_SIZE) {
     checkCancellation(signal);
-    const result = await callAppServer<any>("thread/read", { threadId: id, includeTurns: false });
+    const batch = pinnedList.slice(i, i + PIN_BATCH_SIZE);
+    const results = await Promise.all(
+      batch.map(async id => {
+        const result = await callAppServer<any>("thread/read", { threadId: id, includeTurns: false });
+        if (result?.thread?.id !== id) throw new Error("置顶会话读取结果不匹配");
+        return [id, result.thread] as const;
+      })
+    );
     checkCancellation(signal);
-    if (result?.thread?.id !== id) throw new Error("置顶会话读取结果不匹配");
-    rows.set(id, result.thread);
+    for (const [id, thread] of results) rows.set(id, thread);
   }
   return [...rows.values()].map(thread => ({
     id: thread.id, cwd: typeof thread.cwd === "string" ? thread.cwd : null,

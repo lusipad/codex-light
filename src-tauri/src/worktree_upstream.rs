@@ -43,6 +43,8 @@ fn command(cwd: &str) -> Command {
     command
         .arg("-C")
         .arg(cwd)
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GCM_INTERACTIVE", "never")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -149,6 +151,12 @@ fn run(
     let started = Instant::now();
     let mut notice_at = Instant::now();
     let mut skipped = false;
+    let best_effort_timeout = if skip.is_some() && log.is_some() {
+        Some(Duration::from_secs(25))
+    } else {
+        None
+    };
+    let mut timed_out = false;
     let result = loop {
         if let Err(error) = operation.check() {
             break Err(error);
@@ -156,6 +164,18 @@ fn run(
         if skip.is_some_and(|skip| skip.load(Ordering::SeqCst)) {
             skipped = true;
             break Ok(None);
+        }
+        if let Some(limit) = best_effort_timeout {
+            if started.elapsed() >= limit {
+                timed_out = true;
+                if let Some(log) = log {
+                    log(
+                        "info",
+                        "[warn] Upstream refresh timed out after 25s; continuing with cached refs\n",
+                    );
+                }
+                break Ok(None);
+            }
         }
         match child.try_wait() {
             Ok(Some(status)) => break Ok(Some(status)),
@@ -197,7 +217,7 @@ fn run(
             }
         })
     };
-    if result.as_ref().is_err() || skipped {
+    if result.as_ref().is_err() || skipped || timed_out {
         let _ = child.kill();
         let _ = child.wait();
     }
@@ -210,7 +230,7 @@ fn run(
     tree_result?;
     let status = result?;
     operation.check()?;
-    if skipped || skip.is_some_and(|skip| skip.load(Ordering::SeqCst)) {
+    if skipped || timed_out || skip.is_some_and(|skip| skip.load(Ordering::SeqCst)) {
         return Ok(RunOutcome::Skipped);
     }
     Ok(RunOutcome::Finished(GitOutput {

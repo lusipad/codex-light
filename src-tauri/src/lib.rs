@@ -6,6 +6,7 @@ mod automation_tool;
 pub mod schedule_mcp;
 pub mod computer_use;
 pub mod builtin_browser;
+pub mod browser_tool;
 pub mod voice;
 pub mod appshots_worker;
 mod appshots_host;
@@ -202,6 +203,9 @@ async fn app_server_call(
                         schedule_mcp::attach(params, &executable, &token);
                     }
                 }
+            }
+            if builtin_browser::read_browser_use_preferences(&state.desktop_state).enabled {
+                browser_tool::attach_dynamic_tools(params);
             }
         }
     }
@@ -2411,9 +2415,11 @@ fn git_branch_checkout(cwd: String, branch: String) -> Result<GitStatusInfo, Str
 }
 
 #[tauri::command]
-fn git_worktrees_list(state: State<'_, AppState>, cwd: Option<String>) -> Result<Vec<GitWorktreeInfo>, String> {
+async fn git_worktrees_list(state: State<'_, AppState>, cwd: Option<String>) -> Result<Vec<GitWorktreeInfo>, String> {
     let roots = git::managed_worktree_roots(&state.desktop_state.get_value(git::WORKTREE_ROOT_KEY))?;
-    Ok(git::list_worktrees_at_roots(cwd, &roots))
+    tokio::task::spawn_blocking(move || git::list_worktrees_at_roots(cwd, &roots))
+        .await
+        .map_err(|error| error.to_string())
 }
 
 #[tauri::command]
@@ -2492,18 +2498,26 @@ fn git_worktree_refresh_skip(window: tauri::WebviewWindow, setup: State<'_, loca
 }
 
 #[tauri::command]
-fn worktree_preferences_read(state: State<'_, AppState>, host_id: String) -> Result<worktree_preferences::WorktreePreferencesSnapshot, String> {
-    worktree_preferences::read(&state.desktop_state, &host_id)
+async fn worktree_preferences_read(state: State<'_, AppState>, host_id: String) -> Result<worktree_preferences::WorktreePreferencesSnapshot, String> {
+    let desktop = state.desktop_state.clone();
+    tokio::task::spawn_blocking(move || worktree_preferences::read(&desktop, &host_id))
+        .await
+        .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
-fn worktree_preferences_write(state: State<'_, AppState>, host_id: String, preferences: worktree_preferences::WorktreePreferences, expected: Value) -> Result<worktree_preferences::WorktreePreferencesSnapshot, String> {
-    worktree_preferences::update(&state.desktop_state, &host_id, preferences, expected)
+async fn worktree_preferences_write(state: State<'_, AppState>, host_id: String, preferences: worktree_preferences::WorktreePreferences, expected: Value) -> Result<worktree_preferences::WorktreePreferencesSnapshot, String> {
+    let desktop = state.desktop_state.clone();
+    tokio::task::spawn_blocking(move || worktree_preferences::update(&desktop, &host_id, preferences, expected))
+        .await
+        .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
-fn worktree_default_root() -> Result<String, String> {
-    Ok(worktree_preferences::default_root())
+async fn worktree_default_root() -> Result<String, String> {
+    tokio::task::spawn_blocking(worktree_preferences::default_root)
+        .await
+        .map_err(|error| error.to_string())
 }
 
 #[tauri::command]
@@ -3545,6 +3559,8 @@ pub fn run() {
             builtin_browser::browser_tab_close,
             builtin_browser::browser_clear_data,
             builtin_browser::browser_tab_snapshot,
+            builtin_browser::browser_use_preferences_read,
+            builtin_browser::browser_use_preferences_write,
             voice::voice_capabilities_get,
             voice::voice_recording_start,
             voice::voice_recording_stop_and_transcribe,

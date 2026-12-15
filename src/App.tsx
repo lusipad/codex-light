@@ -32,11 +32,16 @@ import { useGitPreferences } from "./gitPreferences";
 import { useWorkspaceOpenTargets } from "./workspaceOpenTargets";
 import { loadModelCatalog } from "./modelCatalog";
 import {
+  buildTemporaryProviderModels,
+  buildTemporaryProviderThreadConfig,
   loadModelProviders,
   resolveEffectiveModelProvider,
   setDefaultModelProvider,
+  toTemporaryProviderSummary,
   type ModelProviderCatalogSnapshot,
+  type TemporaryCustomModelProvider,
 } from "./modelProviders";
+import { TemporaryProviderDialog } from "./components/TemporaryProviderDialog";
 import { useModelSelection } from "./modelSelection";
 import { executionThreadConfig, readThreadExecutionPolicy, resolveConfiguredExecutionPolicy, resolvePresetExecutionPolicy, type ExecutionPolicy } from "./executionPolicy";
 import { configRead, configRequirementsRead } from "./config";
@@ -360,6 +365,65 @@ const COMPOSER_SPELL_CHECK_KEY = "composer-spell-check";
 const FOCUS_COMPLETED_RESPONSES_KEY = "focus-completed-responses";
 const CODE_REVIEW_COLLAPSE_TEST_FILES_KEY = "code-review-collapse-test-files";
 const COMPOSER_PLAIN_TEXT_MODE_KEY = "codex:composer-plain-text-mode:v1";
+const SEEN_CONFIG_WARNINGS_KEY = "codex:seen-config-warnings:v1";
+const CONFIG_WARNING_TEXT_RE =
+  /config\.toml|\.toml\b|configuration|unrecognized .*setting|deprecated|invalid config|failed to (?:read|parse|load) .*config/i;
+
+function loadSeenConfigWarnings(): Set<string> {
+  try {
+    if (typeof localStorage === "undefined") return new Set();
+    const raw = localStorage.getItem(SEEN_CONFIG_WARNINGS_KEY);
+    if (!raw) return new Set();
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed)
+      ? new Set(parsed.filter((item): item is string => typeof item === "string" && item.length > 0).slice(-64))
+      : new Set();
+  } catch {
+    return new Set();
+  }
+}
+
+function recordSeenConfigWarnings(set: Set<string>, keys: string[]): void {
+  for (const key of keys) {
+    if (key) set.add(key);
+  }
+  try {
+    if (typeof localStorage !== "undefined") {
+      localStorage.setItem(SEEN_CONFIG_WARNINGS_KEY, JSON.stringify([...set].slice(-64)));
+    }
+  } catch {
+    // Ignore storage quota or sandbox errors.
+  }
+}
+
+function resolveWarningDedupeKeys(method: string, msg: string, params: any): {
+  isConfigRelated: boolean;
+  checkKey: string;
+  recordKeys: string[];
+} {
+  const normalizedMsg = String(msg || "").trim();
+  const details = String(params?.details || "").trim();
+  const path = String(params?.path || "").trim();
+  const isConfigRelated =
+    method === NOTIFICATION.CONFIG_WARNING ||
+    CONFIG_WARNING_TEXT_RE.test(normalizedMsg) ||
+    Boolean(path && /\.toml$/i.test(path));
+  if (isConfigRelated) {
+    const baseKey = `config:${normalizedMsg}`;
+    const detailKey = details || path ? `config:${normalizedMsg}:${details}:${path}` : baseKey;
+    return {
+      isConfigRelated: true,
+      checkKey: detailKey,
+      recordKeys: detailKey === baseKey ? [baseKey] : [detailKey, baseKey],
+    };
+  }
+  const sessionKey = `warning:${normalizedMsg}:${details}:${path}`;
+  return {
+    isConfigRelated: false,
+    checkKey: sessionKey,
+    recordKeys: [sessionKey],
+  };
+}
 const RAIL_ONLY_MAIN_ROUTES = new Set<MainViewRoute>([
   "settings",
   "worktrees",
@@ -1402,6 +1466,8 @@ const AppWorkspace: React.FC = () => {
   const [modelsError, setModelsError] = useState<string | null>(null);
   const modelCatalogRevisionRef = useRef(0);
   useEffect(() => () => { modelCatalogRevisionRef.current += 1; }, []);
+  const seenConfigWarningsRef = useRef<Set<string> | null>(null);
+  const seenSessionWarningsRef = useRef<Set<string>>(new Set());
   const [modelProviderCatalog, setModelProviderCatalog] = useState<ModelProviderCatalogSnapshot>({
     providers: [{ id: "openai", name: "OpenAI", baseUrl: null, isBuiltin: true, canEdit: false, settingsType: "openai" }],
     defaultProviderId: "openai",
@@ -1409,7 +1475,21 @@ const AppWorkspace: React.FC = () => {
     canChangeDefault: true,
     source: "config",
   });
+  const modelProviderCatalogRef = useRef(modelProviderCatalog);
+  modelProviderCatalogRef.current = modelProviderCatalog;
   const [temporaryModelProvider, setTemporaryModelProvider] = useState<string | null>(null);
+  const [temporaryCustomProviders, setTemporaryCustomProviders] = useState<TemporaryCustomModelProvider[]>([]);
+  const [tempProviderDialogOpen, setTempProviderDialogOpen] = useState(false);
+  const [editingTempProviderId, setEditingTempProviderId] = useState<string | null>(null);
+  const temporaryCustomProvidersRef = useRef<TemporaryCustomModelProvider[]>([]);
+  temporaryCustomProvidersRef.current = temporaryCustomProviders;
+  const mergedModelProviders = useMemo(
+    () => [
+      ...modelProviderCatalog.providers,
+      ...temporaryCustomProviders.map(toTemporaryProviderSummary),
+    ],
+    [modelProviderCatalog.providers, temporaryCustomProviders]
+  );
   const modelProviderRevisionRef = useRef(0);
   useEffect(() => () => { modelProviderRevisionRef.current += 1; }, []);
   const providerResolution = useMemo(
@@ -1421,6 +1501,15 @@ const AppWorkspace: React.FC = () => {
       }),
     [temporaryModelProvider, modelProviderCatalog.defaultProviderId, modelProviderCatalog.managedProviderId]
   );
+  const activeTemporaryCustomProvider = useMemo(
+    () =>
+      providerResolution.isTemporary
+        ? temporaryCustomProviders.find((p) => p.id === providerResolution.effectiveProviderId) ?? null
+        : null,
+    [providerResolution.effectiveProviderId, providerResolution.isTemporary, temporaryCustomProviders]
+  );
+  const activeTemporaryCustomProviderRef = useRef<TemporaryCustomModelProvider | null>(null);
+  activeTemporaryCustomProviderRef.current = activeTemporaryCustomProvider;
   const temporaryModelProviderRef = useRef<string | null>(null);
   temporaryModelProviderRef.current = providerResolution.isTemporary ? providerResolution.effectiveProviderId : null;
   const modelListProviderRef = useRef<string | null>(null);
@@ -2602,7 +2691,23 @@ const AppWorkspace: React.FC = () => {
     if (parentSignal?.aborted) controller.abort();
     parentSignal?.addEventListener("abort", cancel, { once: true });
     worktreeCreationControllersRef.current.set(controller, activeRouteRef.current);
-    try { return await createEnvironmentWorktree(options, controller.signal); }
+    let notifiedPhase = "";
+    if (typeof showAppToast === "function" && !controller.signal.aborted) {
+      showAppToast("正在创建本地工作树…（点击停止可取消）", "info");
+    }
+    try {
+      return await createEnvironmentWorktree(options, controller.signal, {
+        onProgress: progress => {
+          if (typeof showAppToast !== "function" || progress.phase === notifiedPhase) return;
+          notifiedPhase = progress.phase;
+          if (progress.phase === "upstream-refresh") {
+            showAppToast("正在获取工作树远程更新…（最多等待 25 秒，点击停止可取消）", "info");
+          } else if (progress.phase === "creating") {
+            showAppToast("正在检出本地工作树目录…", "info");
+          }
+        },
+      });
+    }
     finally { parentSignal?.removeEventListener("abort", cancel); worktreeCreationControllersRef.current.delete(controller); }
   }, []);
   useEffect(() => () => {
@@ -3071,6 +3176,7 @@ const AppWorkspace: React.FC = () => {
       try {
         const res = await callAppServer<any>("thread/list", {
           ancestorThreadId: targetParentId,
+          modelProviders: [],
           sourceKinds: ["subAgentThreadSpawn"],
           archived: false,
           sortKey: "created_at",
@@ -3092,6 +3198,7 @@ const AppWorkspace: React.FC = () => {
           try {
             const res = await callAppServer<any>("thread/list", {
               parentThreadId: current.id,
+              modelProviders: [],
               sourceKinds: ["subAgentThreadSpawn"],
               archived: false,
               limit: 200,
@@ -4939,6 +5046,7 @@ const AppWorkspace: React.FC = () => {
           response = await callAppServer("thread/list", {
             limit: 100,
             archived: false,
+            modelProviders: [],
             sortKey: "updated_at",
             sortDirection: "desc",
             ...(stateDbOnly ? { useStateDbOnly: true } : {}),
@@ -5020,7 +5128,15 @@ const AppWorkspace: React.FC = () => {
     setModelsError(null);
     try {
       const providerArg = typeof modelListProviderRef !== "undefined" ? modelListProviderRef.current : null;
-      const list = providerArg ? await loadModelCatalog(providerArg) : await loadModelCatalog();
+      const ephemeral =
+        providerArg && typeof temporaryCustomProvidersRef !== "undefined"
+          ? temporaryCustomProvidersRef.current.find((p) => p.id === providerArg)
+          : null;
+      const list = ephemeral
+        ? buildTemporaryProviderModels(ephemeral)
+        : providerArg
+          ? await loadModelCatalog(providerArg)
+          : await loadModelCatalog();
       if (revision !== modelCatalogRevisionRef.current) return;
       setModels(list);
     } catch (error) {
@@ -5040,7 +5156,9 @@ const AppWorkspace: React.FC = () => {
         if (!prev) return null;
         if (snapshot.managedProviderId) return null;
         if (prev === snapshot.defaultProviderId) return null;
-        if (!snapshot.providers.some((p) => p.id === prev)) return null;
+        const inCatalog = snapshot.providers.some((p) => p.id === prev);
+        const inEphemeral = temporaryCustomProvidersRef.current.some((p) => p.id === prev);
+        if (!inCatalog && !inEphemeral) return null;
         return prev;
       });
     } catch (error) {
@@ -5104,7 +5222,7 @@ const AppWorkspace: React.FC = () => {
     setTemporaryModelProvider(normalized);
     temporaryModelProviderRef.current = normalized;
     const targetName =
-      modelProviderCatalog.providers.find((p) => p.id === (normalized || modelProviderCatalog.defaultProviderId))?.name ||
+      mergedModelProviders.find((p) => p.id === (normalized || modelProviderCatalog.defaultProviderId))?.name ||
       normalized ||
       modelProviderCatalog.defaultProviderId;
     if (normalized) {
@@ -5112,7 +5230,57 @@ const AppWorkspace: React.FC = () => {
     } else {
       showAppToast(`已恢复默认服务提供商「${targetName}」`, "info");
     }
-  }, [modelProviderCatalog, showAppToast]);
+  }, [mergedModelProviders, modelProviderCatalog, showAppToast]);
+
+  const handleOpenCreateTemporaryProvider = useCallback(() => {
+    if (modelProviderCatalog.managedProviderId) {
+      showAppToast("服务提供商由组织策略管理，无法新建临时提供商。", "info");
+      return;
+    }
+    setEditingTempProviderId(null);
+    setTempProviderDialogOpen(true);
+  }, [modelProviderCatalog.managedProviderId, showAppToast]);
+
+  const handleEditTemporaryProvider = useCallback((providerId: string) => {
+    setEditingTempProviderId(providerId);
+    setTempProviderDialogOpen(true);
+  }, []);
+
+  const handleSaveTemporaryProvider = useCallback((provider: TemporaryCustomModelProvider, isEdit: boolean) => {
+    const nextList = isEdit
+      ? temporaryCustomProvidersRef.current.map((item) => (item.id === provider.id ? provider : item))
+      : [...temporaryCustomProvidersRef.current, provider];
+    temporaryCustomProvidersRef.current = nextList;
+    setTemporaryCustomProviders(nextList);
+    setTemporaryModelProvider(provider.id);
+    temporaryModelProviderRef.current = provider.id;
+    activeTemporaryCustomProviderRef.current = provider;
+    modelListProviderRef.current = provider.id;
+    setModels(buildTemporaryProviderModels(provider));
+    setModelsError(null);
+    setModelsLoading(false);
+    showAppToast(
+      isEdit
+        ? `已更新临时服务提供商「${provider.name}」（仅内存，未修改 config.toml）`
+        : `已新建并临时切换至「${provider.name}」（仅内存，未修改 config.toml）`,
+      "info"
+    );
+  }, [showAppToast]);
+
+  const handleDeleteTemporaryProvider = useCallback((providerId: string) => {
+    const target = temporaryCustomProvidersRef.current.find((item) => item.id === providerId);
+    const nextList = temporaryCustomProvidersRef.current.filter((item) => item.id !== providerId);
+    temporaryCustomProvidersRef.current = nextList;
+    setTemporaryCustomProviders(nextList);
+    if (temporaryModelProviderRef.current === providerId) {
+      setTemporaryModelProvider(null);
+      temporaryModelProviderRef.current = null;
+      activeTemporaryCustomProviderRef.current = null;
+      showAppToast(`已删除临时提供商「${target?.name || providerId}」，已恢复默认提供商`, "info");
+    } else {
+      showAppToast(`已删除临时提供商「${target?.name || providerId}」`, "info");
+    }
+  }, [showAppToast]);
 
   const handleSetDefaultModelProvider = useCallback(async (providerId: string) => {
     const trimmed = providerId.trim();
@@ -6615,6 +6783,37 @@ const AppWorkspace: React.FC = () => {
         ) {
           const msg = params?.summary || params?.message || (typeof params === "string" ? params : JSON.stringify(params));
           console.warn(`[${method}]`, msg);
+          if (replay) return;
+          if (method === NOTIFICATION.GUARDIAN_WARNING) {
+            showAppToast(`⚠️ ${msg}`, "info");
+            return;
+          }
+          const { isConfigRelated, checkKey, recordKeys } = resolveWarningDedupeKeys(method, String(msg || ""), params);
+          if (isConfigRelated) {
+            if (!seenConfigWarningsRef.current) {
+              seenConfigWarningsRef.current = loadSeenConfigWarnings();
+            }
+            if (seenConfigWarningsRef.current.has(checkKey)) return;
+            recordSeenConfigWarnings(seenConfigWarningsRef.current, recordKeys);
+            const warningPath = typeof params?.path === "string" && params.path.trim() ? params.path.trim() : null;
+            showAppToast(`⚠️ ${msg}`, "info", {
+              label: "打开配置",
+              onClick: () => {
+                if (warningPath) {
+                  void tauriInvoke("open_path_external", { path: warningPath }).catch(() => {});
+                  return;
+                }
+                void tauriInvoke<any>("config_read")
+                  .then((cfg) => {
+                    if (cfg?.configPath) return tauriInvoke("open_path_external", { path: cfg.configPath });
+                  })
+                  .catch(() => {});
+              },
+            });
+            return;
+          }
+          if (seenSessionWarningsRef.current.has(checkKey)) return;
+          seenSessionWarningsRef.current.add(checkKey);
           showAppToast(`⚠️ ${msg}`, "info");
         } else if (method === NOTIFICATION.ERROR) {
           const msg = params?.summary || params?.message || (typeof params === "string" ? params : JSON.stringify(params));
@@ -6724,6 +6923,29 @@ const AppWorkspace: React.FC = () => {
       }
     };
   }, [activeWorkspace?.path, appServerStatus.connected, isQuickChatWindow, threadWindowId]);
+
+  // Built-in Browser Use: automatically reveal the right-hand browser drawer when Codex controls a page
+  useEffect(() => {
+    if (isQuickChatWindow || isThreadWindow) return;
+    let disposed = false;
+    let unlistenOpen: (() => void) | null = null;
+    void tauriListen<{ tabId?: string; url?: string }>("browser:agent-open", (payload) => {
+      if (disposed) return;
+      setInitialWorkbenchTab("browser");
+      setInitialWorkbenchTabKey((k) => k + 1);
+      setShowRightDrawer(true);
+      if (payload?.url) {
+        showAppToast(`Codex 正在内置浏览器中打开：${payload.url}`, "info");
+      }
+    }).then((fn) => {
+      if (disposed) fn();
+      else unlistenOpen = fn;
+    }).catch(() => {});
+    return () => {
+      disposed = true;
+      unlistenOpen?.();
+    };
+  }, [isQuickChatWindow, isThreadWindow, showAppToast]);
 
   // Windows 沙箱就绪检测（windowsSandbox/readiness）
   useEffect(() => {
@@ -7700,11 +7922,45 @@ const AppWorkspace: React.FC = () => {
           settings = restored.kind === "resumed" ? restored.response : null;
           setWorkThreadRestoreState(null);
         } else {
-          settings = await callAppServer<any>("thread/resume", {
+          const threadProviderId = typeof fullRes?.thread?.modelProvider === "string" ? fullRes.thread.modelProvider.trim() : "";
+          const matchedEphemeral =
+            threadProviderId && typeof temporaryCustomProvidersRef !== "undefined"
+              ? temporaryCustomProvidersRef.current.find((p) => p.id === threadProviderId) ?? null
+              : null;
+          const baseResumeParams: Record<string, unknown> = {
             threadId,
             ...(fullRes?.thread?.status?.type === "notLoaded" && fullRes?.thread?.ephemeral === false
               ? { codexNativeScheduleTool: true } : {}),
-          });
+            ...(matchedEphemeral
+              ? {
+                  modelProvider: matchedEphemeral.id,
+                  config: buildTemporaryProviderThreadConfig(matchedEphemeral),
+                }
+              : {}),
+          };
+          try {
+            settings = await callAppServer<any>("thread/resume", baseResumeParams);
+          } catch (resumeErr) {
+            const msg = String((resumeErr as any)?.message || resumeErr || "");
+            if (/model provider .* not found/i.test(msg)) {
+              const fallbackEphemeral =
+                typeof activeTemporaryCustomProviderRef !== "undefined"
+                  ? activeTemporaryCustomProviderRef.current
+                  : null;
+              const fallbackProviderId = fallbackEphemeral
+                ? fallbackEphemeral.id
+                : (typeof modelProviderCatalogRef !== "undefined" ? modelProviderCatalogRef.current.defaultProviderId : null) || "openai";
+              settings = await callAppServer<any>("thread/resume", {
+                ...baseResumeParams,
+                modelProvider: fallbackProviderId,
+                ...(fallbackEphemeral
+                  ? { config: buildTemporaryProviderThreadConfig(fallbackEphemeral) }
+                  : {}),
+              });
+            } else {
+              throw resumeErr;
+            }
+          }
         }
         if (!isCurrent()) return;
         if (settings) {
@@ -8123,6 +8379,11 @@ const AppWorkspace: React.FC = () => {
         if (!threadId) {
           const temporaryProvider =
             typeof temporaryModelProviderRef !== "undefined" ? temporaryModelProviderRef.current : null;
+          const baseReviewConfig = executionThreadConfig(execution.policy, execution.config, [cwd]);
+          const tempCustomConfig =
+            typeof activeTemporaryCustomProviderRef !== "undefined" && activeTemporaryCustomProviderRef.current
+              ? buildTemporaryProviderThreadConfig(activeTemporaryCustomProviderRef.current)
+              : null;
           const threadRes = await callAppServer<any>("thread/start", {
             cwd,
             model: configuration.model,
@@ -8130,7 +8391,7 @@ const AppWorkspace: React.FC = () => {
             approvalPolicy,
             approvalsReviewer,
             sandbox,
-            config: executionThreadConfig(execution.policy, execution.config, [cwd]),
+            config: tempCustomConfig ? { ...baseReviewConfig, ...tempCustomConfig } : baseReviewConfig,
             ...(quickReview ? { threadSource: "code_review" } : {}),
           });
           threadId = threadRes?.threadId || threadRes?.thread?.id;
@@ -8699,11 +8960,17 @@ const AppWorkspace: React.FC = () => {
         configuration = { model: restored.model, reasoningEffort: restored.reasoningEffort ?? null, serviceTier: null };
       }
       let { approvalPolicy, approvalsReviewer, sandboxPolicy, sandbox: sandboxMode } = execution.policy;
+      const createdNewThread = !currentThreadId;
 
       if (!currentThreadId) {
         if (preparedWork && draftPolicyTicket !== committedWorkDraftPolicy.current) throw Error("发送前权限或项目已变化，输入已保留，请重新发送。");
         const temporaryProvider =
           typeof temporaryModelProviderRef !== "undefined" ? temporaryModelProviderRef.current : null;
+        const baseStartConfig = executionThreadConfig(execution.policy, execution.config, turnWorkspaceRoots ?? (targetCwd ? [targetCwd] : []));
+        const tempCustomConfig =
+          typeof activeTemporaryCustomProviderRef !== "undefined" && activeTemporaryCustomProviderRef.current
+            ? buildTemporaryProviderThreadConfig(activeTemporaryCustomProviderRef.current)
+            : null;
         const startParams = {
           cwd: targetCwd || undefined,
           codexNativeScheduleTool: true,
@@ -8713,7 +8980,7 @@ const AppWorkspace: React.FC = () => {
           approvalPolicy,
           approvalsReviewer,
           sandbox: sandboxMode,
-          config: executionThreadConfig(execution.policy, execution.config, turnWorkspaceRoots ?? (targetCwd ? [targetCwd] : [])),
+          config: tempCustomConfig ? { ...baseStartConfig, ...tempCustomConfig } : baseStartConfig,
         };
         const workRequest = preparedWork ? buildWorkLocalThreadRequest({ baseParams: startParams,
           hostConfig: execution.config ?? {}, selection: configuration, preparation: preparedWork.execution,
@@ -8858,6 +9125,9 @@ const AppWorkspace: React.FC = () => {
       if (sendRequest !== threadRequestRef.current || sendIdentity !== executionIdentityRef.current) return;
       if (workOperation && (originOwner !== committedWorkOwner.current || workActiveSend.current !== preparationController)) return;
       if (startedTurnId) {
+        if (createdNewThread && typeof refreshThreads === "function") {
+          void refreshThreads();
+        }
         if (!overrideText) clearSentAppshots(`${sendIdentity}:thread:${currentThreadId}`, appshots, sendAppshotGeneration, appshotScope);
         const turnIdStr = String(startedTurnId);
         setActiveTurnId(turnIdStr);
@@ -9155,6 +9425,11 @@ const AppWorkspace: React.FC = () => {
           if (!isCurrent()) return;
           const temporaryProvider =
             typeof temporaryModelProviderRef !== "undefined" ? temporaryModelProviderRef.current : null;
+          const baseGoalConfig = executionThreadConfig(execution.policy, execution.config, projectStartParams.runtimeWorkspaceRoots ?? (targetCwd ? [targetCwd] : []));
+          const tempCustomConfig =
+            typeof activeTemporaryCustomProviderRef !== "undefined" && activeTemporaryCustomProviderRef.current
+              ? buildTemporaryProviderThreadConfig(activeTemporaryCustomProviderRef.current)
+              : null;
           const startRes = await callAppServer<any>("thread/start", {
             cwd: targetCwd || undefined,
             ...projectStartParams,
@@ -9163,7 +9438,7 @@ const AppWorkspace: React.FC = () => {
             approvalPolicy: execution.policy.approvalPolicy,
             approvalsReviewer: execution.policy.approvalsReviewer,
             sandbox: execution.policy.sandbox,
-            config: executionThreadConfig(execution.policy, execution.config, projectStartParams.runtimeWorkspaceRoots ?? (targetCwd ? [targetCwd] : [])),
+            config: tempCustomConfig ? { ...baseGoalConfig, ...tempCustomConfig } : baseGoalConfig,
           });
           threadId = startRes?.threadId || startRes?.thread?.id || null;
           if (!threadId) throw new Error("无法为目标创建会话");
@@ -9264,6 +9539,11 @@ const AppWorkspace: React.FC = () => {
     const work = workActiveSend.current;
     work?.abort();
     workSendPreparing.current?.abort();
+    if (typeof worktreeCreationControllersRef !== "undefined" && worktreeCreationControllersRef.current.size > 0) {
+      for (const controller of worktreeCreationControllersRef.current.keys()) controller.abort();
+      worktreeCreationControllersRef.current.clear();
+      if (!activeThreadIdRef.current) return;
+    }
     const threadId = activeThreadIdRef.current;
     const turnId = activeTurnIdRef.current;
     const request = threadRequestRef.current;
@@ -12078,7 +12358,7 @@ const AppWorkspace: React.FC = () => {
       selectedModelId={activeWorkRestore ? "" : activeWorkContext ? activeWorkContext.model ?? "" : selectedModelId}
       modelReadOnlyReason={loadingThread ? "正在读取会话配置。" : null}
       modelDisplayLabel={activeWorkRestore ? "会话配置未就绪" : null}
-      modelProviders={activeWorkRestore || activeWorkContext || typeof modelProviderCatalog === "undefined" ? undefined : modelProviderCatalog.providers}
+      modelProviders={activeWorkRestore || activeWorkContext || typeof mergedModelProviders === "undefined" ? undefined : mergedModelProviders}
       activeModelProviderId={typeof activeThreadProviderId !== "undefined" && activeThreadProviderId ? activeThreadProviderId : typeof providerResolution !== "undefined" ? providerResolution.effectiveProviderId : undefined}
       defaultModelProviderId={typeof modelProviderCatalog !== "undefined" ? modelProviderCatalog.defaultProviderId : undefined}
       isTemporaryModelProvider={!activeThreadId && typeof providerResolution !== "undefined" && providerResolution.isTemporary}
@@ -12091,6 +12371,9 @@ const AppWorkspace: React.FC = () => {
       }
       onSelectTemporaryModelProvider={typeof handleSelectTemporaryModelProvider !== "undefined" ? handleSelectTemporaryModelProvider : undefined}
       onSetDefaultModelProvider={typeof modelProviderCatalog !== "undefined" && modelProviderCatalog.canChangeDefault && typeof handleSetDefaultModelProvider !== "undefined" ? handleSetDefaultModelProvider : undefined}
+      onCreateTemporaryModelProvider={typeof handleOpenCreateTemporaryProvider !== "undefined" ? handleOpenCreateTemporaryProvider : undefined}
+      onEditTemporaryModelProvider={typeof handleEditTemporaryProvider !== "undefined" ? handleEditTemporaryProvider : undefined}
+      onDeleteTemporaryModelProvider={typeof handleDeleteTemporaryProvider !== "undefined" ? handleDeleteTemporaryProvider : undefined}
       onOpenModelProviderSettings={typeof openModelProviderSettings !== "undefined" ? openModelProviderSettings : undefined}
       defaultModelSelected={activeWorkRestore || activeWorkContext ? false : defaultModelSelected}
       onSelectModel={activeWorkContext ? (id, useDefault) => {
@@ -13345,7 +13628,11 @@ const AppWorkspace: React.FC = () => {
                 })
               }
               temporaryModelProviderId={providerResolution.isTemporary ? providerResolution.effectiveProviderId : null}
+              temporaryCustomModelProviders={temporaryCustomProviders}
               onSelectTemporaryModelProvider={handleSelectTemporaryModelProvider}
+              onCreateTemporaryModelProvider={handleOpenCreateTemporaryProvider}
+              onEditTemporaryModelProvider={handleEditTemporaryProvider}
+              onDeleteTemporaryModelProvider={handleDeleteTemporaryProvider}
               onConfigUpdated={async () => { await refreshConfigOverview(); if (typeof refreshModelProviders !== "undefined") await refreshModelProviders(typeof activeWorkspace !== "undefined" ? activeWorkspace?.path || undefined : undefined); await modelSelection.refreshPreferences(); await refreshModels(); }}
               onNavigateRoute={(r) => {
                 if (r === "plugins" || r === "skills") setPluginDirectoryMode("browse");
@@ -13514,13 +13801,16 @@ const AppWorkspace: React.FC = () => {
               defaultModelSelected={workHomeSession ? false : defaultModelSelected}
               modelReadOnlyReason={null}
               modelDisplayLabel={workHomeSession && workMessagePreparation?.status !== "ready" ? "Work 模型未就绪" : null}
-              modelProviders={workHomeSession || homeCloud.active || typeof modelProviderCatalog === "undefined" ? undefined : modelProviderCatalog.providers}
+              modelProviders={workHomeSession || homeCloud.active || typeof mergedModelProviders === "undefined" ? undefined : mergedModelProviders}
               activeModelProviderId={typeof providerResolution !== "undefined" ? providerResolution.effectiveProviderId : undefined}
               defaultModelProviderId={typeof modelProviderCatalog !== "undefined" ? modelProviderCatalog.defaultProviderId : undefined}
               isTemporaryModelProvider={!workHomeSession && !homeCloud.active && typeof providerResolution !== "undefined" && providerResolution.isTemporary}
               providerReadOnlyReason={typeof modelProviderCatalog !== "undefined" && modelProviderCatalog.managedProviderId ? "服务提供商由组织策略管理" : null}
               onSelectTemporaryModelProvider={typeof handleSelectTemporaryModelProvider !== "undefined" ? handleSelectTemporaryModelProvider : undefined}
               onSetDefaultModelProvider={typeof modelProviderCatalog !== "undefined" && modelProviderCatalog.canChangeDefault && typeof handleSetDefaultModelProvider !== "undefined" ? handleSetDefaultModelProvider : undefined}
+              onCreateTemporaryModelProvider={typeof handleOpenCreateTemporaryProvider !== "undefined" ? handleOpenCreateTemporaryProvider : undefined}
+              onEditTemporaryModelProvider={typeof handleEditTemporaryProvider !== "undefined" ? handleEditTemporaryProvider : undefined}
+              onDeleteTemporaryModelProvider={typeof handleDeleteTemporaryProvider !== "undefined" ? handleDeleteTemporaryProvider : undefined}
               onOpenModelProviderSettings={typeof openModelProviderSettings !== "undefined" ? openModelProviderSettings : undefined}
               onSelectModel={handleSelectComposerModel}
               reasoningEffort={workHomeSession && workMessagePreparation?.status === "ready" ? workMessagePreparation.reasoningEffort ?? "" : reasoningEffort}
@@ -14874,6 +15164,20 @@ const AppWorkspace: React.FC = () => {
           {appToast.action && <button type="button" onClick={appToast.action.onClick}>{appToast.action.label}</button>}
         </div>
       )}
+      <TemporaryProviderDialog
+        open={tempProviderDialogOpen}
+        editingProvider={
+          editingTempProviderId
+            ? temporaryCustomProviders.find((p) => p.id === editingTempProviderId) ?? null
+            : null
+        }
+        existingProviderIds={mergedModelProviders.map((p) => p.id)}
+        onClose={() => {
+          setTempProviderDialogOpen(false);
+          setEditingTempProviderId(null);
+        }}
+        onSave={handleSaveTemporaryProvider}
+      />
       <TooltipLayer />
     </div>
     </>

@@ -1,5 +1,6 @@
 import { callAppServer } from "./bridge";
 import { configBatchWrite, configRead, configRequirementsRead } from "./config";
+import type { ModelInfo } from "./types";
 
 export interface ModelProviderSummaryItem {
   id: string;
@@ -7,9 +8,35 @@ export interface ModelProviderSummaryItem {
   baseUrl: string | null;
   isBuiltin: boolean;
   canEdit: boolean;
+  /** Session-only temporary provider created in memory; never written to config.toml. */
+  isEphemeral?: boolean;
   wireApi?: string;
   envKey?: string;
   settingsType?: string;
+}
+
+export type TemporaryProviderAuthMode = "apiKey" | "envKey" | "none";
+
+export interface TemporaryCustomModelProvider {
+  id: string;
+  name: string;
+  baseUrl: string;
+  models: string[];
+  authMode: TemporaryProviderAuthMode;
+  /** Pure in-memory secret passed via experimental_bearer_token on thread/start; never persisted. */
+  apiKey?: string;
+  envKey?: string;
+  wireApi: "responses";
+}
+
+export interface TemporaryProviderDraftInput {
+  id?: string;
+  name: string;
+  baseUrl: string;
+  modelsText: string;
+  authMode: TemporaryProviderAuthMode;
+  apiKey?: string;
+  envKey?: string;
 }
 
 export interface ModelProviderCatalogSnapshot {
@@ -214,5 +241,148 @@ export function resolveEffectiveModelProvider(input: {
     defaultProviderId,
     isTemporary,
     canSwitch: true,
+  };
+}
+
+const ENV_KEY_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+export function parseTemporaryModelList(raw: string): string[] {
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const part of raw.split(/[\n,;]+/)) {
+    const trimmed = part.trim();
+    if (!trimmed || seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    result.push(trimmed);
+  }
+  return result;
+}
+
+function makeTemporaryProviderId(name: string, takenIds: Set<string>): string {
+  const slug = name
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "_")
+    .replace(/^_+|_+$/g, "")
+    .slice(0, 24);
+  const base = slug ? `temp_${slug}` : "temp_provider";
+  if (!takenIds.has(base)) return base;
+  let index = 2;
+  while (takenIds.has(`${base}_${index}`)) index += 1;
+  return `${base}_${index}`;
+}
+
+export function validateTemporaryCustomProvider(
+  input: TemporaryProviderDraftInput,
+  existingIds: Iterable<string> = []
+): { ok: true; value: TemporaryCustomModelProvider } | { ok: false; error: string } {
+  const name = input.name.trim();
+  if (!name) return { ok: false, error: "请输入临时提供商名称" };
+
+  const baseUrl = input.baseUrl.trim();
+  if (!baseUrl) return { ok: false, error: "请输入 Base URL（例如 https://api.example.com/v1）" };
+  let parsedUrl: URL;
+  try {
+    parsedUrl = new URL(baseUrl);
+  } catch {
+    return { ok: false, error: "Base URL 格式无效，请填写完整的 http:// 或 https:// 地址" };
+  }
+  if (parsedUrl.protocol !== "http:" && parsedUrl.protocol !== "https:") {
+    return { ok: false, error: "Base URL 仅支持 http:// 或 https:// 协议" };
+  }
+
+  const models = parseTemporaryModelList(input.modelsText);
+  if (models.length === 0) {
+    return { ok: false, error: "请至少填写一个模型 ID（多个模型可用逗号分隔）" };
+  }
+
+  const authMode: TemporaryProviderAuthMode =
+    input.authMode === "envKey" || input.authMode === "none" ? input.authMode : "apiKey";
+  const apiKey = (input.apiKey || "").trim();
+  const envKey = (input.envKey || "").trim();
+
+  if (authMode === "apiKey" && !apiKey) {
+    return { ok: false, error: "请输入临时 API Key，或切换为环境变量 / 无需密钥" };
+  }
+  if (authMode === "envKey") {
+    if (!envKey) return { ok: false, error: "请输入环境变量名（例如 DEEPSEEK_API_KEY）" };
+    if (!ENV_KEY_RE.test(envKey)) {
+      return { ok: false, error: "环境变量名仅支持字母、数字与下划线，且不能以数字开头" };
+    }
+  }
+
+  const taken = new Set<string>(["openai"]);
+  for (const id of existingIds) {
+    if (id) taken.add(id);
+  }
+  const existingEditId = input.id?.trim();
+  const id = existingEditId || makeTemporaryProviderId(name, taken);
+
+  return {
+    ok: true,
+    value: {
+      id,
+      name,
+      baseUrl: baseUrl.replace(/\/+$/, ""),
+      models,
+      authMode,
+      ...(authMode === "apiKey" ? { apiKey } : {}),
+      ...(authMode === "envKey" ? { envKey } : {}),
+      wireApi: "responses",
+    },
+  };
+}
+
+export function toTemporaryProviderSummary(provider: TemporaryCustomModelProvider): ModelProviderSummaryItem {
+  return {
+    id: provider.id,
+    name: provider.name,
+    baseUrl: provider.baseUrl,
+    isBuiltin: false,
+    canEdit: true,
+    isEphemeral: true,
+    wireApi: provider.wireApi,
+    envKey: provider.envKey,
+    settingsType: "temporaryCustom",
+  };
+}
+
+export function buildTemporaryProviderModels(provider: TemporaryCustomModelProvider): ModelInfo[] {
+  return provider.models.map((modelId, index) => ({
+    id: modelId,
+    model: modelId,
+    displayName: modelId,
+    description: `${provider.name}（临时提供商）`,
+    hidden: false,
+    isDefault: index === 0,
+    defaultReasoningEffort: "medium",
+    supportedReasoningEfforts: [
+      { reasoningEffort: "low", description: "快速响应" },
+      { reasoningEffort: "medium", description: "平衡" },
+      { reasoningEffort: "high", description: "深度推理" },
+    ],
+  }));
+}
+
+/**
+ * Builds the `thread/start.config` inline override for an in-memory temporary provider.
+ * Verified against codex app-server: passes `model_providers.<id>` per thread without touching `config.toml`.
+ */
+export function buildTemporaryProviderThreadConfig(
+  provider: TemporaryCustomModelProvider
+): Record<string, unknown> {
+  const providerConfig: Record<string, unknown> = {
+    name: provider.name,
+    base_url: provider.baseUrl,
+    wire_api: provider.wireApi || "responses",
+  };
+  if (provider.authMode === "apiKey" && provider.apiKey) {
+    providerConfig.experimental_bearer_token = provider.apiKey;
+  } else if (provider.authMode === "envKey" && provider.envKey) {
+    providerConfig.env_key = provider.envKey;
+  }
+  return {
+    model_providers: {
+      [provider.id]: providerConfig,
+    },
   };
 }

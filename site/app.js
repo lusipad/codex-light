@@ -1,6 +1,6 @@
 (function () {
   const REPO = "lusipad/codex-light";
-  const FALLBACK_VERSION = "0.2.1";
+  const FALLBACK_VERSION = "0.2.2";
 
   const I18N = {
     zh: {
@@ -57,7 +57,7 @@
         "多分辨率 Codex Light 应用图标、浅色/深色主题令牌、27 个完整设置分区，以及右上角关闭默认最小化到系统托盘（设置中可随时切换为最小化到任务栏或退出）。",
       "download.eyebrow": "获取 Codex Light",
       "download.title": "下载 Windows x64 最新版本",
-      "download.desc": "当前版本 <strong id=\"release-version-label\">v0.2.1</strong> · 由 GitHub Actions 自动构建并附带 SHA-256 校验和。",
+      "download.desc": "当前版本 <strong id=\"release-version-label\">v0.2.2</strong> · 由 GitHub Actions 自动构建并附带 SHA-256 校验和。",
       "download.recommended": "推荐 · 免安装",
       "download.portableExe.title": "单文件便携版 (.exe)",
       "download.portableExe.desc": "下载后双击直接启动，无需安装，适合快速体验或随身 U 盘携带。",
@@ -161,7 +161,7 @@
         "Multi-resolution Codex Light icons, Light/Dark themes, all 27 settings sections, and close-to-tray default behavior (configurable to minimize or exit).",
       "download.eyebrow": "Get Codex Light",
       "download.title": "Download Latest Windows x64 Build",
-      "download.desc": "Current release <strong id=\"release-version-label\">v0.2.1</strong> · Built by GitHub Actions with SHA-256 verification.",
+      "download.desc": "Current release <strong id=\"release-version-label\">v0.2.2</strong> · Built by GitHub Actions with SHA-256 verification.",
       "download.recommended": "Recommended · No Install",
       "download.portableExe.title": "Single-File Portable (.exe)",
       "download.portableExe.desc": "Run directly with zero installation — ideal for quick trials or portable setups.",

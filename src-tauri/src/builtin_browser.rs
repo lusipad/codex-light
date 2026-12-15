@@ -968,6 +968,510 @@ pub async fn browser_tab_snapshot(
     parse_snapshot_payload(&tab_id, &raw)
 }
 
+pub const BROWSER_USE_PREFERENCES_KEY: &str = "browser-use-preferences-v1";
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct BrowserUsePreferences {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default)]
+    pub show_full_url: bool,
+    #[serde(default)]
+    pub webmcp_enabled: bool,
+}
+
+impl Default for BrowserUsePreferences {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            show_full_url: false,
+            webmcp_enabled: false,
+        }
+    }
+}
+
+pub fn read_browser_use_preferences(
+    desktop: &crate::state::DesktopStateManager,
+) -> BrowserUsePreferences {
+    let raw = desktop.get_value(BROWSER_USE_PREFERENCES_KEY);
+    serde_json::from_value(raw).unwrap_or_default()
+}
+
+pub fn write_browser_use_preferences(
+    desktop: &crate::state::DesktopStateManager,
+    prefs: BrowserUsePreferences,
+) -> Result<BrowserUsePreferences, String> {
+    let value = serde_json::to_value(&prefs).map_err(|e| e.to_string())?;
+    desktop.set_value_persisted(BROWSER_USE_PREFERENCES_KEY, value)?;
+    Ok(read_browser_use_preferences(desktop))
+}
+
+#[tauri::command]
+pub async fn browser_use_preferences_read(
+    state: State<'_, crate::AppState>,
+) -> Result<BrowserUsePreferences, String> {
+    let desktop = state.desktop_state.clone();
+    tokio::task::spawn_blocking(move || read_browser_use_preferences(&desktop))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn browser_use_preferences_write(
+    state: State<'_, crate::AppState>,
+    preferences: BrowserUsePreferences,
+) -> Result<BrowserUsePreferences, String> {
+    let desktop = state.desktop_state.clone();
+    tokio::task::spawn_blocking(move || write_browser_use_preferences(&desktop, preferences))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+fn resolve_agent_tab_id(
+    state: &BuiltinBrowserState,
+    requested: Option<&str>,
+) -> Result<String, String> {
+    if let Some(id) = requested.map(str::trim).filter(|s| !s.is_empty()) {
+        validate_tab_id(id)?;
+        return Ok(id.to_string());
+    }
+    let guard = state.inner.lock().map_err(|_| "内置浏览器状态不可用")?;
+    if let Some(active) = guard.active_tab_id.as_ref() {
+        return Ok(active.clone());
+    }
+    if let Some(first) = guard.tabs.keys().next() {
+        return Ok(first.clone());
+    }
+    Err("当前没有已打开的内置浏览器标签页，请先调用 browser_open 打开网址。".into())
+}
+
+async fn eval_webview_json(
+    webview: &tauri::Webview,
+    script: &str,
+    timeout: Duration,
+) -> Result<serde_json::Value, String> {
+    let (tx, rx) = oneshot::channel::<String>();
+    let tx_slot = Arc::new(Mutex::new(Some(tx)));
+    webview
+        .eval_with_callback(script, move |result| {
+            if let Ok(mut guard) = tx_slot.lock() {
+                if let Some(sender) = guard.take() {
+                    let _ = sender.send(result);
+                }
+            }
+        })
+        .map_err(|e| format!("执行内置浏览器脚本失败：{e}"))?;
+
+    let raw = tokio::time::timeout(timeout, rx)
+        .await
+        .map_err(|_| format!("内置浏览器脚本执行超时（{}s）。", timeout.as_secs()))?
+        .map_err(|_| "内置浏览器脚本回调通道已关闭。".to_string())?;
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed == "null" || trimmed == "undefined" {
+        return Ok(serde_json::Value::Null);
+    }
+    let parsed: serde_json::Value =
+        serde_json::from_str(trimmed).map_err(|e| format!("无法解析浏览器返回结果：{e}"))?;
+    if let Some(inner) = parsed.as_str() {
+        if let Ok(nested) = serde_json::from_str::<serde_json::Value>(inner) {
+            return Ok(nested);
+        }
+    }
+    Ok(parsed)
+}
+
+pub async fn agent_open_url(
+    app: &AppHandle,
+    url: &str,
+    tab_id: Option<&str>,
+) -> Result<BrowserTabState, String> {
+    let parsed_url = validate_browser_url(url)?;
+    let canonical = parsed_url.to_string();
+    let state = app.state::<BuiltinBrowserState>();
+    let target_tab_id = match tab_id.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(id) => {
+            validate_tab_id(id)?;
+            id.to_string()
+        }
+        None => {
+            let guard = state.inner.lock().map_err(|_| "内置浏览器状态不可用")?;
+            guard
+                .active_tab_id
+                .clone()
+                .or_else(|| guard.tabs.keys().next().cloned())
+                .unwrap_or_else(|| "browser-1".to_string())
+        }
+    };
+
+    // Notify main UI to reveal the right-hand Browser drawer and sync real bounds.
+    let _ = app.emit_to(
+        tauri::EventTarget::webview_window("main"),
+        "browser:agent-open",
+        serde_json::json!({ "tabId": target_tab_id, "url": canonical }),
+    );
+
+    let tab_state = if app.get_webview(&target_tab_id).is_some() {
+        browser_tab_navigate(app.clone(), state, target_tab_id.clone(), canonical)?
+    } else {
+        // Use a safe default viewport; frontend ResizeObserver syncs exact bounds immediately.
+        let default_bounds = BrowserBounds {
+            x: 920.0,
+            y: 110.0,
+            width: 480.0,
+            height: 760.0,
+        };
+        browser_tab_open(app.clone(), state, target_tab_id.clone(), canonical, default_bounds).await?
+    };
+
+    // Allow initial page load to settle briefly (up to 1.8s) so subsequent snapshots read fresh DOM.
+    for _ in 0..18 {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let still_loading = app
+            .state::<BuiltinBrowserState>()
+            .inner
+            .lock()
+            .ok()
+            .and_then(|g| g.tabs.get(&target_tab_id).map(|t| t.loading))
+            .unwrap_or(false);
+        if !still_loading {
+            break;
+        }
+    }
+
+    let final_state = app
+        .state::<BuiltinBrowserState>()
+        .inner
+        .lock()
+        .ok()
+        .and_then(|g| g.tabs.get(&target_tab_id).map(|t| t.to_state(&target_tab_id, None)))
+        .unwrap_or(tab_state);
+    Ok(final_state)
+}
+
+pub async fn agent_snapshot(
+    app: &AppHandle,
+    tab_id: Option<&str>,
+) -> Result<serde_json::Value, String> {
+    let state = app.state::<BuiltinBrowserState>();
+    let resolved_id = resolve_agent_tab_id(&state, tab_id)?;
+    let webview = app
+        .get_webview(&resolved_id)
+        .ok_or("指定的内置浏览器标签不存在")?;
+
+    const AGENT_SNAPSHOT_JS: &str = r#"(() => {
+      const LIMIT = 8192;
+      const MAX_ELEMENTS = 60;
+      const pwds = document.querySelectorAll('input[type="password"]');
+      const chunks = [];
+      let total = 0;
+      let truncated = false;
+      const root = document.body || document.documentElement;
+      if (root) {
+        const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
+          acceptNode(node) {
+            const p = node.parentElement;
+            if (!p) return NodeFilter.FILTER_REJECT;
+            const tag = p.tagName;
+            if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'NOSCRIPT' || tag === 'TEMPLATE') {
+              return NodeFilter.FILTER_REJECT;
+            }
+            if (p.closest('input[type="password"]')) return NodeFilter.FILTER_REJECT;
+            const txt = (node.nodeValue || '').replace(/\s+/g, ' ').trim();
+            return txt ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP;
+          }
+        });
+        let cur;
+        while ((cur = walker.nextNode())) {
+          const piece = (cur.nodeValue || '').replace(/\s+/g, ' ').trim();
+          if (!piece) continue;
+          if (total + piece.length + 1 > LIMIT) {
+            const remain = Math.max(0, LIMIT - total);
+            if (remain > 0) chunks.push(piece.slice(0, remain));
+            truncated = true;
+            break;
+          }
+          chunks.push(piece);
+          total += piece.length + 1;
+        }
+      }
+      document.querySelectorAll('[data-codex-idx]').forEach(el => el.removeAttribute('data-codex-idx'));
+      const selector = 'a[href],button,input,textarea,select,[role="button"],[role="link"],[role="textbox"],[role="checkbox"],[role="tab"],[contenteditable="true"]';
+      const nodes = Array.from(document.querySelectorAll(selector));
+      const elements = [];
+      let idx = 1;
+      for (const el of nodes) {
+        if (elements.length >= MAX_ELEMENTS) break;
+        const rect = el.getBoundingClientRect();
+        const style = window.getComputedStyle(el);
+        if (style.display === 'none' || style.visibility === 'hidden' || rect.width <= 0 || rect.height <= 0) continue;
+        el.setAttribute('data-codex-idx', String(idx));
+        const tag = el.tagName.toLowerCase();
+        const type = tag === 'input' ? (el.getAttribute('type') || 'text').toLowerCase() : null;
+        const isPassword = type === 'password';
+        const text = (el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 120);
+        const label = (el.getAttribute('aria-label') || el.getAttribute('title') || '').trim().slice(0, 100);
+        const placeholder = (el.getAttribute('placeholder') || '').trim().slice(0, 100);
+        const value = !isPassword && (tag === 'input' || tag === 'textarea' || tag === 'select')
+          ? String(el.value || '').slice(0, 100)
+          : undefined;
+        elements.push({
+          index: idx,
+          tag,
+          type,
+          role: el.getAttribute('role') || undefined,
+          text: text || undefined,
+          label: label || undefined,
+          placeholder: placeholder || undefined,
+          href: tag === 'a' ? (el.getAttribute('href') || '').slice(0, 200) : undefined,
+          value: value || undefined,
+          disabled: Boolean(el.disabled || el.getAttribute('aria-disabled') === 'true'),
+        });
+        idx += 1;
+      }
+      return {
+        url: String(window.location.href || ''),
+        title: String(document.title || ''),
+        scrollY: Math.round(window.scrollY || 0),
+        scrollHeight: Math.round((document.documentElement && document.documentElement.scrollHeight) || 0),
+        viewportHeight: Math.round(window.innerHeight || 0),
+        textSnippet: chunks.join('\n'),
+        truncated,
+        redactedPasswordCount: pwds.length,
+        interactiveElements: elements,
+      };
+    })()"#;
+
+    let mut payload = eval_webview_json(&webview, AGENT_SNAPSHOT_JS, SNAPSHOT_TIMEOUT).await?;
+    if let Some(obj) = payload.as_object_mut() {
+        obj.insert("tabId".into(), serde_json::json!(resolved_id));
+    }
+    Ok(payload)
+}
+
+pub async fn agent_click(
+    app: &AppHandle,
+    tab_id: Option<&str>,
+    selector: Option<&str>,
+    element_index: Option<usize>,
+) -> Result<serde_json::Value, String> {
+    if selector.map(str::trim).filter(|s| !s.is_empty()).is_none() && element_index.is_none() {
+        return Err("browser_click 需要提供 elementIndex 或 selector。".into());
+    }
+    let state = app.state::<BuiltinBrowserState>();
+    let resolved_id = resolve_agent_tab_id(&state, tab_id)?;
+    let webview = app
+        .get_webview(&resolved_id)
+        .ok_or("指定的内置浏览器标签不存在")?;
+
+    let target_selector = if let Some(idx) = element_index {
+        format!("[data-codex-idx=\"{idx}\"]")
+    } else {
+        selector.unwrap().trim().to_string()
+    };
+    let selector_json = serde_json::to_string(&target_selector).map_err(|e| e.to_string())?;
+    let script = format!(
+        r#"(() => {{
+          const sel = {selector_json};
+          const el = document.querySelector(sel);
+          if (!el) return {{ ok: false, error: '未找到目标元素: ' + sel }};
+          el.scrollIntoView({{ block: 'center', inline: 'center', behavior: 'instant' }});
+          if (typeof el.focus === 'function') el.focus();
+          el.click();
+          return {{
+            ok: true,
+            tag: el.tagName.toLowerCase(),
+            text: (el.innerText || el.textContent || el.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim().slice(0, 120),
+            url: String(window.location.href || ''),
+            title: String(document.title || ''),
+          }};
+        }})()"#
+    );
+    let result = eval_webview_json(&webview, &script, SNAPSHOT_TIMEOUT).await?;
+    if result.get("ok").and_then(serde_json::Value::as_bool) != Some(true) {
+        let msg = result
+            .get("error")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("点击元素失败");
+        return Err(msg.to_string());
+    }
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    Ok(result)
+}
+
+pub async fn agent_type(
+    app: &AppHandle,
+    tab_id: Option<&str>,
+    selector: Option<&str>,
+    element_index: Option<usize>,
+    text: &str,
+    clear: bool,
+    submit: bool,
+) -> Result<serde_json::Value, String> {
+    if selector.map(str::trim).filter(|s| !s.is_empty()).is_none() && element_index.is_none() {
+        return Err("browser_type 需要提供 elementIndex 或 selector。".into());
+    }
+    let state = app.state::<BuiltinBrowserState>();
+    let resolved_id = resolve_agent_tab_id(&state, tab_id)?;
+    let webview = app
+        .get_webview(&resolved_id)
+        .ok_or("指定的内置浏览器标签不存在")?;
+
+    let target_selector = if let Some(idx) = element_index {
+        format!("[data-codex-idx=\"{idx}\"]")
+    } else {
+        selector.unwrap().trim().to_string()
+    };
+    let selector_json = serde_json::to_string(&target_selector).map_err(|e| e.to_string())?;
+    let text_json = serde_json::to_string(text).map_err(|e| e.to_string())?;
+    let script = format!(
+        r#"(() => {{
+          const sel = {selector_json};
+          const text = {text_json};
+          const clear = {clear};
+          const submit = {submit};
+          const el = document.querySelector(sel);
+          if (!el) return {{ ok: false, error: '未找到输入目标: ' + sel }};
+          el.scrollIntoView({{ block: 'center', inline: 'center', behavior: 'instant' }});
+          if (typeof el.focus === 'function') el.focus();
+          const tag = el.tagName.toLowerCase();
+          if (tag === 'input' || tag === 'textarea') {{
+            const proto = tag === 'textarea' ? window.HTMLTextAreaElement.prototype : window.HTMLInputElement.prototype;
+            const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
+            const nextVal = clear ? text : String(el.value || '') + text;
+            if (setter) setter.call(el, nextVal);
+            else el.value = nextVal;
+            el.dispatchEvent(new Event('input', {{ bubbles: true }}));
+            el.dispatchEvent(new Event('change', {{ bubbles: true }}));
+          }} else if (el.isContentEditable) {{
+            el.textContent = clear ? text : (el.textContent || '') + text;
+            el.dispatchEvent(new Event('input', {{ bubbles: true }}));
+          }} else {{
+            return {{ ok: false, error: '目标元素不是可输入控件: ' + tag }};
+          }}
+          if (submit) {{
+            el.dispatchEvent(new KeyboardEvent('keydown', {{ key: 'Enter', code: 'Enter', keyCode: 13, bubbles: true }}));
+            el.dispatchEvent(new KeyboardEvent('keyup', {{ key: 'Enter', code: 'Enter', keyCode: 13, bubbles: true }}));
+            if (el.form && typeof el.form.requestSubmit === 'function') {{
+              try {{ el.form.requestSubmit(); }} catch (_) {{}}
+            }}
+          }}
+          return {{
+            ok: true,
+            tag,
+            submitted: submit,
+            url: String(window.location.href || ''),
+            title: String(document.title || ''),
+          }};
+        }})()"#
+    );
+    let result = eval_webview_json(&webview, &script, SNAPSHOT_TIMEOUT).await?;
+    if result.get("ok").and_then(serde_json::Value::as_bool) != Some(true) {
+        let msg = result
+            .get("error")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("输入文本失败");
+        return Err(msg.to_string());
+    }
+    Ok(result)
+}
+
+pub async fn agent_scroll(
+    app: &AppHandle,
+    tab_id: Option<&str>,
+    direction: &str,
+    amount: Option<i32>,
+) -> Result<serde_json::Value, String> {
+    let state = app.state::<BuiltinBrowserState>();
+    let resolved_id = resolve_agent_tab_id(&state, tab_id)?;
+    let webview = app
+        .get_webview(&resolved_id)
+        .ok_or("指定的内置浏览器标签不存在")?;
+
+    let dir = direction.trim().to_ascii_lowercase();
+    let delta = amount.unwrap_or(600).clamp(50, 5000);
+    let dir_json = serde_json::to_string(&dir).map_err(|e| e.to_string())?;
+    let script = format!(
+        r#"(() => {{
+          const dir = {dir_json};
+          const amount = {delta};
+          if (dir === 'up') window.scrollBy(0, -amount);
+          else if (dir === 'down') window.scrollBy(0, amount);
+          else if (dir === 'top') window.scrollTo(0, 0);
+          else if (dir === 'bottom') window.scrollTo(0, document.documentElement.scrollHeight || 0);
+          else return {{ ok: false, error: '不支持的滚动方向: ' + dir }};
+          return {{
+            ok: true,
+            scrollY: Math.round(window.scrollY || 0),
+            scrollHeight: Math.round((document.documentElement && document.documentElement.scrollHeight) || 0),
+            viewportHeight: Math.round(window.innerHeight || 0),
+          }};
+        }})()"#
+    );
+    let result = eval_webview_json(&webview, &script, SNAPSHOT_TIMEOUT).await?;
+    if result.get("ok").and_then(serde_json::Value::as_bool) != Some(true) {
+        let msg = result
+            .get("error")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("滚动页面失败");
+        return Err(msg.to_string());
+    }
+    Ok(result)
+}
+
+pub async fn agent_press_key(
+    app: &AppHandle,
+    tab_id: Option<&str>,
+    key: &str,
+) -> Result<serde_json::Value, String> {
+    let trimmed = key.trim();
+    if trimmed.is_empty() || trimmed.len() > 32 {
+        return Err("无效按键名称".into());
+    }
+    let state = app.state::<BuiltinBrowserState>();
+    let resolved_id = resolve_agent_tab_id(&state, tab_id)?;
+    let webview = app
+        .get_webview(&resolved_id)
+        .ok_or("指定的内置浏览器标签不存在")?;
+
+    let key_json = serde_json::to_string(trimmed).map_err(|e| e.to_string())?;
+    let script = format!(
+        r#"(() => {{
+          const key = {key_json};
+          const target = document.activeElement || document.body || document.documentElement;
+          target.dispatchEvent(new KeyboardEvent('keydown', {{ key, bubbles: true, cancelable: true }}));
+          target.dispatchEvent(new KeyboardEvent('keyup', {{ key, bubbles: true, cancelable: true }}));
+          return {{
+            ok: true,
+            key,
+            url: String(window.location.href || ''),
+            title: String(document.title || ''),
+          }};
+        }})()"#
+    );
+    eval_webview_json(&webview, &script, SNAPSHOT_TIMEOUT).await
+}
+
+pub async fn agent_history(
+    app: &AppHandle,
+    tab_id: Option<&str>,
+    action: &str,
+) -> Result<serde_json::Value, String> {
+    let state = app.state::<BuiltinBrowserState>();
+    let resolved_id = resolve_agent_tab_id(&state, tab_id)?;
+    match action.trim().to_ascii_lowercase().as_str() {
+        "back" | "forward" => {
+            let tab = browser_tab_history(app.clone(), state, resolved_id, action.trim().to_string())?;
+            Ok(serde_json::to_value(tab).unwrap_or(serde_json::Value::Null))
+        }
+        "reload" => {
+            let tab = browser_tab_reload(app.clone(), state, resolved_id)?;
+            Ok(serde_json::to_value(tab).unwrap_or(serde_json::Value::Null))
+        }
+        other => Err(format!("不支持的浏览器导航操作：{other}（仅支持 back / forward / reload）")),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

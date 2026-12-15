@@ -241,6 +241,14 @@ function loadModule(filePath, mocks = {}) {
   assert.ok(selectorSrc.includes("点击即可临时切换，不修改 config.toml"), "ModelSelector explains zero-config temporary switch");
   assert.ok(selectorSrc.includes("设为默认"), "ModelSelector exposes explicit opt-in set default");
   assert.ok(selectorSrc.includes("恢复默认"), "ModelSelector exposes restore default");
+  // Regression: effort slider row (.model-compact-controls) must not contain provider row or persistent hint
+  const controlsStart = selectorSrc.indexOf('<div className="model-compact-controls">');
+  const controlsEnd = selectorSrc.indexOf("</div>", controlsStart);
+  assert.ok(controlsStart !== -1 && controlsEnd > controlsStart, "ModelSelector renders .model-compact-controls");
+  const controlsSlice = selectorSrc.slice(controlsStart, controlsEnd);
+  assert.ok(controlsSlice.includes("model-effort-slider-label"), ".model-compact-controls contains effort slider");
+  assert.ok(!controlsSlice.includes("model-provider-compact-row"), "provider row must render below .model-compact-controls, not share its horizontal flex row");
+  assert.ok(!controlsSlice.includes("model-persistent-hint"), "persistent hint must render below .model-compact-controls, not share its horizontal flex row");
 
   const gatewaysSrc = fs.readFileSync("src/components/GatewaysSettings.tsx", "utf8");
   assert.ok(gatewaysSrc.includes("temporaryProviderId"), "GatewaysSettings accepts temporaryProviderId");
@@ -277,8 +285,127 @@ function loadModule(filePath, mocks = {}) {
 
   const refreshSrc = decls.get("refreshModels") || "";
   assert.ok(refreshSrc.includes("loadModelCatalog(providerArg)"), "refreshModels forwards active provider to loadModelCatalog");
+  assert.ok(refreshSrc.includes("buildTemporaryProviderModels(ephemeral)"), "refreshModels builds models in-memory for ephemeral provider");
 
-  console.log("PASS MP05: App.tsx temporary switch is memory-only and forwards modelProvider to model/list & thread/start");
+  const saveTempSrc = decls.get("handleSaveTemporaryProvider") || "";
+  assert.ok(saveTempSrc.length > 0, "handleSaveTemporaryProvider exists in App.tsx");
+  assert.ok(!saveTempSrc.includes("configBatchWrite"), "creating temporary provider never writes config.toml");
+  assert.ok(!saveTempSrc.includes("localStorage"), "creating temporary provider never persists secrets to localStorage");
+  assert.ok(sendSrc.includes("buildTemporaryProviderThreadConfig"), "handleSendMessage injects temporary provider config into thread/start");
+  assert.ok(goalSrc.includes("buildTemporaryProviderThreadConfig"), "handleSaveGoal injects temporary provider config into thread/start");
+
+  console.log("PASS MP05: App.tsx temporary switch & ephemeral provider are memory-only and forward modelProvider + inline config to thread/start");
+}
+
+// 6. Temporary custom provider validation, model generation, and thread/start.config builder
+{
+  const mp = loadModule("src/modelProviders.ts", {
+    "./bridge": { callAppServer: async () => { throw new Error("should not call RPC"); } },
+    "./config": {
+      configRead: async () => ({ config: {} }),
+      configRequirementsRead: async () => ({ requirements: null }),
+      configBatchWrite: async () => { throw new Error("should not write config"); },
+    },
+  });
+
+  assert.deepEqual([...mp.parseTemporaryModelList("deepseek-chat, deepseek-reasoner\ndeepseek-chat; gpt-5.4")], [
+    "deepseek-chat",
+    "deepseek-reasoner",
+    "gpt-5.4",
+  ]);
+
+  // Reject invalid inputs
+  assert.equal(mp.validateTemporaryCustomProvider({ name: "", baseUrl: "https://a.com/v1", modelsText: "m1", authMode: "none" }).ok, false);
+  assert.equal(mp.validateTemporaryCustomProvider({ name: "X", baseUrl: "ftp://a.com", modelsText: "m1", authMode: "none" }).ok, false);
+  assert.equal(mp.validateTemporaryCustomProvider({ name: "X", baseUrl: "https://a.com/v1", modelsText: "  ", authMode: "none" }).ok, false);
+  assert.equal(mp.validateTemporaryCustomProvider({ name: "X", baseUrl: "https://a.com/v1", modelsText: "m1", authMode: "apiKey", apiKey: "" }).ok, false);
+  assert.equal(mp.validateTemporaryCustomProvider({ name: "X", baseUrl: "https://a.com/v1", modelsText: "m1", authMode: "envKey", envKey: "123BAD" }).ok, false);
+
+  // Valid API key temporary provider + collision-safe ID
+  const validApi = mp.validateTemporaryCustomProvider(
+    {
+      name: "DeepSeek",
+      baseUrl: "https://api.deepseek.com/v1/",
+      modelsText: "deepseek-chat, deepseek-reasoner",
+      authMode: "apiKey",
+      apiKey: "sk-temp-only",
+    },
+    ["openai", "temp_deepseek"]
+  );
+  assert.equal(validApi.ok, true);
+  assert.equal(validApi.value.id, "temp_deepseek_2");
+  assert.equal(validApi.value.baseUrl, "https://api.deepseek.com/v1");
+  assert.equal(validApi.value.wireApi, "responses");
+
+  const summary = mp.toTemporaryProviderSummary(validApi.value);
+  assert.equal(summary.isEphemeral, true);
+  assert.equal(summary.isBuiltin, false);
+
+  const tempModels = mp.buildTemporaryProviderModels(validApi.value);
+  assert.equal(tempModels.length, 2);
+  assert.equal(tempModels[0].id, "deepseek-chat");
+  assert.equal(tempModels[0].isDefault, true);
+  assert.equal(tempModels[1].isDefault, false);
+
+  const threadCfg = mp.buildTemporaryProviderThreadConfig(validApi.value);
+  assert.equal(threadCfg.model_providers.temp_deepseek_2.base_url, "https://api.deepseek.com/v1");
+  assert.equal(threadCfg.model_providers.temp_deepseek_2.wire_api, "responses");
+  assert.equal(threadCfg.model_providers.temp_deepseek_2.experimental_bearer_token, "sk-temp-only");
+  assert.equal("env_key" in threadCfg.model_providers.temp_deepseek_2, false);
+
+  // Valid envKey mode
+  const validEnv = mp.validateTemporaryCustomProvider({
+    name: "Local Gateway",
+    baseUrl: "http://127.0.0.1:8000/v1",
+    modelsText: "qwen3-coder",
+    authMode: "envKey",
+    envKey: "LOCAL_GW_KEY",
+  });
+  assert.equal(validEnv.ok, true);
+  const envCfg = mp.buildTemporaryProviderThreadConfig(validEnv.value);
+  assert.equal(envCfg.model_providers[validEnv.value.id].env_key, "LOCAL_GW_KEY");
+  assert.equal("experimental_bearer_token" in envCfg.model_providers[validEnv.value.id], false);
+
+  // UI dialog & entry points check
+  const dialogSrc = fs.readFileSync("src/components/TemporaryProviderDialog.tsx", "utf8");
+  assert.ok(dialogSrc.includes("新建临时服务提供商"), "TemporaryProviderDialog renders create title");
+  assert.ok(dialogSrc.includes("绝不写入 config.toml"), "TemporaryProviderDialog states zero-config guarantee");
+  const selectorSrc = fs.readFileSync("src/components/ModelSelector.tsx", "utf8");
+  assert.ok(selectorSrc.includes("+ 新建临时提供商（不改配置）…"), "ModelSelector exposes create temporary provider action");
+  const gatewaysSrc = fs.readFileSync("src/components/GatewaysSettings.tsx", "utf8");
+  assert.ok(gatewaysSrc.includes("新建临时提供商"), "GatewaysSettings exposes create temporary provider button");
+
+  console.log("PASS MP06: temporary custom provider validation, synthetic models, inline thread/start config & UI entry points");
+}
+
+// 7. Multi-provider thread/list visibility and thread/resume persistence across switches & restarts
+{
+  const appSrc = fs.readFileSync("src/App.tsx", "utf8");
+  const refreshStart = appSrc.indexOf("const refreshThreads = useCallback");
+  const refreshEnd = appSrc.indexOf("const readStateWritesRef =", refreshStart);
+  assert.ok(refreshStart !== -1 && refreshEnd > refreshStart, "Found refreshThreads in App.tsx");
+  const refreshSlice = appSrc.slice(refreshStart, refreshEnd);
+  assert.ok(
+    refreshSlice.includes("modelProviders: []"),
+    "refreshThreads must pass modelProviders: [] to thread/list so non-default and temporary provider threads remain visible",
+  );
+
+  const archiveSrc = fs.readFileSync("src/components/ArchiveView.tsx", "utf8");
+  assert.ok(
+    archiveSrc.includes("modelProviders: []"),
+    "ArchiveView thread/list must pass modelProviders: [] so archived non-default provider threads remain visible",
+  );
+
+  assert.ok(
+    appSrc.includes("/model provider .* not found/i.test(msg)"),
+    "selectThread thread/resume falls back cleanly when a pre-restart ephemeral provider no longer exists",
+  );
+  assert.ok(
+    appSrc.includes("if (createdNewThread && typeof refreshThreads === \"function\")"),
+    "handleSendMessage refreshes thread list immediately once the first turn starts on a newly created thread",
+  );
+
+  console.log("PASS MP07: thread/list includes all modelProviders ([]) and thread/resume handles ephemeral provider persistence & restart fallback");
 }
 
 console.log("ALL MODEL PROVIDER SWITCH CHECKS PASSED");

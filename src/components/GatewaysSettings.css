@@ -418,3 +418,96 @@
   gap: 8px;
   margin-top: 6px;
 }
+
+.gateways-header-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.temp-provider-notice {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid rgba(58, 131, 247, 0.25);
+  background: rgba(58, 131, 247, 0.1);
+  color: var(--settings-text-primary, var(--text-primary));
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.temp-provider-auth-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.temp-provider-auth-tab {
+  height: 30px;
+  padding: 0 8px;
+  border-radius: 8px;
+  border: 1px solid var(--settings-control-border, rgba(255, 255, 255, 0.14));
+  background: var(--settings-control-bg, rgba(255, 255, 255, 0.04));
+  color: var(--settings-muted-text, var(--text-secondary));
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.temp-provider-auth-tab.active {
+  border-color: var(--accent-blue, #3a83f7);
+  background: rgba(58, 131, 247, 0.14);
+  color: var(--settings-text-primary, var(--text-primary));
+}
+
+.temp-provider-secret-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.temp-provider-secret-wrap input {
+  width: 100%;
+  padding-right: 34px;
+}
+
+.temp-provider-secret-toggle {
+  position: absolute;
+  right: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--settings-muted-text, var(--text-secondary));
+  cursor: pointer;
+}
+
+.temp-provider-secret-toggle:hover {
+  background: var(--settings-control-hover-bg, rgba(255, 255, 255, 0.1));
+}
+
+.temp-provider-wire-note {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--settings-muted-text, var(--text-secondary));
+}
+
+.gateways-error-inline {
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: rgba(239, 68, 68, 0.14);
+  color: #f87171;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+[data-theme="light"] .gateways-error-inline {
+  background: rgba(220, 38, 38, 0.1);
+  color: #dc2626;
+}

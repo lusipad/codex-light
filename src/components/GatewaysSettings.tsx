@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useId, useRef, useState } from "react";
 import { Check, Ellipsis, Plus, RotateCw } from "lucide-react";
 import { configBatchWrite, configRead, configRequirementsRead, type ConfigEdit } from "../config";
-import { setDefaultModelProvider } from "../modelProviders";
+import { setDefaultModelProvider, type TemporaryCustomModelProvider } from "../modelProviders";
 import { GeneralPreferenceSelect } from "./GeneralPreferenceSelect";
 import "./GatewaysSettings.css";
 
@@ -9,7 +9,11 @@ export interface GatewaysSettingsProps {
   cwd?: string;
   connected?: boolean;
   temporaryProviderId?: string | null;
+  temporaryCustomProviders?: TemporaryCustomModelProvider[];
   onSelectTemporaryProvider?: (providerId: string | null) => void;
+  onCreateTemporaryProvider?: () => void;
+  onEditTemporaryProvider?: (providerId: string) => void;
+  onDeleteTemporaryProvider?: (providerId: string) => void;
   onConfigUpdated?: () => void;
   onRestartAppServer?: () => void | Promise<unknown>;
   onNotify?: (message: string, type?: "success" | "error") => void;
@@ -65,7 +69,11 @@ export const GatewaysSettings: React.FC<GatewaysSettingsProps> = ({
   cwd,
   connected = true,
   temporaryProviderId = null,
+  temporaryCustomProviders = [],
   onSelectTemporaryProvider,
+  onCreateTemporaryProvider,
+  onEditTemporaryProvider,
+  onDeleteTemporaryProvider,
   onConfigUpdated,
   onRestartAppServer,
   onNotify,
@@ -211,7 +219,9 @@ export const GatewaysSettings: React.FC<GatewaysSettingsProps> = ({
   const temporaryProviderName = temporaryActive
     ? temporaryProviderId === "openai"
       ? "OpenAI"
-      : providers.find(p => p.id === temporaryProviderId)?.name || temporaryProviderId
+      : temporaryCustomProviders.find(p => p.id === temporaryProviderId)?.name ||
+        providers.find(p => p.id === temporaryProviderId)?.name ||
+        temporaryProviderId
     : null;
 
   const handleSaveDraft = async (event: React.FormEvent) => {
@@ -381,32 +391,46 @@ export const GatewaysSettings: React.FC<GatewaysSettingsProps> = ({
         <section className="gateways-section" aria-labelledby="gateways-list-heading">
           <div className="gateways-section-header">
             <h3 id="gateways-list-heading">提供商与网关</h3>
-            <button
-              type="button"
-              className="gateways-secondary-btn"
-              disabled={!connected || busy || isManaged}
-              title={
-                !connected
-                  ? "未连接后端服务，无法添加模型提供商"
-                  : isManaged
-                    ? "此设置由你的组织管理"
-                    : undefined
-              }
-              onClick={() => {
-                setDraftError(null);
-                setDraft({
-                  mode: "add",
-                  id: "",
-                  name: "",
-                  baseUrl: "",
-                  envKey: "",
-                  wireApi: "responses",
-                });
-              }}
-            >
-              <Plus size={14} aria-hidden="true" />
-              <span>添加</span>
-            </button>
+            <div className="gateways-header-actions">
+              {onCreateTemporaryProvider && !isManaged && (
+                <button
+                  type="button"
+                  className="gateways-secondary-btn"
+                  disabled={!connected || busy}
+                  title="仅在当前会话内存中创建临时提供商，不写入 config.toml"
+                  onClick={onCreateTemporaryProvider}
+                >
+                  <Plus size={14} aria-hidden="true" />
+                  <span>新建临时提供商</span>
+                </button>
+              )}
+              <button
+                type="button"
+                className="gateways-secondary-btn"
+                disabled={!connected || busy || isManaged}
+                title={
+                  !connected
+                    ? "未连接后端服务，无法添加模型提供商"
+                    : isManaged
+                      ? "此设置由你的组织管理"
+                      : undefined
+                }
+                onClick={() => {
+                  setDraftError(null);
+                  setDraft({
+                    mode: "add",
+                    id: "",
+                    name: "",
+                    baseUrl: "",
+                    envKey: "",
+                    wireApi: "responses",
+                  });
+                }}
+              >
+                <Plus size={14} aria-hidden="true" />
+                <span>添加（写入配置）</span>
+              </button>
+            </div>
           </div>
 
           <div className="gateways-list" role="list">
@@ -648,6 +672,76 @@ export const GatewaysSettings: React.FC<GatewaysSettingsProps> = ({
                         </div>
                       )}
                     </div>
+                  </div>
+                </div>
+              );
+            })}
+            {temporaryCustomProviders.map(entry => {
+              const isTempCurrent = temporaryActive && temporaryProviderId === entry.id;
+              return (
+                <div className="gateways-row" role="listitem" key={entry.id} data-gateway-id={entry.id} data-ephemeral-provider="true">
+                  <div className="gateways-row-main">
+                    <div className="gateways-row-title-line">
+                      <span className="gateways-row-title">{entry.name}</span>
+                      <span className="gateways-active-pill">仅本次会话</span>
+                      {isTempCurrent && (
+                        <span className="gateways-active-pill" data-temp-provider="true">
+                          <Check size={12} aria-hidden="true" />
+                          <span>临时使用中</span>
+                        </span>
+                      )}
+                    </div>
+                    <span className="gateways-row-subtitle">
+                      {entry.baseUrl} · 模型：{entry.models.join(", ")} ·{" "}
+                      {entry.authMode === "apiKey"
+                        ? "内存 API Key"
+                        : entry.authMode === "envKey"
+                          ? `环境变量 ${entry.envKey}`
+                          : "无需密钥"}
+                    </span>
+                  </div>
+                  <div className="gateways-row-trailing">
+                    {onSelectTemporaryProvider && !isManaged && (
+                      isTempCurrent ? (
+                        <button
+                          type="button"
+                          className="gateways-secondary-btn"
+                          disabled={!connected || busy}
+                          onClick={() => onSelectTemporaryProvider(null)}
+                        >
+                          恢复默认
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          className="gateways-secondary-btn"
+                          disabled={!connected || busy}
+                          onClick={() => onSelectTemporaryProvider(entry.id)}
+                        >
+                          临时使用
+                        </button>
+                      )
+                    )}
+                    {onEditTemporaryProvider && (
+                      <button
+                        type="button"
+                        className="gateways-secondary-btn"
+                        disabled={busy}
+                        onClick={() => onEditTemporaryProvider(entry.id)}
+                      >
+                        编辑
+                      </button>
+                    )}
+                    {onDeleteTemporaryProvider && (
+                      <button
+                        type="button"
+                        className="gateways-danger-btn"
+                        disabled={busy}
+                        onClick={() => onDeleteTemporaryProvider(entry.id)}
+                      >
+                        删除
+                      </button>
+                    )}
                   </div>
                 </div>
               );

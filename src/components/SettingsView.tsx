@@ -21,6 +21,7 @@ import { GitSettings } from "./GitSettings";
 import type { GitPreferencesState } from "../gitPreferences";
 import { HooksSettings } from "./HooksSettings";
 import { GatewaysSettings } from "./GatewaysSettings";
+import type { TemporaryCustomModelProvider } from "../modelProviders";
 import type { HookSourceSelection } from "../hooksSettingsModel";
 import type { PluginDetail } from "../plugins";
 import { SkillsMcpView, type PluginDirectoryNavigation } from "./SkillsMcpView";
@@ -209,7 +210,11 @@ interface SettingsViewProps {
   focusCompletedResponses?: GeneralTogglePreference;
   collapseTestFiles?: GeneralTogglePreference;
   temporaryModelProviderId?: string | null;
+  temporaryCustomModelProviders?: TemporaryCustomModelProvider[];
   onSelectTemporaryModelProvider?: (providerId: string | null) => void;
+  onCreateTemporaryModelProvider?: () => void;
+  onEditTemporaryModelProvider?: (providerId: string) => void;
+  onDeleteTemporaryModelProvider?: (providerId: string) => void;
   bottomPanelLauncher?: BottomPanelLauncherPreference;
   appServerStatus: AppServerStatus;
   models: ModelInfo[];
@@ -268,7 +273,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   focusCompletedResponses,
   collapseTestFiles,
   temporaryModelProviderId,
+  temporaryCustomModelProviders,
   onSelectTemporaryModelProvider,
+  onCreateTemporaryModelProvider,
+  onEditTemporaryModelProvider,
+  onDeleteTemporaryModelProvider,
   bottomPanelLauncher,
   appServerStatus,
   activeWorkspaceRoot = "",
@@ -1118,7 +1127,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             cwd={activeWorkspaceRoot || undefined}
             connected={appServerStatus.connected}
             temporaryProviderId={temporaryModelProviderId}
+            temporaryCustomProviders={temporaryCustomModelProviders}
             onSelectTemporaryProvider={onSelectTemporaryModelProvider}
+            onCreateTemporaryProvider={onCreateTemporaryModelProvider}
+            onEditTemporaryProvider={onEditTemporaryModelProvider}
+            onDeleteTemporaryProvider={onDeleteTemporaryModelProvider}
             onConfigUpdated={onConfigUpdated}
             onRestartAppServer={() => onRestartAppServer()}
             onNotify={onNotify}

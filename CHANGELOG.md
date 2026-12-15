@@ -4,6 +4,7 @@
 
 | 版本 | 发布重点与下载 |
 | --- | --- |
+| `v0.2.2` · 正式版 | 新增**内存级临时自定义提供商（绝不写入 `config.toml`）**与**内置浏览器控制（Browser Use 7 项 WebView2 工具）**；彻底修复 Worktree 盘点与创建卡死并支持停止取消；修复切换会话与重启后跨提供商历史会话消失的问题（`thread/list { modelProviders: [] }` + 重启回退恢复）；配置告警跨通知去重不再每次开新会话弹窗；修复模型选择器中提供商行与 effort 滑动条重叠。[下载 v0.2.2](https://github.com/lusipad/codex-light/releases/tag/v0.2.2) · [版本说明](docs/releases/v0.2.2.md) |
 | `v0.2.1` · 正式版 | 新增**服务提供商切换**与**不改 `config.toml` 的零配置临时切换**；同步官方 `26.1209` 持久模式（`/persistent`、Pro 推理档、睡眠卡片与 Diff 测试文件折叠）；首页支持选择「无项目」；新增多分辨率 Codex Light 品牌图标；修复右上角关闭按钮无响应并默认最小化到系统托盘（设置可切换）。[下载 v0.2.1](https://github.com/lusipad/codex-light/releases/tag/v0.2.1) · [版本说明](docs/releases/v0.2.1.md) |
 | `v0.2.0` · 正式版 | 对齐官方 Windows Codex App `26.1120` 主壳层、全部二级视图与 27 个设置分区；补齐斜杠指令、`/skill`、富格式交互、多标签侧边聊天与子代理工作流；完善窗口关闭退出生命周期、浅/深色主题令牌、主题化弹窗与系统托盘中文化。[下载 v0.2.0](https://github.com/lusipad/codex-light/releases/tag/v0.2.0) · [版本说明](docs/releases/v0.2.0.md) |
 | `v0.2.0-preview.27` · 预览版 | 调整定时任务摘要与分钟级调度。发布时的安装包和便携包沿用 `Codex-Native_` 前缀，附 `SHA256SUMS.txt` 供校验。[下载预览版](https://github.com/lusipad/codex-light/releases/tag/v0.2.0-preview.27) · [版本说明](docs/releases/v0.2.0-preview.27.md) |

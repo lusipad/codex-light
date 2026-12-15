@@ -86,11 +86,16 @@ fn strict_child(path: &Path, root: &Path) -> bool {
 }
 
 fn git_output(cwd: &Path, args: &[&str]) -> Result<Output, String> {
+    use std::io::Read;
+    use std::time::{Duration, Instant};
+
     let mut command = Command::new("git");
     command
         .arg("-C")
         .arg(path_string(cwd))
         .args(args)
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GCM_INTERACTIVE", "never")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -111,7 +116,36 @@ fn git_output(cwd: &Path, args: &[&str]) -> Result<Output, String> {
         use std::os::windows::process::CommandExt;
         command.creation_flags(0x08000000);
     }
-    command.output().map_err(|error| error.to_string())
+    let mut child = command.spawn().map_err(|error| error.to_string())?;
+    let mut stdout_pipe = child.stdout.take().ok_or("Git 标准输出管道不可用。")?;
+    let mut stderr_pipe = child.stderr.take().ok_or("Git 错误输出管道不可用。")?;
+    let out_handle = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        let _ = stdout_pipe.read_to_end(&mut buf);
+        buf
+    });
+    let err_handle = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        let _ = stderr_pipe.read_to_end(&mut buf);
+        buf
+    });
+    let deadline = Instant::now() + Duration::from_secs(8);
+    let status = loop {
+        match child.try_wait().map_err(|error| error.to_string())? {
+            Some(status) => break status,
+            None if Instant::now() >= deadline => {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = out_handle.join();
+                let _ = err_handle.join();
+                return Err(format!("Git {:?} 超时（超过 8 秒未响应）", args));
+            }
+            None => std::thread::sleep(Duration::from_millis(20)),
+        }
+    };
+    let stdout = out_handle.join().unwrap_or_default();
+    let stderr = err_handle.join().unwrap_or_default();
+    Ok(Output { status, stdout, stderr })
 }
 
 fn git(cwd: &Path, args: &[&str]) -> Result<String, String> {
@@ -181,22 +215,26 @@ fn inspect(path: &Path, root: &Path) -> Result<ManagedWorktreeRecord, String> {
         path.join(pointer)
     })?;
     let token = identity(&path, &pointed_git_dir)?;
-    let top = checked_path(Path::new(
-        git(&path, &["rev-parse", "--show-toplevel"])?.trim(),
-    ))?;
+    let rev_raw = git(
+        &path,
+        &[
+            "rev-parse",
+            "--path-format=absolute",
+            "--show-toplevel",
+            "--git-common-dir",
+            "--absolute-git-dir",
+        ],
+    )?;
+    let mut rev_lines = rev_raw.lines().map(str::trim).filter(|line| !line.is_empty());
+    let top_raw = rev_lines.next().ok_or("Git 未返回工作树根目录。")?;
+    let common_raw = rev_lines.next().ok_or("Git 未返回仓库公共目录。")?;
+    let git_dir_raw = rev_lines.next().ok_or("Git 未返回工作树管理目录。")?;
+    let top = checked_path(Path::new(top_raw))?;
     if key(&top) != key(&path) {
         return Err("目录不是完整工作树根。".into());
     }
-    let common = checked_path(Path::new(
-        git(
-            &path,
-            &["rev-parse", "--path-format=absolute", "--git-common-dir"],
-        )?
-        .trim(),
-    ))?;
-    let git_dir = checked_path(Path::new(
-        git(&path, &["rev-parse", "--absolute-git-dir"])?.trim(),
-    ))?;
+    let common = checked_path(Path::new(common_raw))?;
+    let git_dir = checked_path(Path::new(git_dir_raw))?;
     if key(&git_dir) != key(&pointed_git_dir) {
         return Err("Git 管理目录与采集起始身份不一致。".into());
     }
@@ -270,6 +308,20 @@ fn scan(
     depth: u8,
     seen: &mut HashSet<String>,
 ) {
+    // Fast-path: skip regular non-directory files before calling canonicalize/ancestor checks,
+    // while still routing symlinks/reparse points into checked_path so security rejection stays exact.
+    if let Ok(meta) = fs::symlink_metadata(path) {
+        #[allow(unused_mut)]
+        let mut redirected = meta.file_type().is_symlink();
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::MetadataExt;
+            redirected |= meta.file_attributes() & 0x400 != 0;
+        }
+        if !redirected && !meta.is_dir() {
+            return;
+        }
+    }
     let checked = match checked_path(path) {
         Ok(path) => path,
         Err(error) => {

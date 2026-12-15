@@ -62,6 +62,7 @@ const flush = async () => { for (let i = 0; i < 16; i++) await Promise.resolve()
 let authorizedApps = [
   { appId: "process:c:\\windows\\system32\\notepad.exe", processName: "notepad.exe", displayName: "Notepad", grantedAt: "2026-11-29T00:00:00Z" },
 ];
+let browserPrefs = { enabled: false, showFullUrl: false, webmcpEnabled: false };
 const calls = [];
 invokeImpl = async (command, args) => {
   calls.push({ command, args });
@@ -83,6 +84,13 @@ invokeImpl = async (command, args) => {
       activeTabId: "browser-1", openTabIds: ["browser-1"], openTabCount: 1, globalHidden: false,
       capabilities: ["isolated-profile", "navigation-whitelist", "bounds-sync", "overlay-occlusion", "clear-browsing-data", "redacted-snapshot"],
     };
+  }
+  if (command === "browser_use_preferences_read") {
+    return structuredClone(browserPrefs);
+  }
+  if (command === "browser_use_preferences_write") {
+    browserPrefs = structuredClone(args.preferences);
+    return structuredClone(browserPrefs);
   }
   if (command === "browser_clear_data") {
     return {
@@ -144,7 +152,19 @@ for (const section of ["常规", "自动填充和密码", "下载", "扩展程�
   assert.ok(text(browser).includes(section), `renders official Browser Use section: ${section}`);
 }
 const browserSwitches = nodes(browser).filter(n => n.props.role === "switch");
-assert.ok(browserSwitches.length >= 4 && browserSwitches.every(n => n.props.disabled === true), "unsupported browser switches are honestly disabled");
+assert.ok(browserSwitches.length >= 4, "renders all browser switches");
+const enabledSwitch = nodes(browser).find(n => n.props.id === "browser-use-enabled-switch");
+assert.ok(enabledSwitch && !enabledSwitch.props.disabled, "Browser Use master switch is enabled");
+assert.equal(enabledSwitch.props["aria-checked"], false);
+await enabledSwitch.props.onClick();
+await flush();
+browser = renderBrowser();
+assert.ok(calls.some(c => c.command === "browser_use_preferences_write" && c.args?.preferences?.enabled === true), "Browser Use switch persists via browser_use_preferences_write");
+assert.equal(nodes(browser).find(n => n.props.id === "browser-use-enabled-switch").props["aria-checked"], true);
+const unsupportedBrowserSwitches = nodes(browser).filter(
+  n => n.props.role === "switch" && !["browser-use-enabled-switch", "browser-show-full-url-switch", "browser-webmcp-switch"].includes(n.props.id)
+);
+assert.ok(unsupportedBrowserSwitches.length >= 2 && unsupportedBrowserSwitches.every(n => n.props.disabled === true), "truly unsupported browser switches remain honestly disabled");
 await nodes(browser).find(node => node.props.id === "browser-clear-data").props.onClick();
 await flush();
 browser = renderBrowser();

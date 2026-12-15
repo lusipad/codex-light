@@ -1014,6 +1014,25 @@ async fn handle_incoming_message(
             .unwrap_or("")
             .to_string();
         let mut params = msg.get("params").cloned().unwrap_or(Value::Null);
+        if crate::browser_tool::matches_tool(&method, &params) {
+            let inner_clone = inner.clone();
+            let app_clone = app.clone();
+            let id_clone = id.clone();
+            let params_clone = params.clone();
+            tokio::spawn(async move {
+                let result = crate::browser_tool::execute(&app_clone, &params_clone).await;
+                let response = json!({ "id": id_clone, "result": result });
+                let mut guard = inner_clone.lock().await;
+                if guard.generation == generation {
+                    if let (Some(writer), Ok(mut line)) = (guard.stdin.as_mut(), serde_json::to_vec(&response)) {
+                        line.push(b'\n');
+                        let _ = writer.write_all(&line).await;
+                        let _ = writer.flush().await;
+                    }
+                }
+            });
+            continue;
+        }
         let mcp_schedule = crate::schedule_mcp::is_schedule_elicitation(&method, &params);
         if mcp_schedule || crate::automation_tool::matches_tool(&method, &params) {
             let validated = if !guard.schedule_turn_is_active(&params) {

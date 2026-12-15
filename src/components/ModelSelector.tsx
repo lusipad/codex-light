@@ -53,6 +53,7 @@ export interface ModelProviderChoice {
   name: string;
   baseUrl?: string | null;
   isBuiltin?: boolean;
+  isEphemeral?: boolean;
 }
 
 export interface ModelSelectorProps {
@@ -89,6 +90,9 @@ export interface ModelSelectorProps {
   providerReadOnlyReason?: string | null;
   onSelectTemporaryModelProvider?: (providerId: string | null) => void;
   onSetDefaultModelProvider?: (providerId: string) => void | Promise<void>;
+  onCreateTemporaryModelProvider?: () => void;
+  onEditTemporaryModelProvider?: (providerId: string) => void;
+  onDeleteTemporaryModelProvider?: (providerId: string) => void;
   onOpenModelProviderSettings?: () => void;
 }
 
@@ -126,6 +130,9 @@ export const ModelSelector: React.FC<ModelSelectorProps> = ({
   providerReadOnlyReason = null,
   onSelectTemporaryModelProvider,
   onSetDefaultModelProvider,
+  onCreateTemporaryModelProvider,
+  onEditTemporaryModelProvider,
+  onDeleteTemporaryModelProvider,
   onOpenModelProviderSettings,
 }) => {
   const [view, setView] = useState<"compact" | "models" | "recent" | "providers">("compact");
@@ -655,36 +662,36 @@ export const ModelSelector: React.FC<ModelSelectorProps> = ({
                     }}
                   />
                 </label>
-                {activeEffort?.reasoningEffort === "persistent" && (
-                  <div className="model-persistent-hint" role="note">
-                    持续处理长时间运行的任务，可能会更快达到使用限额。
-                  </div>
-                )}
-                {showProviderControls && (
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className="model-provider-compact-row"
-                    aria-label="切换服务提供商"
-                    title={providerReadOnlyReason || "点击切换服务提供商（支持临时切换，不修改配置文件）"}
-                    disabled={unavailable || Boolean(providerReadOnlyReason && !onOpenModelProviderSettings)}
-                    onClick={() => {
-                      setView("providers");
-                      requestAnimationFrame(() => {
-                        const first = menuRef.current?.querySelector<HTMLButtonElement>(".model-provider-choice:not(:disabled)");
-                        (first ?? menuRef.current)?.focus({ preventScroll: true });
-                      });
-                    }}
-                  >
-                    <span className="model-provider-compact-label">提供商</span>
-                    <span className="model-provider-compact-value">
-                      <span>{activeProviderEntry?.name || "OpenAI"}</span>
-                      {isTemporaryModelProvider && <span className="model-provider-temp-tag">临时</span>}
-                      <ChevronRightIcon size={12} />
-                    </span>
-                  </button>
-                )}
               </div>
+              {activeEffort?.reasoningEffort === "persistent" && (
+                <div className="model-persistent-hint" role="note">
+                  持续处理长时间运行的任务，可能会更快达到使用限额。
+                </div>
+              )}
+              {showProviderControls && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="model-provider-compact-row"
+                  aria-label="切换服务提供商"
+                  title={providerReadOnlyReason || "点击切换服务提供商（支持临时切换，不修改配置文件）"}
+                  disabled={unavailable || Boolean(providerReadOnlyReason && !onOpenModelProviderSettings)}
+                  onClick={() => {
+                    setView("providers");
+                    requestAnimationFrame(() => {
+                      const first = menuRef.current?.querySelector<HTMLButtonElement>(".model-provider-choice:not(:disabled)");
+                      (first ?? menuRef.current)?.focus({ preventScroll: true });
+                    });
+                  }}
+                >
+                  <span className="model-provider-compact-label">提供商</span>
+                  <span className="model-provider-compact-value">
+                    <span className="model-provider-compact-name">{activeProviderEntry?.name || "OpenAI"}</span>
+                    {isTemporaryModelProvider && <span className="model-provider-temp-tag">临时</span>}
+                    <ChevronRightIcon size={12} />
+                  </span>
+                </button>
+              )}
             </>
           ) : view === "providers" ? (
             <>
@@ -746,6 +753,7 @@ export const ModelSelector: React.FC<ModelSelectorProps> = ({
                           <span className="popover-item-title">
                             {provider.name}
                             {isDefault && <span className="model-provider-default-tag">默认</span>}
+                            {provider.isEphemeral && <span className="model-provider-ephemeral-tag">临时新建</span>}
                             {isCurrent && isTemporaryModelProvider && <span className="model-provider-temp-tag">临时</span>}
                           </span>
                           <span className="popover-item-desc">
@@ -754,7 +762,41 @@ export const ModelSelector: React.FC<ModelSelectorProps> = ({
                         </div>
                         {isCurrent && <CheckIcon size={13} />}
                       </button>
-                      {!isDefault && onSetDefaultModelProvider && !providerReadOnlyReason && (
+                      {provider.isEphemeral && !providerReadOnlyReason ? (
+                        <div className="model-provider-ephemeral-actions">
+                          {onEditTemporaryModelProvider && (
+                            <button
+                              type="button"
+                              role="menuitem"
+                              className="model-provider-set-default-btn"
+                              title="编辑临时服务提供商"
+                              disabled={unavailable}
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                closeMenu();
+                                onEditTemporaryModelProvider(provider.id);
+                              }}
+                            >
+                              编辑
+                            </button>
+                          )}
+                          {onDeleteTemporaryModelProvider && (
+                            <button
+                              type="button"
+                              role="menuitem"
+                              className="model-provider-set-default-btn model-provider-delete-btn"
+                              title="删除临时服务提供商"
+                              disabled={unavailable}
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                onDeleteTemporaryModelProvider(provider.id);
+                              }}
+                            >
+                              删除
+                            </button>
+                          )}
+                        </div>
+                      ) : !isDefault && !provider.isEphemeral && onSetDefaultModelProvider && !providerReadOnlyReason ? (
                         <button
                           type="button"
                           role="menuitem"
@@ -769,11 +811,24 @@ export const ModelSelector: React.FC<ModelSelectorProps> = ({
                         >
                           设为默认
                         </button>
-                      )}
+                      ) : null}
                     </div>
                   );
                 })}
               </div>
+              {onCreateTemporaryModelProvider && !providerReadOnlyReason && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="popover-menu-item model-provider-create-btn"
+                  onClick={() => {
+                    closeMenu();
+                    onCreateTemporaryModelProvider();
+                  }}
+                >
+                  + 新建临时提供商（不改配置）…
+                </button>
+              )}
               {onOpenModelProviderSettings && (
                 <button
                   type="button"

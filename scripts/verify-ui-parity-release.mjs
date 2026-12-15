@@ -105,7 +105,7 @@ const scripts = [
   'verify-p10-output-activity.mjs', 'verify-p10-output-approvals.mjs', 'verify-p10-output-messages.mjs',
   'verify-p11-slash-skills-e2e.mjs', 'verify-p12-format-interactions.mjs',
   'verify-p13-side-chat.mjs', 'verify-p14-subagents.mjs',
-  'verify-261209-sync.mjs', 'verify-model-provider-switch.mjs',
+  'verify-261209-sync.mjs', 'verify-model-provider-switch.mjs', 'verify-control-settings.mjs', 'verify-config-warning-dedupe.mjs',
 ];
 for (const script of scripts) {
   const result = spawnSync(process.execPath, [`scripts/${script}`], { stdio: 'inherit' });

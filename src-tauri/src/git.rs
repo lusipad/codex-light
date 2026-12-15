@@ -70,16 +70,92 @@ pub struct GitCommitInfo {
     pub relative_time: String,
 }
 
+fn run_git_command_bounded(
+    mut cmd: Command,
+    timeout: std::time::Duration,
+    op: Option<&crate::local_environment_setup::SetupOperation>,
+) -> Result<std::process::Output, String> {
+    use std::io::Read;
+    use std::time::{Duration, Instant};
+
+    cmd.env("GIT_TERMINAL_PROMPT", "0")
+        .env("GCM_INTERACTIVE", "never")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    #[cfg(target_os = "windows")]
+    cmd.creation_flags(CREATE_NO_WINDOW);
+
+    if let Some(op) = op {
+        op.check()?;
+    }
+    let mut child = cmd.spawn().map_err(|e| e.to_string())?;
+    let mut stdout_pipe = child.stdout.take().ok_or("Git 标准输出管道不可用。")?;
+    let mut stderr_pipe = child.stderr.take().ok_or("Git 错误输出管道不可用。")?;
+    let out_handle = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        let _ = stdout_pipe.read_to_end(&mut buf);
+        buf
+    });
+    let err_handle = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        let _ = stderr_pipe.read_to_end(&mut buf);
+        buf
+    });
+
+    let deadline = Instant::now() + timeout;
+    let status = loop {
+        if let Some(op) = op {
+            if let Err(cancel_err) = op.check() {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = out_handle.join();
+                let _ = err_handle.join();
+                return Err(cancel_err);
+            }
+        }
+        match child.try_wait().map_err(|e| e.to_string())? {
+            Some(status) => break status,
+            None if Instant::now() >= deadline => {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = out_handle.join();
+                let _ = err_handle.join();
+                return Err(format!("Git 命令执行超时（超过 {} 秒未响应）", timeout.as_secs()));
+            }
+            None => std::thread::sleep(Duration::from_millis(20)),
+        }
+    };
+    let stdout = out_handle.join().unwrap_or_default();
+    let stderr = err_handle.join().unwrap_or_default();
+    Ok(std::process::Output { status, stdout, stderr })
+}
+
 fn run_git(cwd: &str, args: &[&str]) -> Result<String, String> {
     run_git_with_diff_status(cwd, args, false)
+}
+
+fn run_git_cancellable(
+    cwd: &str,
+    args: &[&str],
+    timeout: std::time::Duration,
+    op: Option<&crate::local_environment_setup::SetupOperation>,
+) -> Result<String, String> {
+    let mut cmd = Command::new("git");
+    cmd.arg("-C").arg(cwd).args(args);
+    let output = run_git_command_bounded(cmd, timeout, op)?;
+    if output.status.success() {
+        Ok(String::from_utf8_lossy(&output.stdout).to_string())
+    } else {
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        Err(if !stderr.is_empty() { stderr } else { stdout })
+    }
 }
 
 fn run_git_isolated(cwd: &str, args: &[&str]) -> Result<String, String> {
     let mut cmd = Command::new("git");
     cmd.arg("-C").arg(cwd).args(args);
-    cmd.stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
     for name in [
         "GIT_DIR",
         "GIT_WORK_TREE",
@@ -91,10 +167,8 @@ fn run_git_isolated(cwd: &str, args: &[&str]) -> Result<String, String> {
     ] {
         cmd.env_remove(name);
     }
-    #[cfg(target_os = "windows")]
-    cmd.creation_flags(CREATE_NO_WINDOW);
 
-    let output = cmd.output().map_err(|e| e.to_string())?;
+    let output = run_git_command_bounded(cmd, std::time::Duration::from_secs(10), None)?;
     if output.status.success() {
         Ok(String::from_utf8_lossy(&output.stdout).to_string())
     } else {
@@ -210,13 +284,11 @@ fn resolve_worktree_dot_git_repo_dir(worktree_dir: &Path) -> Option<String> {
 fn run_git_with_diff_status(cwd: &str, args: &[&str], accept_difference: bool) -> Result<String, String> {
     let mut cmd = Command::new("git");
     cmd.arg("-C").arg(cwd).args(args);
-    cmd.stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    #[cfg(target_os = "windows")]
-    cmd.creation_flags(CREATE_NO_WINDOW);
-
-    let output = cmd.output().map_err(|e| e.to_string())?;
+    let timeout = match args.first().copied() {
+        Some("worktree" | "push" | "pull" | "fetch" | "clone" | "gc") => std::time::Duration::from_secs(90),
+        _ => std::time::Duration::from_secs(20),
+    };
+    let output = run_git_command_bounded(cmd, timeout, None)?;
     if output.status.success()
         || (accept_difference && output.status.code() == Some(1) && !output.stdout.is_empty())
     {
@@ -2351,6 +2423,24 @@ pub fn create_codex_worktree(
     owner_thread_id: Option<String>,
     worktrees_root: &str,
 ) -> Result<GitWorktreeInfo, String> {
+    create_codex_worktree_cancellable(
+        source_cwd,
+        starting_mode,
+        branch_name,
+        owner_thread_id,
+        worktrees_root,
+        None,
+    )
+}
+
+pub fn create_codex_worktree_cancellable(
+    source_cwd: &str,
+    starting_mode: &str, // "branch" | "working-tree"
+    branch_name: Option<String>,
+    owner_thread_id: Option<String>,
+    worktrees_root: &str,
+    op: Option<&crate::local_environment_setup::SetupOperation>,
+) -> Result<GitWorktreeInfo, String> {
     let worktrees_root = validate_worktree_root(worktrees_root)?;
     if worktrees_root.is_empty() { return Err("缺少工作树根目录。".to_string()); }
     let worktrees_root = Path::new(&worktrees_root);
@@ -2400,9 +2490,11 @@ pub fn create_codex_worktree(
     }
     let worktree_path_str = candidate.to_string_lossy().to_string();
 
-    run_git(
+    run_git_cancellable(
         &repo_root,
         &["worktree", "add", "--detach", &worktree_path_str, &starting_ref],
+        std::time::Duration::from_secs(90),
+        op,
     )?;
 
     if let Some(patch_text) = pending_diff {
